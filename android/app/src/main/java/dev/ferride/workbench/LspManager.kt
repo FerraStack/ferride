@@ -151,13 +151,18 @@ data class LspServerSpec(
     val commands: List<List<String>>,
 )
 
-/** One row of the completion popup: a language-server item or a snippet. */
+/** One row of the completion popup: a language-server item, a snippet or a choice of a snippet's tab stop. */
 data class CompletionEntry(
     val label: String,
     val detail: String?,
     val insertText: String,
     /** Set for a snippet row: accepting it expands the snippet (tab stops, placeholders). */
     val snippet: Snippet? = null,
+    /**
+     * For a snippet row typed past a word boundary (`fenced codeblock`): how many characters before the
+     * caret are the typed part of its prefix, which accepting replaces. Null: the word at the caret.
+     */
+    val typedLength: Int? = null,
 )
 
 data class CompletionPopupState(
@@ -170,31 +175,86 @@ data class CompletionPopupState(
     val loading: Boolean = false,
     /** The language's snippets, offered next to the server's items by their prefixes. */
     val snippets: List<Snippet> = emptyList(),
+    /** The text of the caret's line before the caret (capped): snippet prefixes may contain spaces and punctuation. */
+    val linePrefix: String = "",
+    /** The options of a snippet's `${1|a,b|}` stop: the popup then lists exactly these, replacing the selected stop. */
+    val choices: List<String> = emptyList(),
 ) {
-    /** The rows to show: an exact match first, then prefix, substring and fuzzy matches (server items before snippets in each group). */
+    /** Whether this lists the options of a snippet choice stop rather than completions. */
+    val isChoice: Boolean get() = choices.isNotEmpty()
+
+    /**
+     * The rows to show. A snippet whose prefix is exactly what was typed comes first; then (as before)
+     * prefix, substring and fuzzy matches, server items before snippets in each group.
+     */
     val filteredItems: List<CompletionEntry>
-        get() {
-            val all = items.map { CompletionEntry(it.label, it.detail, it.insertText) } +
-                snippets.flatMap { sn ->
-                    sn.prefixes.map { CompletionEntry(it, "$SNIPPET_LABEL: ${sn.description ?: sn.name}", sn.body, sn) }
-                }
-            val q = prefix.trim()
-            if (q.isEmpty()) return all
-            val exact = all.filter { it.label.equals(q, ignoreCase = true) }
-            val starts = all.filter { !it.label.equals(q, ignoreCase = true) && it.label.startsWith(q, ignoreCase = true) }
-            val contains = all.filter { !it.label.startsWith(q, ignoreCase = true) && it.label.contains(q, ignoreCase = true) }
-            val fuzzy = all.filter {
-                !it.label.contains(q, ignoreCase = true) && fuzzyScore(q, it.label) != null
-            }
-            return exact + starts + contains + fuzzy
+        get() = ranked().map { it.first }
+
+    private fun ranked(): List<Pair<CompletionEntry, Int>> {
+        if (isChoice) {
+            // A blank option (a space) would show as an empty row.
+            return choices.map { CompletionEntry(it.ifBlank { BLANK_CHOICE }, CHOICE_LABEL, it) to RANK_STARTS }
         }
+        val all = items.map { CompletionEntry(it.label, it.detail, it.insertText) } +
+            snippets.flatMap { sn ->
+                sn.prefixes.map { CompletionEntry(it, "$SNIPPET_LABEL: ${sn.description ?: sn.name}", sn.body, sn, typedLength(it)) }
+            }
+        val q = prefix.trim()
+        if (q.isEmpty() && linePrefix.isEmpty()) return all.map { it to RANK_STARTS }
+        return all.mapNotNull { e ->
+            val rank = when {
+                e.snippet != null && e.typedLength != null ->
+                    if (e.typedLength == e.label.length) RANK_EXACT else RANK_STARTS
+                e.snippet != null && e.label.equals(q, ignoreCase = true) -> RANK_EXACT
+                e.label.startsWith(q, ignoreCase = true) -> RANK_STARTS
+                e.label.contains(q, ignoreCase = true) -> RANK_CONTAINS
+                fuzzyScore(q, e.label) != null -> RANK_FUZZY
+                else -> null
+            }
+            rank?.let { e to it }
+        }.sortedBy { it.second } // stable: the order within a group is the order of the lists
+    }
+
+    /**
+     * How much of [snippetPrefix] is what the line ends with, or null: a snippet prefix may hold spaces and
+     * punctuation (`fenced codeblock`), which the word at the caret doesn't cover. Never starts mid-word.
+     */
+    private fun typedLength(snippetPrefix: String): Int? {
+        for (k in minOf(snippetPrefix.length, linePrefix.length) downTo 1) {
+            if (!linePrefix.regionMatches(linePrefix.length - k, snippetPrefix, 0, k, ignoreCase = true)) continue
+            val before = linePrefix.getOrNull(linePrefix.length - k - 1)
+            if (before != null && isWordChar(before) && isWordChar(snippetPrefix[0])) continue
+            return k
+        }
+        return null
+    }
 
     /** Whether some row starts with what was typed (a fuzzy or substring match alone doesn't count). */
-    fun hasPrefixMatch(): Boolean = filteredItems.any { it.label.startsWith(prefix.trim(), ignoreCase = true) }
+    fun hasPrefixMatch(): Boolean = ranked().any { it.second <= RANK_STARTS }
+
+    /** Whether a snippet row matches what the line ends with past a word boundary. */
+    fun hasSpanningSnippet(): Boolean = filteredItems.any { it.snippet != null && it.typedLength != null }
 
     companion object {
         /** What a snippet row's detail starts with: the text that tells it from a server item. */
         const val SNIPPET_LABEL = "Snippet"
+
+        /** What a choice row's detail says. */
+        const val CHOICE_LABEL = "Choice"
+        private const val BLANK_CHOICE = "(space)"
+        private const val RANK_EXACT = 0
+        private const val RANK_STARTS = 1
+        private const val RANK_CONTAINS = 2
+        private const val RANK_FUZZY = 3
+        private const val MAX_LINE_PREFIX = 64
+
+        fun isWordChar(c: Char): Boolean = c.isLetterOrDigit() || c == '_'
+
+        /** [model]'s text of the line before [caret] (capped), for [linePrefix]. */
+        fun linePrefixOf(model: EditorModel, caret: Int): String {
+            val lineStart = model.lineStart(model.lineOfOffset(caret))
+            return model.textRange(maxOf(lineStart, caret - MAX_LINE_PREFIX), caret)
+        }
     }
 }
 
@@ -334,8 +394,16 @@ class LspManager(
             hoverPopup?.let { if (it.path == tab.path && model?.selection?.head != it.offset) dismissHover() }
             completionPopup?.let { popup ->
                 if (popup.path == tab.path && model != null) {
-                    val caret = model.selection.head
+                    val sel = model.selection
+                    val caret = sel.head
                     if (caret < popup.anchorOffset || caret > popup.caretOffset + 64) {
+                        dismissCompletion()
+                    } else if (popup.isChoice) {
+                        // The options belong to one selected stop.
+                        if (sel.start != popup.anchorOffset || sel.end != popup.caretOffset) dismissCompletion()
+                    } else if (popup.snippets.isNotEmpty() && (!sel.isEmpty || caret != popup.caretOffset)) {
+                        // A snippet row replaces the text from its prefix to the caret: a caret that
+                        // moved on its own leaves that text unknown.
                         dismissCompletion()
                     }
                 }
@@ -359,20 +427,25 @@ class LspManager(
         lastLengths[tab.path] = model.length
         val popup = completionPopup
         if (popup != null && popup.path == tab.path) {
-            if (caret < popup.anchorOffset) {
+            if (caret < popup.anchorOffset || popup.isChoice) {
                 dismissCompletion()
             } else {
                 val typedPrefix = model.textRange(popup.anchorOffset, caret)
+                var next = popup.copy(
+                    caretOffset = caret,
+                    prefix = typedPrefix,
+                    linePrefix = CompletionPopupState.linePrefixOf(model, caret),
+                    selectedIndex = 0,
+                )
                 if (typedPrefix.any { !isWordChar(it) }) {
+                    // Past a word boundary only a snippet whose prefix holds it ("fenced codeblock") goes on.
+                    next = next.copy(items = emptyList(), loading = false)
+                    if (next.hasSpanningSnippet()) completionPopup = next else dismissCompletion()
+                } else if (next.items.isEmpty() && !next.loading && !next.hasPrefixMatch()) {
+                    // A popup of snippets alone closes once no snippet prefix starts with what was typed.
                     dismissCompletion()
                 } else {
-                    val next = popup.copy(caretOffset = caret, prefix = typedPrefix, selectedIndex = 0)
-                    // A popup of snippets alone closes once no snippet prefix starts with what was typed.
-                    if (next.items.isEmpty() && !next.loading && !next.hasPrefixMatch()) {
-                        dismissCompletion()
-                    } else {
-                        completionPopup = next
-                    }
+                    completionPopup = next
                 }
             }
         } else if (grew && !suppressSnippetSuggest) {
@@ -395,6 +468,8 @@ class LspManager(
      */
     private fun suggestSnippets(tab: EditorTab, model: EditorModel) {
         if (!model.selection.isEmpty) return
+        // Typing into a snippet's placeholder is editing it, not starting a word: Tab must reach the next stop.
+        if (state.editor?.snippetActive == true) return
         val caret = model.selection.head
         if (caret == 0 || !isWordChar(model.textRange(caret - 1, caret).first())) return
         val snippets = state.snippetsFor(tab)
@@ -407,6 +482,7 @@ class LspManager(
             prefix = model.textRange(anchor, caret),
             items = emptyList(),
             snippets = snippets,
+            linePrefix = CompletionPopupState.linePrefixOf(model, caret),
         )
         if (next.hasPrefixMatch()) completionPopup = next
     }
@@ -476,7 +552,10 @@ class LspManager(
         val prefix = model.textRange(anchor, caret)
         if (doc == null || slot == null) {
             // No language server for this file: the snippets alone.
-            val popup = CompletionPopupState(active.path, anchor, caret, prefix, emptyList(), snippets = snippets)
+            val popup = CompletionPopupState(
+                active.path, anchor, caret, prefix, emptyList(),
+                snippets = snippets, linePrefix = CompletionPopupState.linePrefixOf(model, caret),
+            )
             if (popup.filteredItems.isNotEmpty()) completionPopup = popup
             return
         }
@@ -498,6 +577,7 @@ class LspManager(
             selectedIndex = 0,
             loading = true,
             snippets = snippets,
+            linePrefix = CompletionPopupState.linePrefixOf(model, caret),
         )
 
         val barrier = flushAndBarrier(active, doc, slot)
@@ -526,6 +606,7 @@ class LspManager(
                     selectedIndex = 0,
                     loading = false,
                     snippets = snippets,
+                    linePrefix = currentModel?.let { CompletionPopupState.linePrefixOf(it, currentCaret) }.orEmpty(),
                 )
                 if (latestPrefix.any { !isWordChar(it) } || (items.isEmpty() && next.filteredItems.isEmpty())) {
                     dismissCompletion()
@@ -548,6 +629,30 @@ class LspManager(
         completionPopup = popup.copy(selectedIndex = next)
     }
 
+    /**
+     * A snippet tab stop was selected: lists its options (`${1|a,b|}`) to pick from, replacing the
+     * selected text. No [choices] means no choice stop is selected: a choice popup goes away.
+     */
+    fun onSnippetStop(tab: EditorTab, start: Int, end: Int, choices: List<String>) {
+        val options = choices.distinct()
+        if (options.isEmpty()) {
+            if (completionPopup?.isChoice == true) dismissCompletion()
+            return
+        }
+        val model = tab.model?.takeIf { !it.isClosed } ?: return
+        if (state.activeTab !== tab || start < 0 || end > model.length) return
+        val shown = model.textRange(start, end)
+        completionPopup = CompletionPopupState(
+            path = tab.path,
+            anchorOffset = start,
+            caretOffset = end,
+            prefix = shown,
+            items = emptyList(),
+            selectedIndex = options.indexOf(shown).coerceAtLeast(0),
+            choices = options,
+        )
+    }
+
     fun acceptCompletion(item: CompletionEntry? = null): Boolean {
         val popup = completionPopup ?: return false
         val filtered = popup.filteredItems
@@ -558,8 +663,21 @@ class LspManager(
         }
         val tab = state.tabs.firstOrNull { it.path == popup.path } ?: return false
         val model = tab.model?.takeIf { !it.isClosed } ?: return false
-        val end = model.selection.head.coerceIn(popup.anchorOffset, model.length)
-        val start = popup.anchorOffset.coerceIn(0, end)
+        val sel = model.selection
+        val end = sel.head.coerceIn(popup.anchorOffset, model.length)
+        var start = popup.anchorOffset.coerceIn(0, end)
+        // A snippet or choice row replaces text that was valid when the popup last saw the caret: if the
+        // selection has moved on since, that text isn't what the row was offered for.
+        val stale = when {
+            popup.isChoice -> sel.start != popup.anchorOffset || sel.end != popup.caretOffset
+            chosen.snippet != null -> !sel.isEmpty || sel.head != popup.caretOffset
+            else -> false
+        }
+        if (stale) {
+            dismissCompletion()
+            return false
+        }
+        chosen.typedLength?.let { start = (end - it).coerceAtLeast(0) }
         dismissCompletion()
         // The edit below reports a change: it must not open a new snippet popup.
         suppressSnippetSuggest = true

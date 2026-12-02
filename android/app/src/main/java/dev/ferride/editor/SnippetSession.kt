@@ -1,0 +1,224 @@
+package dev.ferride.editor
+
+/**
+ * The tab stops of one inserted snippet while the user walks them.
+ *
+ * Every range of every stop is followed through each edit (typing, deleting,
+ * replacing a selection, a completion): a stop the edit overwrote is dropped
+ * (Tab skips it), the others move with the text, and the ranges of a repeated
+ * stop (`${1:name} = $1`) are kept equal to the first one as it is edited.
+ * The session ends when the caret leaves the inserted text.
+ */
+internal class SnippetSession private constructor(
+    private val stops: List<Stop>,
+    private val regionStart: Int,
+    private var regionEnd: Int,
+) {
+    /** `[start, end)` in document offsets. */
+    class Span(var start: Int, var end: Int)
+
+    /** One tab stop; the first span is the one Tab selects, the rest mirror it. */
+    class Stop(val index: Int, val spans: MutableList<Span>, val choices: List<String>) {
+        var alive = true
+        val primary: Span get() = spans.first()
+    }
+
+    private var current = 0
+
+    /** The document as the last edit or selection change left it, to find out what the next edit did. */
+    private var snapText = ""
+    private var snapLength = 0
+    private var snapSel = Sel.caret(0)
+
+    val currentStop: Stop get() = stops[current]
+    val isLast: Boolean get() = current == stops.lastIndex
+
+    /** Whether the snippet has stops to walk (a body with only `$0` needs no session). */
+    val hasStops: Boolean get() = stops.size > 1
+
+    fun contains(offset: Int): Boolean = offset in regionStart..regionEnd
+
+    /** Remembers the document as it is now; call after every selection the view sets itself. */
+    fun snapshot(m: EditorModel) {
+        snapText = m.textRange(regionStart, regionEnd.coerceAtMost(m.length))
+        snapLength = m.length
+        snapSel = m.selection
+    }
+
+    /** The next stop that is still there, or null when none is left. */
+    fun advance(): Stop? {
+        var k = current + 1
+        while (k < stops.size && !stops[k].alive) k++
+        if (k >= stops.size) return null
+        current = k
+        return stops[k]
+    }
+
+    /** A selection change: false when the caret left the snippet. */
+    fun onSelection(m: EditorModel): Boolean {
+        if (!contains(m.selection.head)) return false
+        snapSel = m.selection
+        return true
+    }
+
+    /**
+     * Folds the edit the model just went through into the stops (and keeps the
+     * mirrors of the current stop equal to it). False when the snippet is over:
+     * the edit left it or overwrote the current stop.
+     */
+    fun onEdit(m: EditorModel): Boolean {
+        val delta = m.length - snapLength
+        val newEnd = regionEnd + delta
+        val head = m.selection.head
+        if (newEnd < regionStart || head < regionStart || head > newEnd) return false
+        val old = snapText
+        val new = m.textRange(regionStart, newEnd)
+        val edit = locate(old, new, snapSel, head - regionStart)
+        if (edit != null) {
+            val p = regionStart + edit.start
+            val stop = stops[current]
+            val inPrimary = p >= stop.primary.start && p + edit.removed <= stop.primary.end
+            regionEnd = newEnd
+            apply(p, edit.removed, edit.inserted) { span -> span === stop.primary }
+            if (!stop.alive) return false
+            if (inPrimary) syncMirrors(m)
+        }
+        snapshot(m)
+        return true
+    }
+
+    private class Edit(val start: Int, val removed: Int, val inserted: Int)
+
+    /**
+     * What changed between [old] and [new] (the text of the snippet before and
+     * after one edit). The selection and caret before the edit tell a
+     * replacement from a lookalike; failing those, the common prefix and suffix do.
+     */
+    private fun locate(old: String, new: String, sel: Sel, head: Int): Edit? {
+        if (old == new) return null
+        val delta = new.length - old.length
+        fun fits(p: Int, r: Int, ins: Int): Boolean =
+            p >= 0 && r >= 0 && ins >= 0 && p + r <= old.length && p + ins <= new.length &&
+                ins - r == delta &&
+                old.regionMatches(0, new, 0, p) &&
+                old.regionMatches(p + r, new, p + ins, old.length - p - r)
+
+        val from = sel.start - regionStart
+        val to = sel.end - regionStart
+        if (from != to) {
+            if (fits(from, to - from, delta + to - from)) return Edit(from, to - from, delta + to - from)
+        } else if (delta > 0) {
+            if (fits(from, 0, delta)) return Edit(from, 0, delta)
+        } else if (delta < 0) {
+            val backspace = Edit(from + delta, -delta, 0)
+            val forward = Edit(from, -delta, 0)
+            val ordered = if (head == from + delta) listOf(backspace, forward) else listOf(forward, backspace)
+            ordered.firstOrNull { fits(it.start, it.removed, it.inserted) }?.let { return it }
+        }
+        val shortest = minOf(old.length, new.length)
+        var prefix = 0
+        while (prefix < shortest && old[prefix] == new[prefix]) prefix++
+        var suffix = 0
+        while (suffix < shortest - prefix && old[old.length - 1 - suffix] == new[new.length - 1 - suffix]) suffix++
+        return Edit(prefix, old.length - prefix - suffix, new.length - prefix - suffix)
+    }
+
+    /**
+     * Moves every span through the replacement of `[p, p + removed)` by [inserted]
+     * characters. [own] spans are the ones the edit belongs to (what the user is
+     * typing into): they grow when it touches their edge and survive being
+     * replaced whole; any other span
+     * the edit overwrites (or cuts) is dropped.
+     */
+    private fun apply(p: Int, removed: Int, inserted: Int, own: (Span) -> Boolean) {
+        val e = p + removed
+        val d = inserted - removed
+        for (stop in stops) {
+            if (!stop.alive) continue
+            val primary = stop.primary
+            val spans = stop.spans.iterator()
+            while (spans.hasNext()) {
+                val span = spans.next()
+                if (!move(span, p, e, d, inserted, own(span))) {
+                    if (span === primary) {
+                        stop.alive = false
+                        break
+                    }
+                    spans.remove()
+                }
+            }
+        }
+    }
+
+    /** One span through one edit; false when the edit destroyed it. */
+    private fun move(span: Span, p: Int, e: Int, d: Int, inserted: Int, own: Boolean): Boolean {
+        val s = span.start
+        val t = span.end
+        if (p == e) { // an insertion
+            when {
+                p < s || (p == s && !own) -> { span.start += d; span.end += d }
+                p > t || (p == t && !own) -> {}
+                else -> span.end += d
+            }
+            return true
+        }
+        when {
+            e <= s -> { span.start += d; span.end += d }
+            p >= t -> {}
+            p == s && e == t -> if (own) span.end = p + inserted else return false
+            p >= s && e <= t -> span.end += d
+            else -> return false // covers the span or cuts across its edge
+        }
+        return true
+    }
+
+    /** After an edit inside the current stop: its other ranges show the same text. */
+    private fun syncMirrors(m: EditorModel) {
+        val stop = stops[current]
+        if (stop.spans.size < 2) return
+        val text = m.textRange(stop.primary.start, stop.primary.end)
+        var anchor = m.selection.anchor
+        var head = m.selection.head
+        // Last to first, so the offsets of the ones still to do stay valid.
+        for (mirror in stop.spans.drop(1).sortedByDescending { it.start }) {
+            val s = mirror.start
+            val e = mirror.end
+            if (m.textRange(s, e) == text) continue
+            val inserted = m.replace(s, e, text, true) - s
+            val d = inserted - (e - s)
+            apply(s, e - s, inserted) { it === mirror }
+            regionEnd += d
+            if (anchor >= e) anchor += d
+            if (head >= e) head += d
+        }
+        m.selection = Sel(anchor, head)
+    }
+
+    companion object {
+        /**
+         * The session for [expanded], inserted at [base] (the model reported
+         * [insertedLength] characters: more than the text when it converted
+         * line endings, which moves every offset after a newline).
+         */
+        fun create(m: EditorModel, expanded: ExpandedSnippet, base: Int, insertedLength: Int): SnippetSession {
+            val extraPerNewline = expanded.text.count { it == '\n' }.let { newlines ->
+                val extra = insertedLength - expanded.text.length
+                if (newlines > 0 && extra > 0 && extra % newlines == 0) extra / newlines else 0
+            }
+            fun at(offset: Int): Int {
+                if (extraPerNewline == 0) return base + offset
+                var newlines = 0
+                for (i in 0 until offset.coerceAtMost(expanded.text.length)) if (expanded.text[i] == '\n') newlines++
+                return base + offset + newlines * extraPerNewline
+            }
+            val stops = expanded.stops.map { stop ->
+                Stop(
+                    stop.index,
+                    stop.ranges.map { Span(at(it.first), at(it.last + 1)) }.toMutableList(),
+                    stop.choices,
+                )
+            }
+            return SnippetSession(stops, base, base + insertedLength).also { it.snapshot(m) }
+        }
+    }
+}

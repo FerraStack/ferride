@@ -24,6 +24,9 @@ interface EditorActions {
     /** Inserts an expanded snippet at the selection and starts tab-stop navigation. */
     fun insertSnippet(expanded: ExpandedSnippet) {}
 
+    /** Whether a snippet's tab stops are being walked (Tab goes to the next stop). */
+    val snippetActive: Boolean get() = false
+
     enum class Direction { Left, Right, Up, Down, LineStart, LineEnd, PageUp, PageDown }
 }
 

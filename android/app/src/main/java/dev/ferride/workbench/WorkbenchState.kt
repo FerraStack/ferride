@@ -1387,7 +1387,8 @@ class WorkbenchState(
                     lsp.dismissCompletion()
                 }
                 KeyEvent.KEYCODE_TAB -> {
-                    if (!event.isCtrlPressed && popup.filteredItems.isNotEmpty()) {
+                    // On a choice stop Tab keeps the shown option and goes on to the next stop.
+                    if (!event.isCtrlPressed && !popup.isChoice && popup.filteredItems.isNotEmpty()) {
                         lsp.acceptCompletion()
                         return true
                     }
@@ -1647,6 +1648,10 @@ class WorkbenchState(
 
     /** The clock behind `CURRENT_YEAR` and friends. */
     var snippetClock: () -> Calendar = { Calendar.getInstance() }
+
+    /** The editor selected a snippet tab stop (see [LspManager.onSnippetStop]). */
+    fun onSnippetStop(tab: EditorTab, start: Int, end: Int, choices: List<String>) =
+        lsp.onSnippetStop(tab, start, end, choices)
 
     /** The snippets that apply to [tab]'s language, offered by prefix as the user types. */
     fun snippetsFor(tab: EditorTab?): List<Snippet> {

@@ -15,8 +15,12 @@
 //! at the end when absent), variables (`$NAME`, `${NAME}`, `${NAME:default}`),
 //! and the escapes `\$`, `\}` and `\\` (plus `\,` and `\|` inside choices).
 //! Mirrors (the same index twice) show the placeholder's default text.
-//! Variable transforms (`${NAME/regex/format/}`) are reduced to the plain
-//! variable.
+//! A variable VS Code doesn't define (`$SomeName`) is not dropped: like VS Code
+//! it becomes a placeholder showing its name (or its default), one synthetic
+//! tab stop per name, numbered after the snippet's own stops. A known variable
+//! with no value (`$CLIPBOARD` without a clipboard) falls back to its default or
+//! to nothing. Variable transforms (`${NAME/regex/format/}`) are reduced to the
+//! plain variable.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -213,6 +217,7 @@ pub fn expand(
     let nodes = parse_nodes(&chars, &mut pos, false);
     let mut defaults = HashMap::new();
     collect_defaults(&nodes, &mut defaults);
+    let next_synthetic = max_index(&nodes).saturating_add(1);
     let mut r = Renderer {
         options,
         variables,
@@ -224,6 +229,8 @@ pub fn expand(
         at_line_start: false,
         stops: BTreeMap::new(),
         choices: BTreeMap::new(),
+        next_synthetic,
+        unknown: HashMap::new(),
     };
     r.render(&nodes, true);
     r.finish()
@@ -427,6 +434,65 @@ fn collect_defaults<'a>(nodes: &'a [Node], defaults: &mut HashMap<u32, Fallback<
     }
 }
 
+/// The highest tab stop number used in `nodes` (0 when there are none).
+fn max_index(nodes: &[Node]) -> u32 {
+    nodes
+        .iter()
+        .map(|node| match node {
+            Node::Tabstop(n) | Node::Choice(n, _) => *n,
+            Node::Placeholder(n, children) => (*n).max(max_index(children)),
+            Node::Variable {
+                default: Some(children),
+                ..
+            } => max_index(children),
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// The variables VS Code defines (https://code.visualstudio.com/docs/editing/userdefinedsnippets#_variables).
+/// Any other name is the snippet author's own and becomes a placeholder.
+fn is_known_variable(name: &str) -> bool {
+    matches!(
+        name,
+        "TM_SELECTED_TEXT"
+            | "TM_CURRENT_LINE"
+            | "TM_CURRENT_WORD"
+            | "TM_LINE_INDEX"
+            | "TM_LINE_NUMBER"
+            | "TM_FILENAME"
+            | "TM_FILENAME_BASE"
+            | "TM_DIRECTORY"
+            | "TM_FILEPATH"
+            | "RELATIVE_FILEPATH"
+            | "CLIPBOARD"
+            | "WORKSPACE_NAME"
+            | "WORKSPACE_FOLDER"
+            | "CURSOR_INDEX"
+            | "CURSOR_NUMBER"
+            | "CURRENT_YEAR"
+            | "CURRENT_YEAR_SHORT"
+            | "CURRENT_MONTH"
+            | "CURRENT_MONTH_NAME"
+            | "CURRENT_MONTH_NAME_SHORT"
+            | "CURRENT_DATE"
+            | "CURRENT_DAY_NAME"
+            | "CURRENT_DAY_NAME_SHORT"
+            | "CURRENT_HOUR"
+            | "CURRENT_MINUTE"
+            | "CURRENT_SECOND"
+            | "CURRENT_SECONDS_UNIX"
+            | "CURRENT_TIMEZONE_OFFSET"
+            | "RANDOM"
+            | "RANDOM_HEX"
+            | "UUID"
+            | "BLOCK_COMMENT_START"
+            | "BLOCK_COMMENT_END"
+            | "LINE_COMMENT"
+    )
+}
+
 struct Renderer<'a> {
     options: ExpandOptions<'a>,
     variables: &'a dyn Fn(&str) -> Option<String>,
@@ -441,6 +507,10 @@ struct Renderer<'a> {
     at_line_start: bool,
     stops: BTreeMap<u32, Vec<Range<usize>>>,
     choices: BTreeMap<u32, Vec<String>>,
+    /// The next number for an unknown variable's synthetic stop.
+    next_synthetic: u32,
+    /// Unknown variable name -> its synthetic stop and the text it shows.
+    unknown: HashMap<String, (u32, String)>,
 }
 
 impl<'a> Renderer<'a> {
@@ -506,12 +576,42 @@ impl<'a> Renderer<'a> {
                 }
                 Node::Variable { name, default } => match (self.variables)(name).filter(|v| !v.is_empty()) {
                     Some(value) => self.verbatim(&value),
-                    None => {
+                    None if is_known_variable(name) => {
                         if let Some(children) = default {
                             self.render(children, register);
                         }
                     }
+                    None => self.unknown_variable(name, default.as_deref(), register),
                 },
+            }
+        }
+    }
+
+    /// A variable VS Code doesn't know: an editable placeholder showing its default or its name.
+    /// Every use of one name shares one synthetic stop.
+    fn unknown_variable(&mut self, name: &'a str, default: Option<&'a [Node]>, register: bool) {
+        let known = self.unknown.get(name).cloned();
+        let start = self.len16;
+        match known {
+            Some((index, text)) => {
+                self.verbatim(&text);
+                if register {
+                    self.add_range(index, start, false);
+                }
+            }
+            None => {
+                let from = self.out.len();
+                match default {
+                    Some(children) => self.render(children, register),
+                    None => self.verbatim(name),
+                }
+                if register {
+                    let index = self.next_synthetic;
+                    self.next_synthetic = index.saturating_add(1);
+                    self.add_range(index, start, true);
+                    let text = self.out[from..].to_owned();
+                    self.unknown.insert(name.to_owned(), (index, text));
+                }
             }
         }
     }

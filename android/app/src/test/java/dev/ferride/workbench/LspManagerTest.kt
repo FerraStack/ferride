@@ -480,6 +480,49 @@ class LspManagerTest {
         }
     }
 
+    @Test
+    fun serverRowsKeepTheirOrderWhateverSnippetsJoin() {
+        val items = listOf(LspCompletion("profile", "fn", "profile_a()"), LspCompletion("pro", "fn", "pro_b()"))
+        val serverOnly = CompletionPopupState("p", 0, 3, "pro", items)
+        assertEquals(listOf("profile", "pro"), serverOnly.filteredItems.map { it.label })
+
+        // A snippet typed exactly goes first; the server's rows stay as they were among themselves.
+        val snippets = Snippets.parse("""{ "s": { "prefix": "pro", "body": "x" } }""")
+        val mixed = serverOnly.copy(snippets = snippets, linePrefix = "pro")
+        assertEquals(
+            listOf("pro" to true, "profile" to false, "pro" to false),
+            mixed.filteredItems.map { it.label to (it.snippet != null) },
+        )
+    }
+
+    @Test
+    fun withoutSnippetsEnterAcceptsTheServersFirstRow() {
+        val pool = Executors.newCachedThreadPool()
+        val io = pool.asCoroutineDispatcher()
+        try {
+            val launcher = FakeLspLauncher { _, _ ->
+                FakeLspSession().apply {
+                    nextCompletions = listOf(LspCompletion("profile", "fn", "profile_a()"), LspCompletion("pro", "fn", "pro_b()"))
+                }
+            }
+            val state = rustStateWithServer(launcher, io)
+            val tab = state.activeTab!!
+            val model = tab.model!!
+            model.selection = Sel.caret(model.length)
+            model.insert("pro", true)
+            state.onEditorChanged(tab, contentChanged = true)
+            state.lsp.triggerCompletion()
+            waitUntil { state.lsp.completionPopup?.loading == false }
+            assertEquals(listOf("profile", "pro"), state.lsp.completionPopup!!.filteredItems.map { it.label })
+            assertTrue(state.onEditorKeyDown(KeyEvent.KEYCODE_ENTER, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+            assertEquals("fn main() {}\nprofile_a()", model.text())
+            state.closeLspNow()
+        } finally {
+            io.close()
+            pool.shutdownNow()
+        }
+    }
+
     private fun waitUntil(timeoutMs: Long = 5000L, predicate: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!predicate()) {

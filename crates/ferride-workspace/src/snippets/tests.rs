@@ -215,9 +215,48 @@ fn variables_expand_in_all_three_forms() {
 }
 
 #[test]
-fn an_unset_variable_uses_its_default_or_nothing() {
-    let e = expand("[$UNKNOWN][${UNKNOWN:fallback}]", ExpandOptions::default(), &vars);
+fn a_known_variable_without_a_value_uses_its_default_or_nothing() {
+    let e = expand(
+        "[$CLIPBOARD][${CLIPBOARD:fallback}]",
+        ExpandOptions::default(),
+        &vars,
+    );
     assert_eq!(e.text, "[][fallback]");
+    assert_eq!(
+        e.stops.iter().map(|s| s.index).collect::<Vec<_>>(),
+        [0],
+        "no stop for a known variable"
+    );
+}
+
+#[test]
+fn an_unknown_variable_becomes_a_placeholder_showing_its_name() {
+    let e = expand(
+        "[$SomeName][$SomeName]${2:tail}$0",
+        ExpandOptions::default(),
+        &vars,
+    );
+    assert_eq!(e.text, "[SomeName][SomeName]tail");
+    assert_eq!(e.stops.iter().map(|s| s.index).collect::<Vec<_>>(), [2, 3, 0]);
+    // One synthetic stop after the numbered ones; both uses are its ranges, the first being primary.
+    assert_eq!(stop(&e, 3).ranges, [1..9, 11..19]);
+    assert_eq!(slice(&e, &stop(&e, 3).ranges[1]), "SomeName");
+}
+
+#[test]
+fn an_unknown_variable_shows_its_default_and_each_name_gets_its_own_stop() {
+    let e = expand("${A:one}-${B}-$A-${1:x}", ExpandOptions::default(), &vars);
+    assert_eq!(e.text, "one-B-one-x");
+    assert_eq!(e.stops.iter().map(|s| s.index).collect::<Vec<_>>(), [1, 2, 3, 0]);
+    assert_eq!(stop(&e, 2).ranges, [0..3, 6..9], "A: primary and mirror");
+    assert_eq!(stop(&e, 3).ranges, [4..5], "B");
+}
+
+#[test]
+fn a_set_variable_wins_over_the_unknown_placeholder() {
+    let e = expand("$NOTE|$TM_FILENAME", ExpandOptions::default(), &vars);
+    assert_eq!(e.text, "a\nb|main.rs");
+    assert_eq!(e.stops.iter().map(|s| s.index).collect::<Vec<_>>(), [0]);
 }
 
 #[test]
@@ -264,8 +303,13 @@ fn variable_values_are_inserted_as_they_are() {
 
 #[test]
 fn names_stop_at_the_first_non_word_character() {
-    let e = expand("$TM_FILENAME.bak $NOPE_x-y", ExpandOptions::default(), &vars);
-    assert_eq!(e.text, "main.rs.bak -y");
+    let e = expand("$TM_FILENAME.bak $CLIPBOARD_x-y", ExpandOptions::default(), &vars);
+    assert_eq!(
+        e.text, "main.rs.bak CLIPBOARD_x-y",
+        "CLIPBOARD_x is an unknown name, not CLIPBOARD"
+    );
+    let e = expand("$CLIPBOARD-y", ExpandOptions::default(), &vars);
+    assert_eq!(e.text, "-y");
 }
 
 #[test]

@@ -292,6 +292,297 @@ class SnippetCompletionTest {
         assertEquals("[text](https://link)", t.activeModel!!.text())
     }
 
+    // ----- a stale popup never edits other text -------------------------------------------------
+
+    private fun typeAt(s: WorkbenchState, offset: Int, text: String) {
+        val tab = s.activeTab!!
+        val m = tab.model!!
+        m.selection = Sel.caret(offset)
+        m.insert(text, true)
+        s.onEditorChanged(tab, true)
+    }
+
+    @Test
+    fun movingTheCaretToAnotherLineClosesThePopupSoEnterLeavesTheTextAlone() {
+        val s = state(text = "\nlet keep = 1;")
+        val tab = s.activeTab!!
+        val m = tab.model!!
+        typeAt(s, 0, "fn")
+        assertNotNull(s.lsp.completionPopup)
+        m.selection = Sel.caret(m.length) // a tap or an arrow key: no edit
+        s.onEditorChanged(tab, false)
+        assertNull(s.lsp.completionPopup)
+        assertFalse(key(s, KeyEvent.KEYCODE_ENTER))
+        assertFalse(key(s, KeyEvent.KEYCODE_TAB))
+        assertEquals("fn\nlet keep = 1;", m.text())
+    }
+
+    @Test
+    fun acceptingRefusesWhenTheCaretMovedWithoutTheEditorSayingSo() {
+        val s = state(text = "\nlet keep = 1;")
+        val m = s.activeModel!!
+        typeAt(s, 0, "fn")
+        m.selection = Sel.caret(m.length) // no onEditorChanged
+        assertFalse(s.lsp.acceptCompletion())
+        assertNull(s.lsp.completionPopup)
+        assertEquals("fn\nlet keep = 1;", m.text())
+
+        typeAt(s, 0, "f") // reopen, then select text instead of moving
+        m.selection = Sel(0, m.length)
+        assertFalse(s.lsp.acceptCompletion(s.lsp.completionPopup!!.filteredItems.first()))
+        assertEquals("ffn\nlet keep = 1;", m.text())
+    }
+
+    // ----- real editor view: stops follow the edits ---------------------------------------------
+
+    private fun viewFor(s: WorkbenchState): CodeEditorView {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val tab = s.activeTab!!
+        val view = CodeEditorView(activity).apply { magnifierEnabled = false }
+        view.setModel(s.activeModel!!)
+        view.onChange = { changed -> s.onEditorChanged(tab, changed) }
+        view.onSnippetStop = { start, end, choices -> s.onSnippetStop(tab, start, end, choices) }
+        view.onInterceptKeyDown = { code, event -> s.onEditorKeyDown(code, event) }
+        activity.setContentView(view)
+        shadowOf(Looper.getMainLooper()).idle()
+        s.editor = view
+        return view
+    }
+
+    private fun CodeEditorView.tab() = onKeyDown(KeyEvent.KEYCODE_TAB, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB))
+
+    private fun CodeEditorView.selected(): String = model!!.let { it.textRange(it.selection.start, it.selection.end) }
+
+    @Test
+    fun typingIntoAPlaceholderDoesNotOpenAPopupThatStealsTab() {
+        val s = state()
+        val view = viewFor(s)
+        type(s, "fn")
+        key(s, KeyEvent.KEYCODE_ENTER)
+        assertEquals("name", view.selected())
+        assertTrue(view.snippetActive)
+        view.insertText("f")
+        view.insertText("o") // the text grows: this used to open the "for" suggestion
+        assertNull(s.lsp.completionPopup)
+        val m = s.activeModel!!
+        assertEquals("fn fo() {\n    \n}", m.text())
+        assertTrue(view.tab())
+        assertEquals("the parameter list is stop 2", "fn fo(".length, m.selection.head)
+        assertEquals("fn fo() {\n    \n}", m.text())
+    }
+
+    private val nested = Snippets.parse(
+        """{ "n": { "prefix": "nn", "body": "${'$'}{1:a${'$'}{2:bc}} ${'$'}{3:done}${'$'}0" } }""",
+    ).single()
+
+    @Test
+    fun replacingAParentWithTheSameLengthSkipsItsOverwrittenChild() {
+        val s = state()
+        val view = viewFor(s)
+        s.insertSnippet(nested)
+        assertEquals("abc", view.selected())
+        view.insertText("xyz")
+        assertTrue(view.tab())
+        assertEquals("done", view.selected())
+        assertEquals("xyz done", s.activeModel!!.text())
+        assertTrue(view.tab())
+        assertEquals("the final cursor", "xyz done".length, s.activeModel!!.selection.head)
+    }
+
+    @Test
+    fun replacingAParentWithADifferentLengthSkipsItsOverwrittenChildToo() {
+        val s = state()
+        val view = viewFor(s)
+        s.insertSnippet(nested)
+        view.insertText("wxyz")
+        assertTrue(view.tab())
+        assertEquals("done", view.selected())
+        assertEquals("wxyz done", s.activeModel!!.text())
+    }
+
+    @Test
+    fun editingAChildKeepsItsParentAndTheStopsAfterThem() {
+        val s = state()
+        val view = viewFor(s)
+        s.insertSnippet(nested)
+        assertTrue(view.tab())
+        assertEquals("bc", view.selected())
+        view.insertText("12345")
+        assertTrue(view.tab())
+        assertEquals("done", view.selected())
+        assertEquals("a12345 done", s.activeModel!!.text())
+    }
+
+    private val mirrored = Snippets.parse(
+        """{ "m": { "prefix": "mm", "body": "${'$'}{1:name} = ${'$'}1${'$'}0" } }""",
+    ).single()
+
+    @Test
+    fun aRepeatedStopStaysEqualAsItIsEdited() {
+        val s = state()
+        val view = viewFor(s)
+        s.insertSnippet(mirrored)
+        assertEquals("name = name", s.activeModel!!.text())
+        view.insertText("value")
+        assertEquals("value = value", s.activeModel!!.text())
+        view.insertText("s")
+        view.insertText("!")
+        assertEquals("values! = values!", s.activeModel!!.text())
+        assertEquals("the caret stays in the first one", "values!".length, s.activeModel!!.selection.head)
+        view.onKeyDown(KeyEvent.KEYCODE_DEL, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+        assertEquals("values = values", s.activeModel!!.text())
+        assertTrue(view.tab())
+        assertEquals("Tab reaches the shifted final cursor", "values = values".length, s.activeModel!!.selection.head)
+        assertFalse(view.snippetActive)
+    }
+
+    @Test
+    fun leavingTheSnippetEndsTheWalk() {
+        val s = state(text = "x\n")
+        val view = viewFor(s)
+        s.activeModel!!.selection = Sel.caret(2)
+        s.insertSnippet(nested)
+        assertTrue(view.snippetActive)
+        view.moveCursor(dev.ferride.editor.EditorActions.Direction.Up, false)
+        assertFalse(view.snippetActive)
+        s.activeModel!!.selection = Sel.caret(s.activeModel!!.length)
+        view.insertText("a") // not a stop any more: Tab is an indent
+        assertTrue(view.tab())
+        assertEquals("x\nabc donea   ", s.activeModel!!.text())
+    }
+
+    // ----- choices ----------------------------------------------------------------------------
+
+    private val task = Snippets.parse(
+        """{ "task": { "prefix": "task", "body": ["- [${'$'}{1| ,x|}] ${'$'}{2:text}", "${'$'}{0}"] } }""",
+    ).single()
+
+    @Test
+    fun theOptionsOfAChoiceStopAreOfferedAndOneCanBePicked() {
+        val s = state(file = "a.md")
+        val view = viewFor(s)
+        s.insertSnippet(task)
+        val m = s.activeModel!!
+        assertEquals("- [ ] text\n", m.text())
+        assertEquals(" ", view.selected())
+        val popup = s.lsp.completionPopup!!
+        assertTrue(popup.isChoice)
+        assertEquals(listOf("(space)", "x"), popup.filteredItems.map { it.label })
+        assertEquals(listOf("Choice", "Choice"), popup.filteredItems.map { it.detail })
+
+        assertTrue(s.lsp.acceptCompletion(popup.filteredItems[1]))
+        assertEquals("- [x] text\n", m.text())
+        assertNull(s.lsp.completionPopup)
+        assertTrue(view.tab())
+        assertEquals("the rest of the expansion goes on to the next stop", "text", view.selected())
+    }
+
+    @Test
+    fun aChoiceCanBePickedWithTheKeysAndTabKeepsTheDefault() {
+        val s = state(file = "a.md")
+        viewFor(s)
+        s.insertSnippet(task)
+        assertTrue(key(s, KeyEvent.KEYCODE_DPAD_DOWN))
+        assertEquals(1, s.lsp.completionPopup!!.selectedIndex)
+        assertTrue(key(s, KeyEvent.KEYCODE_ENTER))
+        assertEquals("- [x] text\n", s.activeModel!!.text())
+
+        val t = state(file = "b.md")
+        val second = viewFor(t)
+        t.insertSnippet(task)
+        assertTrue("Tab is not taken by the popup", second.tab())
+        assertEquals("text", second.selected())
+        assertNull("the popup went with the stop", t.lsp.completionPopup)
+        assertEquals("- [ ] text\n", t.activeModel!!.text())
+    }
+
+    @Test
+    fun typingOverAChoiceStopClosesItsOptions() {
+        val s = state(file = "a.md")
+        val view = viewFor(s)
+        s.insertSnippet(task)
+        view.insertText("y")
+        assertNull(s.lsp.completionPopup)
+        assertEquals("- [y] text\n", s.activeModel!!.text())
+        assertTrue(view.tab())
+        assertEquals("text", view.selected())
+    }
+
+    // ----- prefixes that hold spaces and punctuation ------------------------------------------
+
+    private val fenced = Snippets.parse(
+        """
+        {
+          "Insert fenced code block": { "prefix": ["fenced codeblock", "c-b"], "body": ["```${'$'}{1|python,rust|}", "${'$'}0", "```"] },
+          "Insert link": { "prefix": "link", "body": "[${'$'}{1:text}](${'$'}{2:url})${'$'}0" }
+        }
+        """.trimIndent(),
+    )
+
+    private fun markdownState(text: String = ""): WorkbenchState {
+        val s = state(file = "a.md", text = text)
+        s.snippetLoader = { if (it == "markdown") fenced else emptyList() }
+        return s
+    }
+
+    @Test
+    fun aPrefixWithASpaceIsExpandedWhole() {
+        val s = markdownState("intro ")
+        type(s, "fenced codeblock")
+        assertEquals("fenced codeblock", labels(s).first())
+        assertTrue(key(s, KeyEvent.KEYCODE_ENTER))
+        assertEquals("intro ```python\n\n```", s.activeModel!!.text())
+    }
+
+    @Test
+    fun theSpaceDoesNotCloseThePopupWhileThePrefixStillMatches() {
+        val s = markdownState()
+        type(s, "fenced")
+        assertNotNull(s.lsp.completionPopup)
+        type(s, " ")
+        assertEquals(listOf("fenced codeblock"), labels(s))
+        type(s, "x")
+        assertNull("nothing starts with 'fenced x'", s.lsp.completionPopup)
+    }
+
+    @Test
+    fun explicitCompletionReplacesTheWholeTypedPrefix() {
+        val s = markdownState("x\n")
+        val tab = s.activeTab!!
+        val m = tab.model!!
+        m.selection = Sel.caret(m.length)
+        m.insert("fenced codeblock", true) // typed without the editor reporting each key
+        s.lsp.triggerCompletion()
+        assertEquals("fenced codeblock", labels(s).first())
+        assertTrue(s.lsp.acceptCompletion())
+        assertEquals("x\n```python\n\n```", m.text())
+    }
+
+    @Test
+    fun aPrefixWithPunctuationIsTypedAndExpandedWhole() {
+        val s = markdownState()
+        type(s, "c-b")
+        assertEquals(listOf("c-b"), labels(s))
+        assertTrue(key(s, KeyEvent.KEYCODE_ENTER))
+        assertEquals("```python\n\n```", s.activeModel!!.text())
+
+        val t = markdownState("see c-b")
+        val m = t.activeModel!!
+        m.selection = Sel.caret(m.length)
+        t.lsp.triggerCompletion()
+        assertEquals("c-b", labels(t).first())
+        assertTrue(t.lsp.acceptCompletion())
+        assertEquals("see ```python\n\n```", m.text())
+    }
+
+    @Test
+    fun aPrefixIsNotMatchedInTheMiddleOfAWord() {
+        val s = markdownState("xlink")
+        s.activeModel!!.selection = Sel.caret(5)
+        s.lsp.triggerCompletion()
+        assertNull("'xlink' is a word of its own, not 'x' then 'link'", s.lsp.completionPopup)
+    }
+
     // ----- Insert Snippet ---------------------------------------------------------------------
 
     @Test

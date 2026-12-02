@@ -37,21 +37,27 @@ class SnippetScreenshotTest {
 
     private val code = "/// Greets someone.\nfn greet(name: &str) {\n    println!(\"hello, {name}\");\n}\n\n"
 
-    private fun shoot(name: String, dark: Boolean, setup: (WorkbenchState) -> Unit) {
+    private fun shoot(
+        name: String,
+        dark: Boolean,
+        file: String = "src/lib.rs",
+        text: String = code,
+        setup: (WorkbenchState) -> Unit,
+    ) {
         val assets = ApplicationProvider.getApplicationContext<Context>().assets
         val store = SnippetStore(
-            builtIn = { file -> runCatching { assets.open("snippets/$file.json").bufferedReader().use { it.readText() } }.getOrNull() },
+            builtIn = { lang -> runCatching { assets.open("snippets/$lang.json").bufferedReader().use { it.readText() } }.getOrNull() },
             user = { null },
         )
         val state = WorkbenchState(
-            FakeWorkspaceBackend(initialFiles = mapOf("src/lib.rs" to code)),
+            FakeWorkspaceBackend(initialFiles = mapOf(file to text)),
             CoroutineScope(Dispatchers.Unconfined),
             Dispatchers.Unconfined,
             settingsStore = InMemorySettingsStore(),
         )
         state.snippetLoader = store::forLanguage
         state.systemDark = dark
-        state.start("src/lib.rs")
+        state.start(file)
         compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
         compose.waitForIdle()
         compose.runOnIdle { setup(state) }
@@ -85,6 +91,16 @@ class SnippetScreenshotTest {
         assertEquals("name", m.textRange(m.selection.start, m.selection.end))
     }
 
+    /** The built-in Markdown task list: its first stop offers the options of a choice. */
+    private fun choiceStop(s: WorkbenchState) {
+        val task = s.snippetsFor(s.activeTab).first { it.prefixes.contains("task") }
+        s.activeModel!!.let { it.selection = Sel.caret(it.length) }
+        s.insertSnippet(task)
+        val rows = s.lsp.completionPopup!!.filteredItems
+        assertEquals(listOf("(space)", "x"), rows.map { it.label })
+        s.onEditorKeyDown(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
+    }
+
     private fun insertSnippetPick(s: WorkbenchState) {
         s.commands.get(CommandIds.INSERT_SNIPPET)!!.run()
         assertNotNull(s.quickPick)
@@ -107,6 +123,14 @@ class SnippetScreenshotTest {
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
     fun phoneInsertSnippetLight() = shoot("phone_insert_snippet", dark = false, setup = ::insertSnippetPick)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneSnippetChoiceDark() =
+        shoot("phone_snippet_choice", dark = true, file = "notes.md", text = "# Todo\n\n", setup = ::choiceStop)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneSnippetChoiceLight() =
+        shoot("phone_snippet_choice", dark = false, file = "notes.md", text = "# Todo\n\n", setup = ::choiceStop)
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
     fun tabletSnippetCompletionDark() = shoot("tablet_snippet_completion", dark = true, setup = ::popupWithSecondRowSelected)

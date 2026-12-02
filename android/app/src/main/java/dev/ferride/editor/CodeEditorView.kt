@@ -1378,6 +1378,10 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     /** After any content change: refresh, keep the caret visible, notify. */
     internal fun afterEdit(fromIme: Boolean) {
+        snippet?.let { session ->
+            val m = liveModel
+            if (m == null || !session.onEdit(m)) endSnippet()
+        }
         hideSelectionControls()
         extractedStale = true
         invalidateLines()
@@ -1390,6 +1394,10 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     internal fun afterSelectionChange(fromIme: Boolean) {
+        snippet?.let { session ->
+            val m = liveModel
+            if (m == null || !session.onSelection(m)) endSnippet()
+        }
         invalidate()
         ensureCaretVisible()
         restartBlink()
@@ -1605,16 +1613,18 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     // ----- snippets ----------------------------------------------------------------------------
     // After a snippet is inserted its first tab stop is selected; Tab moves to
-    // the next one (stops after the current shift by however much was typed),
-    // ending at $0. Moving away or pressing Esc ends the session.
-
-    private class SnippetSession(
-        val stops: MutableList<IntRange>,
-        var current: Int,
-        var lengthAtStop: Int,
-    )
+    // the next one that is still there, ending at $0. The stops follow the
+    // edits ([SnippetSession]). Moving out of the snippet or pressing Esc ends it.
 
     private var snippet: SnippetSession? = null
+
+    override val snippetActive: Boolean get() = snippet != null
+
+    /**
+     * Tab stop selected: its range and, for `${1|a,b|}`, the options to pick
+     * from (empty otherwise, which also says "no stop is selected any more").
+     */
+    var onSnippetStop: ((start: Int, end: Int, choices: List<String>) -> Unit)? = null
 
     override fun insertSnippet(expanded: ExpandedSnippet) {
         val m = liveModel ?: return
@@ -1623,48 +1633,53 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         m.sealUndoGroup()
         val sel = m.selection
         val base = sel.start
-        m.replace(sel.start, sel.end, expanded.text, false)
+        val end = m.replace(sel.start, sel.end, expanded.text, false)
         m.sealUndoGroup()
-        val stops = expanded.stops.map { stop -> stop.ranges.first().let { (it.first + base)..(it.last + base) } }.toMutableList()
-        snippet = if (stops.size > 1) SnippetSession(stops, 0, m.length) else null
-        selectStop(m, stops.first())
+        val session = SnippetSession.create(m, expanded, base, end - base)
+        val stop = session.currentStop
+        selectStop(m, stop.primary.start, stop.primary.end)
+        session.snapshot(m)
+        snippet = session.takeIf { it.hasStops }
         afterExternalEdit()
+        announceStop(snippet?.currentStop)
     }
 
-    private fun selectStop(m: EditorModel, r: IntRange) {
-        // An empty range is `start until start` (last = start - 1).
-        m.selection = Sel(r.first.coerceIn(0, m.length), (r.last + 1).coerceIn(0, m.length))
+    private fun selectStop(m: EditorModel, start: Int, end: Int) {
+        m.selection = Sel(start.coerceIn(0, m.length), end.coerceIn(0, m.length))
+    }
+
+    private fun announceStop(stop: SnippetSession.Stop?) {
+        val span = stop?.primary
+        onSnippetStop?.invoke(span?.start ?: -1, span?.end ?: -1, stop?.choices.orEmpty())
+    }
+
+    private fun endSnippet() {
+        if (snippet == null) return
+        snippet = null
+        announceStop(null)
     }
 
     /** Tab inside a snippet: jump to the next tab stop. False when there's no active snippet. */
     private fun nextSnippetStop(): Boolean {
         val m = liveModel ?: return false
         val session = snippet ?: return false
-        val cur = session.stops[session.current]
-        val delta = m.length - session.lengthAtStop
-        val head = m.selection.head
-        // Typing elsewhere ends the snippet.
-        if (head < cur.first || head > cur.last + 1 + delta) {
-            snippet = null
+        if (!session.contains(m.selection.head)) {
+            endSnippet()
             return false
         }
-        // Typing over a placeholder replaces the stops nested inside it: skip those.
-        var next = session.current + 1
-        if (delta != 0) {
-            while (next < session.stops.lastIndex && session.stops[next].first in cur.first..cur.last) next++
+        val stop = session.advance()
+        if (stop == null) {
+            endSnippet()
+            return false
         }
-        for (k in next until session.stops.size) {
-            val r = session.stops[k]
-            if (r.first >= cur.first) session.stops[k] = (r.first + delta)..(r.last + delta)
-        }
-        session.current = next
-        session.lengthAtStop = m.length
         clearComposing()
         m.sealUndoGroup()
-        selectStop(m, session.stops[session.current])
-        if (session.current == session.stops.lastIndex) snippet = null
+        selectStop(m, stop.primary.start, stop.primary.end)
+        session.snapshot(m)
+        if (session.isLast) snippet = null
         afterSelectionChange(fromIme = false)
         imeSink.restartInput(this)
+        announceStop(stop.takeIf { !session.isLast })
         return true
     }
 
@@ -1719,11 +1734,13 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     override fun undo() {
         val m = liveModel ?: return
+        endSnippet()
         if (m.undo()) afterExternalEdit()
     }
 
     override fun redo() {
         val m = liveModel ?: return
+        endSnippet()
         if (m.redo()) afterExternalEdit()
     }
 
@@ -1742,7 +1759,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     override fun escape() {
         val m = liveModel ?: return
-        snippet = null
+        endSnippet()
         hideSelectionControls()
         if (m.selection.isEmpty) return
         m.selection = Sel.caret(m.selection.head)
