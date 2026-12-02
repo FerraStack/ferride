@@ -45,7 +45,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -244,7 +247,7 @@ private fun EditorTabItem(tab: EditorTab, active: Boolean, onSelect: () -> Unit,
             } else if (tab.kind == TabKind.Welcome) {
                 CodiconIcon(Codicon.ROCKET, fg)
             } else {
-                FileIcon(tab.name)
+                FileIcon(tab.name, background = if (active) c.tabActiveBackground else c.tabInactiveBackground)
             }
             Spacer(Modifier.width(4.dp))
             Text(
@@ -268,8 +271,16 @@ private fun EditorTabItem(tab: EditorTab, active: Boolean, onSelect: () -> Unit,
                 }
             }
         }
-        if (active) Box(Modifier.fillMaxWidth().height(1.5.dp).background(c.tabActiveBorderTop).align(Alignment.TopStart))
-        Box(Modifier.width(1.dp).fillMaxHeight().background(c.tabBorder).align(Alignment.CenterEnd))
+        // Decoration follows the measured content. It must not make a short tab grow to the cap.
+        Box(Modifier.matchParentSize().drawBehind {
+            if (active) drawRect(c.tabActiveBorderTop, size = Size(size.width, 1.5.dp.toPx()))
+            val borderWidth = 1.dp.toPx()
+            drawRect(
+                c.tabBorder,
+                topLeft = Offset(size.width - borderWidth, 0f),
+                size = Size(borderWidth, size.height),
+            )
+        })
     }
 }
 
@@ -292,7 +303,7 @@ private fun Breadcrumbs(state: WorkbenchState, tab: EditorTab) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         parts.forEachIndexed { i, p ->
-            if (i == parts.lastIndex) FileIcon(p)
+            if (i == parts.lastIndex) FileIcon(p, background = c.editorBackground)
             Text(p, color = c.breadcrumbForeground, fontSize = 12.sp, maxLines = 1, softWrap = false)
             if (i < parts.lastIndex || chain.isNotEmpty()) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.breadcrumbForeground, modifier = Modifier.size(14.dp))

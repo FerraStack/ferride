@@ -79,6 +79,9 @@ data class SettingDef(
     val commonlyUsed: Boolean = false,
 )
 
+private const val SYSTEM_COLOR_THEME = "Automatic (System)"
+private const val NO_COLOR_THEME_OVERRIDE = "System Default (No Override)"
+
 fun settingDefs(themeNames: List<String>): List<SettingDef> = listOf(
     SettingDef(
         Settings.EDITOR_FONT_SIZE, SettingGroup.TextEditor, "Editor", "Font Size",
@@ -142,7 +145,20 @@ fun settingDefs(themeNames: List<String>): List<SettingDef> = listOf(
     SettingDef(
         Settings.WORKBENCH_COLOR_THEME, SettingGroup.Workbench, "Workbench", "Color Theme",
         "Specifies the color theme used in the workbench when the system scheme isn't followed.",
-        SettingControl.Choice(themeNames, { it.colorTheme.ifEmpty { themeNames.first() } }, { s, v -> s.copy(colorTheme = v, autoDetectColorScheme = false) }),
+        SettingControl.Choice(
+            listOf(SYSTEM_COLOR_THEME) + themeNames,
+            {
+                when {
+                    it.autoDetectColorScheme -> SYSTEM_COLOR_THEME
+                    it.colorTheme in themeNames -> it.colorTheme
+                    else -> NO_COLOR_THEME_OVERRIDE
+                }
+            },
+            { s, v ->
+                if (v == SYSTEM_COLOR_THEME) s.copy(autoDetectColorScheme = true)
+                else s.copy(colorTheme = v, autoDetectColorScheme = false)
+            },
+        ),
         commonlyUsed = true,
     ),
     SettingDef(

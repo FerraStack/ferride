@@ -58,9 +58,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import dev.ferride.core.FerruxStatus
 import dev.ferride.scm.GitCommandIds
 import dev.ferride.editor.EditorActions
@@ -372,7 +376,7 @@ private fun RowScope.ScmStatusItems(state: WorkbenchState, compact: Boolean) {
     }
     StatusItem(Codicons.sourceControl, label, flexible = true) { state.commands.execute(GitCommandIds.CHECKOUT) }
     when {
-        scm.operation != null -> StatusItem(Codicons.sync, null, description = "Syncing") {}
+        scm.operation != null -> StatusItem(Codicons.sync, null, description = "Syncing")
         head.upstream != null -> {
             val text = if (compact && head.ahead == 0 && head.behind == 0) null else "${head.behind}↓ ${head.ahead}↑"
             StatusItem(Codicons.sync, text, description = "Sync Changes") { state.commands.execute(GitCommandIds.SYNC) }
@@ -399,16 +403,17 @@ private fun RowScope.StatusItem(
     text: String?,
     description: String? = null,
     flexible: Boolean = false,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
 ) {
     val c = LocalWorkbenchColors.current
     val sizing = if (flexible) Modifier.weight(1f, fill = false) else Modifier
+    val action = if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier
     Row(
-        sizing.heightIn(min = 24.dp).clickable(onClick = onClick).padding(horizontal = 6.dp),
+        sizing.heightIn(min = 24.dp).then(action).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(icon, text ?: description, tint = c.statusBarForeground, modifier = Modifier.size(14.dp))
+            Icon(icon, description, tint = c.statusBarForeground, modifier = Modifier.size(14.dp))
             if (text != null) Spacer(Modifier.width(4.dp))
         }
         if (text != null) {
@@ -487,8 +492,8 @@ private val EXTRA_KEYS: List<ExtraKey> = listOf(
 @Composable
 fun SymbolsRow(state: WorkbenchState) {
     val c = LocalWorkbenchColors.current
-    // The alternates popup floats one key height above the key, whatever the screen density.
-    val popupLift = with(LocalDensity.current) { 52.dp.roundToPx() }
+    val popupGap = with(LocalDensity.current) { 4.dp.roundToPx() }
+    val popupPosition = remember(popupGap) { KeyAlternatesPosition(popupGap) }
     Column(Modifier.fillMaxWidth().background(c.sideBarBackground)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.panelBorder))
         Row(
@@ -518,7 +523,7 @@ fun SymbolsRow(state: WorkbenchState) {
                         Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(3.dp).background(c.descriptionForeground, RoundedCornerShape(50)))
                     }
                     if (showAlternates) {
-                        Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, -popupLift), onDismissRequest = { showAlternates = false }) {
+                        Popup(popupPositionProvider = popupPosition, onDismissRequest = { showAlternates = false }) {
                             Row(
                                 Modifier.background(c.quickInputBackground, RoundedCornerShape(6.dp))
                                     .border(1.dp, c.panelBorder, RoundedCornerShape(6.dp))
@@ -554,5 +559,23 @@ fun SymbolsRow(state: WorkbenchState) {
                 state.editor?.redo()
             }
         }
+    }
+}
+
+/** Anchor the alternates above the whole key and keep the popup inside the visible (IME-adjusted) window. */
+internal class KeyAlternatesPosition(private val gap: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val x = anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2
+        val above = anchorBounds.top - gap - popupContentSize.height
+        val y = if (above >= 0) above else anchorBounds.bottom + gap
+        return IntOffset(
+            x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+            y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)),
+        )
     }
 }

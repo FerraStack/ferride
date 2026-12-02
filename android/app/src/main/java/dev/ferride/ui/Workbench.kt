@@ -33,6 +33,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -86,7 +87,6 @@ fun FerrideWorkbench(
             onSurface = colors.inputForeground,
         )
     }
-    SystemBarAppearance(colors.isDark)
     val clipboard = LocalClipboardManager.current
     SideEffect { state.setClipboard = { clipboard.setText(AnnotatedString(it)) } }
     val config = LocalConfiguration.current
@@ -95,14 +95,26 @@ fun FerrideWorkbench(
         config.keyboard != Configuration.KEYBOARD_NOKEYS &&
             config.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES
         )
+    val chrome = workbenchChrome(colors.activityBarBackground)
     CompositionLocalProvider(LocalWorkbenchColors provides colors) {
         MaterialTheme(colorScheme = scheme) {
-            BoxWithConstraints(modifier.fillMaxSize().background(colors.activityBarBackground)) {
+            BoxWithConstraints(modifier.fillMaxSize().background(chrome)) {
                 val widthClass = when {
                     maxWidth >= 840.dp -> WidthClass.Expanded
                     maxWidth >= 600.dp -> WidthClass.Medium
                     else -> WidthClass.Compact
                 }
+                // Both safe-drawing gutters are painted by the root chrome. Full-window scrims
+                // dim those surfaces too, including on a light custom activity bar.
+                val scrimCount = listOf(
+                    widthClass != WidthClass.Expanded && state.sideBarVisible,
+                    state.paletteOpen,
+                    state.scm.quickPick != null,
+                    state.scm.inputBox != null,
+                ).count { it }
+                var barSurface = chrome
+                repeat(scrimCount) { barSurface = Color.Black.copy(alpha = SCRIM_ALPHA).compositeOver(barSurface) }
+                SystemBarAppearance(status = barSurface, navigation = barSurface)
                 LaunchedEffect(widthClass) {
                     state.compactWindow = widthClass == WidthClass.Compact
                     state.sideBarDocked = widthClass == WidthClass.Expanded

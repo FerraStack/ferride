@@ -9,13 +9,18 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,8 +36,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ferride.theme.LocalWorkbenchColors
-import dev.ferride.workbench.ContextMenuRequest
 import dev.ferride.workbench.ContextMenuItem
+import dev.ferride.workbench.ContextMenuRequest
 
 /**
  * A VS Code context menu (`menu.*` colors, separators between groups,
@@ -51,18 +56,22 @@ fun ContextMenuOverlay(request: ContextMenuRequest, onDismiss: () -> Unit) {
             onClick = onDismiss,
         ),
     )
+    val safe = WindowInsets.safeDrawing
     Layout(content = { MenuBody(request.items, onDismiss) }, modifier = Modifier.fillMaxSize()) { measurables, constraints ->
-        val menu = measurables.first().measure(constraints.copy(minWidth = 0, minHeight = 0))
         val margin = 8.dp.roundToPx()
-        val maxX = (constraints.maxWidth - menu.width - margin).coerceAtLeast(margin)
-        val x = request.x.toInt().coerceIn(margin, maxX)
-        // Open below the finger; flip above when it would run off the bottom.
-        val below = request.y.toInt()
-        val y = if (below + menu.height <= constraints.maxHeight - margin) {
-            below
-        } else {
-            (request.y.toInt() - menu.height).coerceAtLeast(margin)
-        }
+        val left = (safe.getLeft(this, layoutDirection) + margin).coerceAtMost(constraints.maxWidth)
+        val right = (constraints.maxWidth - safe.getRight(this, layoutDirection) - margin).coerceAtLeast(left)
+        val top = (safe.getTop(this) + margin).coerceAtMost(constraints.maxHeight)
+        val bottom = (constraints.maxHeight - safe.getBottom(this) - margin).coerceAtLeast(top)
+        val menu = measurables.single().measure(constraints.copy(
+            minWidth = 0, maxWidth = right - left,
+            minHeight = 0, maxHeight = bottom - top,
+        ))
+        val x = request.x.toInt().coerceIn(left, right - menu.width)
+        // Prefer below the finger, then above, then the closest safe fit. Tall menus can scroll.
+        val anchor = request.y.toInt()
+        val y = (if (anchor + menu.height <= bottom) anchor else anchor - menu.height)
+            .coerceIn(top, bottom - menu.height)
         layout(constraints.maxWidth, constraints.maxHeight) { menu.place(x, y) }
     }
 }
@@ -79,6 +88,7 @@ private fun MenuBody(items: List<ContextMenuItem>, onDismiss: () -> Unit) {
             .background(c.menuBackground, shape)
             .border(1.dp, c.menuBorder, shape)
             .padding(4.dp)
+            .verticalScroll(rememberScrollState())
             // Swallow taps on the menu's padding so they don't close it.
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
     ) {
@@ -107,14 +117,14 @@ private fun MenuRow(item: ContextMenuItem, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .height(36.dp)
+            .heightIn(min = 36.dp)
             .clip(RoundedCornerShape(3.dp))
             .background(if (pressed && item.enabled) c.menuSelectionBackground else Color.Transparent)
             .clickable(interaction, indication = null, enabled = item.enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(item.label, color = fg, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+        Text(item.label, color = fg, fontSize = 13.sp, modifier = Modifier.weight(1f))
         item.keybinding?.let {
             Box(Modifier.width(16.dp))
             Text(it, color = fg.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1)

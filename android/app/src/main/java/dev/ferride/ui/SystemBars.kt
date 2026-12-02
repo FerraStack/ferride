@@ -7,18 +7,24 @@ import android.view.View
 import android.view.Window
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-/**
- * Light bars need dark icons and dark bars light icons. The activity's edge-to-edge setup follows the
- * *system* dark mode, but the workbench theme can differ (a light theme on a dark system, or the other
- * way round), which left the clock and battery icons invisible on the title bar.
- */
-fun applySystemBarAppearance(window: Window, view: View, isDark: Boolean) {
+// This is also the fallback for translucent custom chrome, matching the launch window.
+internal fun workbenchChrome(background: Color): Color = background.compositeOver(Color(0xFF1F1F1F))
+
+internal fun applySystemBarAppearance(window: Window, view: View, status: Color, navigation: Color) {
     val controller = WindowCompat.getInsetsController(window, view)
-    controller.isAppearanceLightStatusBars = !isDark
-    controller.isAppearanceLightNavigationBars = !isDark
+    // Choose the higher contrast of black and white separately against the surface under each bar.
+    fun darkIcons(surface: Color): Boolean {
+        val luminance = surface.luminance() + 0.05f
+        return luminance / 0.05f >= 1.05f / luminance
+    }
+    controller.isAppearanceLightStatusBars = darkIcons(status)
+    controller.isAppearanceLightNavigationBars = darkIcons(navigation)
 }
 
 private fun Context.findActivity(): Activity? {
@@ -30,13 +36,13 @@ private fun Context.findActivity(): Activity? {
     return null
 }
 
-/** Keeps the status and navigation bar icon colours in step with the workbench theme. */
+/** Keeps the Android icon appearance in step with the surfaces drawn behind the bars. */
 @Composable
-fun SystemBarAppearance(isDark: Boolean) {
+internal fun SystemBarAppearance(status: Color, navigation: Color) {
     val view = LocalView.current
     if (view.isInEditMode) return
     SideEffect {
         val window = view.context.findActivity()?.window ?: return@SideEffect
-        applySystemBarAppearance(window, view, isDark)
+        applySystemBarAppearance(window, view, status, navigation)
     }
 }

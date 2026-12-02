@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -185,7 +186,7 @@ private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: 
             Spacer(Modifier.width(6.dp))
         }
         if (files) {
-            FileIcon(item.label)
+            FileIcon(item.label, background = if (selected) c.listActiveSelectionBackground.compositeOver(c.quickInputBackground) else c.quickInputBackground)
             Spacer(Modifier.width(6.dp))
         }
         // The label takes the remaining width (one weighted child, so it isn't

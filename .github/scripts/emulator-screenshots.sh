@@ -23,6 +23,7 @@ shoot() {
     adb logcat -d -t 400 | tee "$out/logcat.txt"
     exit 1
   fi
+  expect_text 'hello-ferride' "the editor is visible without a system dialog ($mode)"
   adb exec-out screencap -p > "$out/emulator_editor_${mode}.png"
 }
 
@@ -55,6 +56,7 @@ ui_dump() {
     sleep 1
   done
   echo "::warning::uiautomator dump failed" >&2
+  return 0
 }
 # Center "x y" of the first node whose text is exactly $1, read from a dump on stdin.
 center_of() {
@@ -74,10 +76,11 @@ dismiss_system_dialogs() {
   fi
 }
 expect_text() {
-  local want="$1" desc="$2" i found=0
+  local want="$1" desc="$2" i found=0 dump
   for i in $(seq 1 10); do
     dismiss_system_dialogs
-    if ui_dump | grep -Fq "$want"; then
+    dump="$(ui_dump)"
+    if grep -Fq "$want" <<<"$dump"; then
       found=1
       break
     fi
@@ -91,9 +94,10 @@ expect_text() {
   fi
 }
 expect_no_text() {
-  local unwanted="$1" desc="$2" i found=1
+  local unwanted="$1" desc="$2" i found=1 dump
   for i in $(seq 1 10); do
-    if ! ui_dump | grep -Fq "$unwanted"; then
+    dump="$(ui_dump)"
+    if [ -n "$dump" ] && ! grep -Fq "$unwanted" <<<"$dump"; then
       found=0
       break
     fi
@@ -267,5 +271,124 @@ fi
 adb exec-out screencap -p > "$out/emulator_scm_dark.png"
 echo "source control: OK"
 shoot light
+
+# Start a fresh process with a saved theme that disagrees with the emulator.
+# These captures show the application's first stable frame, not the OS starting
+# window (Android chooses that surface before reading the app's settings).
+audit_settings="$(adb shell run-as dev.ferride cat files/settings.json 2>/dev/null || true)"
+audit_ime_setting="$(adb shell settings get secure show_ime_with_hard_keyboard | tr -d '\r')"
+write_audit_settings() {
+  printf '%s\n' "$1" | adb shell -T 'run-as dev.ferride sh -c "cat > files/settings.json"'
+}
+restore_audit_settings() {
+  adb shell am force-stop dev.ferride >/dev/null 2>&1 || true
+  if [ -n "$audit_settings" ]; then
+    write_audit_settings "$audit_settings" || true
+  else
+    adb shell run-as dev.ferride rm -f files/settings.json || true
+  fi
+  if [ "$audit_ime_setting" = null ]; then
+    adb shell settings delete secure show_ime_with_hard_keyboard || true
+  else
+    adb shell settings put secure show_ime_with_hard_keyboard "$audit_ime_setting" || true
+  fi
+  adb shell run-as dev.ferride rm -f files/themes/ui-audit-theme.json || true
+  adb shell cmd uimode night no || true
+}
+trap restore_audit_settings EXIT
+adb shell settings put secure show_ime_with_hard_keyboard 1
+
+wait_for_ime() {
+  local wanted="$1" shown
+  for _ in $(seq 1 12); do
+    shown=false
+    if adb shell dumpsys input_method | grep 'mInputShown=true' >/dev/null; then
+      shown=true
+    fi
+    if [ "$shown" = "$wanted" ]; then return 0; fi
+    sleep 1
+  done
+  echo "::error::Expected IME visibility $wanted"
+  adb exec-out screencap -p > "$out/failure.png" || true
+  return 1
+}
+
+tap_field() {
+  local label="$1" x y
+  for _ in $(seq 1 8); do
+    if read -r x y < <(ui_dump | awk -v RS='<node ' -v label="$label" '
+      index($0, "content-desc=\"" label "\"") && match($0, /bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"/) {
+        b = substr($0, RSTART, RLENGTH); gsub(/[^0-9]+/, " ", b);
+        split(b, a, " "); print int((a[1]+a[3])/2), int((a[2]+a[4])/2); exit
+      }'); then
+      adb shell input tap "$x" "$y"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "::error::Can't locate the $label field"
+  return 1
+}
+
+tap_ime_search() {
+  # The API 34 portrait emulator's Latin keyboard places Search in the
+  # lower-right action key. Tap that key instead of injecting hardware Enter.
+  local density
+  density="$(adb shell wm density | grep -oE '[0-9]+' | tail -1)"
+  adb shell input tap "$((sw - 28 * density / 160))" "$((sh - 48 * density / 160))"
+}
+
+audit_launch() {
+  local system="$1" theme="$2"
+  adb shell am force-stop dev.ferride
+  adb shell cmd uimode night "$system"
+  write_audit_settings "{\"window.autoDetectColorScheme\":false,\"workbench.colorTheme\":\"$theme\"}"
+  adb shell am start -W -n dev.ferride/.MainActivity
+  expect_text "main.rs" "the saved workbench opens on a fresh process"
+}
+
+audit_find_ime() {
+  local theme="$1"
+  adb shell input keycombination 113 36 # Ctrl+H (Replace)
+  tap_field Find
+  wait_for_ime true
+  adb shell input text HashMap
+  expect_text '? of 3' 'Find sees three initial matches'
+  tap_ime_search
+  expect_text '1 of 3' 'the Find software-keyboard action selects the first match'
+  adb exec-out screencap -p > "$out/emulator_audit_find_ime_${theme}.png"
+
+  tap_field Replace
+  wait_for_ime true
+  adb shell input text Table
+  tap_ime_search
+  expect_text '1 of 2' 'the Replace software-keyboard action consumes one match'
+  expect_text 'collections::Table;' 'Replace edits the selected match in the editor'
+  adb exec-out screencap -p > "$out/emulator_audit_replace_ime_${theme}.png"
+
+  adb shell input keyevent 4
+  wait_for_ime false
+  expect_text '1 of 2' 'the first Back hides the IME without closing Find'
+  adb shell input keyevent 4
+  expect_no_text '1 of 2' 'the second Back closes Find'
+  alive 'Back closes Find without leaving the workbench'
+  expect_text 'main.rs' 'the workbench still shows the active editor after Back'
+}
+
+audit_launch no "Ferride Dark Modern"
+adb exec-out screencap -p > "$out/emulator_audit_dark_app_light_os.png"
+audit_find_ime dark
+audit_launch yes "Ferride Light Modern"
+adb exec-out screencap -p > "$out/emulator_audit_light_app_dark_os.png"
+audit_find_ime light
+
+# Dark-typed custom theme whose independently supplied chrome color is light.
+adb shell run-as dev.ferride mkdir -p files/themes
+printf '%s\n' '{"name":"Audit Chrome","type":"dark","colors":{"activityBar.background":"#FFFFFF","activityBar.foreground":"#1F1F1F","activityBar.inactiveForeground":"#616161"}}' |
+  adb shell -T 'run-as dev.ferride sh -c "cat > files/themes/ui-audit-theme.json"'
+audit_launch no "Audit Chrome"
+adb exec-out screencap -p > "$out/emulator_audit_custom_white_chrome.png"
+restore_audit_settings
+trap - EXIT
 adb logcat -d -t 400 > "$out/logcat.txt" || true
 ls -la "$out"

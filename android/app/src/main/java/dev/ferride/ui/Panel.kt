@@ -342,7 +342,7 @@ private fun ProblemsList(state: WorkbenchState) {
             val rel = path.removePrefix(state.backend.root).trimStart('/')
             item(key = "f:$path") {
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FileIcon(rel.substringAfterLast('/'))
+                    FileIcon(rel.substringAfterLast('/'), background = c.panelBackground)
                     Spacer(Modifier.width(4.dp))
                     Text(
                         rel.substringAfterLast('/'),

@@ -1,7 +1,15 @@
 package dev.ferride.ui
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -14,6 +22,7 @@ import dev.ferride.workbench.FakeWorkspaceBackend
 import dev.ferride.workbench.InMemorySettingsStore
 import dev.ferride.workbench.SideView
 import dev.ferride.workbench.WorkbenchState
+import java.util.concurrent.CompletableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
@@ -21,7 +30,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.util.concurrent.CompletableFuture
 
 /**
  * Source Control screens on the JVM with a fake repository (no native library): the view with staged and
@@ -65,18 +73,21 @@ class ScmScreenshotTest {
         compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
         compose.waitForIdle()
         compose.runOnIdle { afterContent(state) }
-        try {
-            if (wholeScreen) {
-                compose.mainClock.autoAdvance = false
-                compose.mainClock.advanceTimeBy(500)
-            } else {
-                compose.waitForIdle()
-            }
-            val path = "build/outputs/roborazzi/${name}_${if (dark) "dark" else "light"}.png"
-            if (wholeScreen) captureScreenRoboImage(path) else compose.onRoot().captureRoboImage(path)
-        } finally {
-            compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        if (wholeScreen) {
+            compose.onNodeWithText("Sign in to example.invalid").assertIsDisplayed()
+            val label = "Remember on this device"
+            val checkbox = compose.onNode(hasText(label) and hasRole(Role.Checkbox))
+            checkbox.assertIsOn()
+            // Tap the text itself, not the checkbox glyph.
+            val labelNode = compose.onNodeWithText(label, useUnmergedTree = true)
+            labelNode.performTouchInput { click() }
+            checkbox.assertIsOff()
+            labelNode.performTouchInput { click() }
+            checkbox.assertIsOn()
         }
+        val path = "build/outputs/roborazzi/${name}_${if (dark) "dark" else "light"}.png"
+        if (wholeScreen) captureScreenRoboImage(path) else compose.onRoot().captureRoboImage(path)
     }
 
     private fun view(s: WorkbenchState) {
@@ -89,8 +100,8 @@ class ScmScreenshotTest {
     }
 
     private fun signIn(s: WorkbenchState) {
-        s.scm.credentialPrompt = CredentialPrompt("https://github.com/ferrastack/sample.git", CompletableFuture()).apply {
-            username = "ada"
+        s.scm.credentialPrompt = CredentialPrompt("https://example.invalid/sample.git", CompletableFuture()).apply {
+            username = "sample-user"
         }
     }
 

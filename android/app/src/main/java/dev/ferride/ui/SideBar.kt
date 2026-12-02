@@ -6,6 +6,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
@@ -72,6 +74,7 @@ import androidx.compose.ui.unit.sp
 import dev.ferride.core.FerruxStatus
 import dev.ferride.core.FileNode
 import dev.ferride.theme.LocalWorkbenchColors
+import dev.ferride.theme.WorkbenchColors
 import dev.ferride.workbench.Languages
 import dev.ferride.workbench.LspServerStatus
 import dev.ferride.workbench.SideView
@@ -216,11 +219,12 @@ private fun TreeRow(state: WorkbenchState, node: FileNode, depth: Int, active: B
         }
     }
     val expanded = node.path in state.expanded
+    val background = explorerRowBackground(c, active)
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 30.dp)
-            .background(if (active) c.listActiveSelectionBackground else c.sideBarBackground)
+            .background(background)
             .onGloballyPositioned { coords.value = it }
             .pointerInput(node.path) {
                 detectTapGestures(
@@ -251,7 +255,7 @@ private fun TreeRow(state: WorkbenchState, node: FileNode, depth: Int, active: B
             .padding(start = (8 + depth * 12).dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RowIcon(node.isDir, node.path in state.expanded, node.name)
+        RowIcon(node.isDir, expanded, node.name, background)
         Text(
             node.name,
             color = if (node.isHidden) c.descriptionForeground else c.sideBarForeground,
@@ -262,8 +266,11 @@ private fun TreeRow(state: WorkbenchState, node: FileNode, depth: Int, active: B
     }
 }
 
+internal fun explorerRowBackground(colors: WorkbenchColors, selected: Boolean): Color =
+    if (selected) colors.listActiveSelectionBackground.compositeOver(colors.sideBarBackground) else colors.sideBarBackground
+
 @Composable
-private fun RowIcon(isDir: Boolean, expanded: Boolean, name: String) {
+private fun RowIcon(isDir: Boolean, expanded: Boolean, name: String, background: Color) {
     val c = LocalWorkbenchColors.current
     if (isDir) {
         Icon(
@@ -275,7 +282,7 @@ private fun RowIcon(isDir: Boolean, expanded: Boolean, name: String) {
         Spacer(Modifier.width(4.dp))
     } else {
         Spacer(Modifier.width(4.dp))
-        FileIcon(name)
+        FileIcon(name, background = background)
         Spacer(Modifier.width(4.dp))
     }
 }
@@ -404,7 +411,7 @@ private fun SearchView(state: WorkbenchState) {
                 files.forEach { (rel, hits) ->
                     item(key = "f:$rel") {
                         Row(Modifier.fillMaxWidth().height(26.dp), verticalAlignment = Alignment.CenterVertically) {
-                            FileIcon(rel.substringAfterLast('/'))
+                            FileIcon(rel.substringAfterLast('/'), background = c.sideBarBackground)
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 rel.substringAfterLast('/'),
@@ -492,7 +499,7 @@ private fun LanguagesView(state: WorkbenchState) {
                     Modifier.size(36.dp).background(c.inputBackground, RoundedCornerShape(4.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    FileIcon(lang.iconFile)
+                    FileIcon(lang.iconFile, background = c.sideBarBackground)
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {

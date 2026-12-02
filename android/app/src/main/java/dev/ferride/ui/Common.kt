@@ -7,17 +7,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -54,13 +56,12 @@ fun BarIcon(
 
 /** Seti-style file badge: a short colored label per file type. */
 @Composable
-fun FileIcon(name: String, modifier: Modifier = Modifier) {
+fun FileIcon(name: String, background: Color, modifier: Modifier = Modifier) {
     val (label, color) = fileBadge(name)
-    val isDark = LocalWorkbenchColors.current.isDark
     Box(modifier.width(20.dp), contentAlignment = Alignment.Center) {
         Text(
             label,
-            color = if (isDark) color else badgeColorOnLight(color),
+            color = badgeColorOn(color, background),
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
@@ -69,11 +70,22 @@ fun FileIcon(name: String, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * The badge palette is tuned for dark backgrounds; on a light theme the pale hues (yellow, green, tan)
- * fall below 3:1 against white, so they are darkened toward black.
- */
-fun badgeColorOnLight(color: Color): Color = lerp(color, Color.Black, 0.4f)
+/** Keep the file-type hue when it meets 3:1 on this surface; otherwise move it toward black or white. */
+internal fun badgeColorOn(color: Color, background: Color): Color {
+    val surface = background.compositeOver(Color.Black).luminance() + 0.05f
+    fun passes(candidate: Color): Boolean {
+        val ink = candidate.luminance() + 0.05f
+        return maxOf(ink, surface) / minOf(ink, surface) >= 3f
+    }
+    if (passes(color)) return color
+    val endpoint = if (surface / 0.05f >= 1.05f / surface) Color.Black else Color.White
+    // Take bounded steps to keep enough of the original hue without trusting a fixed tint on every surface.
+    for (step in 1..10) {
+        val candidate = lerp(color, endpoint, step / 10f)
+        if (passes(candidate)) return candidate
+    }
+    return endpoint
+}
 
 fun fileBadge(name: String): Pair<String, Color> {
     when (name) {
