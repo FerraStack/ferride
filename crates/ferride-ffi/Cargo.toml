@@ -28,6 +28,7 @@ ferride-workspace.workspace = true
 ferride-host.workspace = true
 ferride-theme.workspace = true
 ferride-scm.workspace = true
+ferride-markdown.workspace = true
 lsp-types.workspace = true
 log.workspace = true
 thiserror.workspace = true

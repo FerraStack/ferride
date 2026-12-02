@@ -1056,3 +1056,18 @@ fn open_ferrux_tree_round_trip() {
     .unwrap();
     assert_eq!(ws.read_file("hello.txt".into()).unwrap(), "updated\n");
 }
+
+#[test]
+fn markdown_blocks_cross_the_ffi() {
+    let b = crate::markdown_blocks("# Hi\n\n- [x] done\n".into());
+    assert_eq!(b[0].kind, crate::MdKind::Heading { level: 1 });
+    assert_eq!(
+        b[1].kind,
+        crate::MdKind::ListItem {
+            ordered: false,
+            number: 1,
+            checked: Some(true)
+        }
+    );
+    assert_eq!(b[1].line, 2);
+}

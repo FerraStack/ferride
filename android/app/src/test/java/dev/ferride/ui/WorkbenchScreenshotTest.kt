@@ -39,6 +39,7 @@ import dev.ferride.workbench.FakeWorkspaceBackend
 import dev.ferride.workbench.InMemorySettingsStore
 import dev.ferride.workbench.PaletteMode
 import dev.ferride.workbench.PanelTab
+import dev.ferride.workbench.SampleProject
 import dev.ferride.workbench.SideView
 import dev.ferride.workbench.RecentFolder
 import dev.ferride.workbench.WorkbenchState
@@ -329,6 +330,45 @@ class WorkbenchScreenshotTest {
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
     fun tabletEncodingLight() = encodingPick(dark = false)
+    // ----- Markdown preview -------------------------------------------------------------
+
+    /** A rich README rendered by Markdown: Open Preview (headings, lists, tasks, code, table, quote). */
+    private val markdownBackend get() = FakeWorkspaceBackend(
+        initialFiles = SampleProject.files + ("NOTES.md" to MARKDOWN_SAMPLE),
+    )
+
+    private fun markdownPreview(s: WorkbenchState, toSide: Boolean = false) {
+        s.openFile("${s.backend.root}/NOTES.md", preview = false)
+        s.openMarkdownPreview(toSide)
+    }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneMarkdownPreviewDark() = shoot("phone_markdown_preview", dark = true, backend = markdownBackend, setup = ::markdownPreview)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneMarkdownPreviewLight() = shoot("phone_markdown_preview", dark = false, backend = markdownBackend, setup = ::markdownPreview)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletMarkdownPreviewDark() = shoot("tablet_markdown_preview", dark = true, backend = markdownBackend, setup = ::markdownPreview)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletMarkdownPreviewLight() = shoot("tablet_markdown_preview", dark = false, backend = markdownBackend, setup = ::markdownPreview)
+
+    /** Open Preview to the Side on a wide window: the editor and its rendered preview next to each other. */
+    private fun sideBySide(dark: Boolean) = shoot(
+        "tablet_markdown_preview_side",
+        dark = dark,
+        backend = markdownBackend,
+        // The docked layout is decided by the window width; the first composition sets it.
+        afterContent = { it.openMarkdownPreview(toSide = true) },
+        setup = { it.openFile("${it.backend.root}/NOTES.md", preview = false) },
+    )
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletMarkdownPreviewSideDark() = sideBySide(dark = true)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletMarkdownPreviewSideLight() = sideBySide(dark = false)
 
     // ----- tablet, landscape: desktop-like layout -----------------------------------
 
@@ -422,3 +462,34 @@ private fun FakeKeyboard(dark: Boolean) {
         }
     }
 }
+
+private val MARKDOWN_SAMPLE = """
+# Ferride notes
+
+A **phone-first** editor with *VS Code* muscle memory. Run `cargo test` before pushing; see the [guide](https://example.com).
+
+## Todo
+
+- [x] Selection handles
+- [ ] Split editor
+- Plain item
+  1. nested step
+  2. another step
+
+> Quotes render with a bar on the left.
+
+```rust
+fn main() {
+    println!("hello");
+}
+```
+
+| Feature | Phone | Tablet |
+|:--|:-:|--:|
+| Minimap | off | on |
+| Split | no | yes |
+
+---
+
+Done.
+""".trimIndent()
