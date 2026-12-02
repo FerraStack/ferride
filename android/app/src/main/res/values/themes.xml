@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- The window shows until the first Compose frame: match the workbench's default light theme here
+         and the dark one in values-night, so a light-mode cold start doesn't flash dark grey. -->
     <style name="Theme.Ferride" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#1F1F1F</item>
+        <item name="android:windowBackground">#FFFFFF</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>

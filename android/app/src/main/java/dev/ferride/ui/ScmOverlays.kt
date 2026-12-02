@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +42,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -88,8 +92,10 @@ fun ScmOverlays(scm: ScmState, maxWidth: Dp, autoFocus: Boolean = true) {
             } else {
                 null
             },
+            // One wrapping row: several buttons side by side overflow the dialog at large font scales.
             confirmButton = {
-                Row {
+                DialogButtonRow {
+                    TextButton({ scm.confirm = null }) { Text(if (confirm.buttons.isEmpty()) "Close" else "Cancel") }
                     confirm.buttons.forEach { (label, action) ->
                         TextButton({
                             scm.confirm = null
@@ -97,9 +103,6 @@ fun ScmOverlays(scm: ScmState, maxWidth: Dp, autoFocus: Boolean = true) {
                         }) { Text(label) }
                     }
                 }
-            },
-            dismissButton = {
-                TextButton({ scm.confirm = null }) { Text(if (confirm.buttons.isEmpty()) "Close" else "Cancel") }
             },
         )
     }
@@ -160,7 +163,7 @@ private fun QuickField(
                 autoCorrectEnabled = false,
             ),
             keyboardActions = KeyboardActions(onDone = { onDone() }),
-            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = placeholder },
         )
     }
     if (autoFocus) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -260,10 +263,18 @@ private fun CredentialDialog(prompt: CredentialPrompt) {
                 QuickField(prompt.token, "Personal access token", { prompt.token = it }, autoFocus = false, password = true) {
                     if (prompt.token.isNotBlank()) prompt.submit()
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // The label toggles the box too (the whole row is the 48 dp target).
+                Row(
+                    Modifier.toggleable(
+                        value = prompt.remember,
+                        role = Role.Checkbox,
+                        onValueChange = { prompt.remember = it },
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Checkbox(
                         prompt.remember,
-                        { prompt.remember = it },
+                        null,
                         colors = CheckboxDefaults.colors(checkedColor = c.focusBorder),
                     )
                     Text("Remember on this device", color = c.inputForeground, fontSize = 13.sp)

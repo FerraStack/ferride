@@ -13,7 +13,10 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -32,9 +35,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,6 +65,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -154,6 +160,7 @@ private fun ColumnScope.Explorer(state: WorkbenchState) {
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         ExplorerAction(Codicon.NEW_FILE, "New File…") { state.commands.execute(CommandIds.EXPLORER_NEW_FILE) }
@@ -200,22 +207,24 @@ private fun ExplorerAction(glyph: Char, description: String, onClick: () -> Unit
 private fun TreeRow(state: WorkbenchState, node: FileNode, depth: Int, active: Boolean) {
     val c = LocalWorkbenchColors.current
     val coords = remember { CoordsHolder() }
+    fun activate() {
+        if (node.isDir) {
+            state.toggleDir(node.path)
+        } else {
+            state.openFile(node.path, preview = true)
+            if (!state.sideBarDocked) state.sideBarVisible = false
+        }
+    }
+    val expanded = node.path in state.expanded
     Row(
         Modifier
             .fillMaxWidth()
-            .height(30.dp)
+            .heightIn(min = 30.dp)
             .background(if (active) c.listActiveSelectionBackground else c.sideBarBackground)
             .onGloballyPositioned { coords.value = it }
             .pointerInput(node.path) {
                 detectTapGestures(
-                    onTap = {
-                        if (node.isDir) {
-                            state.toggleDir(node.path)
-                        } else {
-                            state.openFile(node.path, preview = true)
-                            if (!state.sideBarDocked) state.sideBarVisible = false
-                        }
-                    },
+                    onTap = { activate() },
                     onLongPress = { at ->
                         val p = coords.value?.localToRoot(at) ?: at
                         state.openExplorerMenu(node, p.x, p.y)
@@ -224,6 +233,13 @@ private fun TreeRow(state: WorkbenchState, node: FileNode, depth: Int, active: B
             }
             .semantics(mergeDescendants = true) {
                 role = Role.Button
+                // The tap above is a raw pointer gesture, which TalkBack can't trigger: expose it as the
+                // click action, and say whether a folder is open.
+                onClick(label = if (node.isDir) "Toggle folder" else "Open file") {
+                    activate()
+                    true
+                }
+                if (node.isDir) stateDescription = if (expanded) "Expanded" else "Collapsed"
                 // TalkBack's long-press action opens the same menu at the row.
                 onLongClick(label = "Show actions") {
                     val box = coords.value ?: return@onLongClick false
@@ -241,6 +257,7 @@ private fun TreeRow(state: WorkbenchState, node: FileNode, depth: Int, active: B
             color = if (node.isHidden) c.descriptionForeground else c.sideBarForeground,
             fontSize = 13.sp,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -366,7 +383,7 @@ private fun SearchView(state: WorkbenchState) {
                     cursorBrush = SolidColor(c.editorCursor),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { state.runSearch() }),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search" },
                 )
             }
             Toggle("Aa", "Match Case", state.searchCaseSensitive) { state.searchCaseSensitive = it; state.runSearch() }
@@ -379,7 +396,7 @@ private fun SearchView(state: WorkbenchState) {
         if (result != null) {
             val files = result.hits.groupBy { it.relPath }
             Text(
-                "${result.hits.size} results in ${files.size} files" + if (result.truncated) " (truncated)" else "",
+                searchSummary(result.hits.size, files.size, result.truncated),
                 color = c.descriptionForeground,
                 fontSize = 12.sp,
             )
@@ -389,9 +406,24 @@ private fun SearchView(state: WorkbenchState) {
                         Row(Modifier.fillMaxWidth().height(26.dp), verticalAlignment = Alignment.CenterVertically) {
                             FileIcon(rel.substringAfterLast('/'))
                             Spacer(Modifier.width(4.dp))
-                            Text(rel.substringAfterLast('/'), color = c.sideBarForeground, fontSize = 13.sp)
+                            Text(
+                                rel.substringAfterLast('/'),
+                                color = c.sideBarForeground,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                // Capped (not weighted) so the folder path beside it keeps the rest of the row.
+                                modifier = Modifier.widthIn(max = 200.dp),
+                            )
                             Spacer(Modifier.width(6.dp))
-                            Text(rel.substringBeforeLast('/', ""), color = c.descriptionForeground, fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                            Text(
+                                rel.substringBeforeLast('/', ""),
+                                color = c.descriptionForeground,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
                             CountBadge(hits.size)
                         }
                     }
@@ -411,6 +443,7 @@ private fun SearchView(state: WorkbenchState) {
                             color = c.sideBarForeground,
                             fontSize = 12.sp,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth()
                                 .clickable { state.openFile(hit.path, preview = true, line = hit.line)
                                     if (!state.sideBarDocked) state.sideBarVisible = false }
@@ -430,7 +463,8 @@ private fun Toggle(label: String, description: String, on: Boolean, onChange: (B
         Modifier.size(28.dp).padding(2.dp)
             .background(if (on) c.listActiveSelectionBackground else c.inputBackground, RoundedCornerShape(3.dp))
             .border(1.dp, if (on) c.focusBorder else c.inputBackground, RoundedCornerShape(3.dp))
-            .clickable(onClickLabel = description) { onChange(!on) },
+            .clickable(onClickLabel = description, role = Role.Switch) { onChange(!on) }
+            .semantics { contentDescription = description; stateDescription = if (on) "On" else "Off" },
         contentAlignment = Alignment.Center,
     ) {
         Text(label, color = c.inputForeground, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
@@ -484,7 +518,7 @@ private fun LanguagesView(state: WorkbenchState) {
                             color = c.descriptionForeground,
                             fontSize = 11.sp,
                             modifier = Modifier
-                                .clickable { state.lsp.stopLanguage(lang.id) }
+                                .clickable(role = Role.Button) { state.lsp.stopLanguage(lang.id) }
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                         )
                     }
@@ -494,7 +528,7 @@ private fun LanguagesView(state: WorkbenchState) {
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier
-                            .clickable { state.lsp.restartLanguage(lang.id, state.tabs) }
+                            .clickable(role = Role.Button) { state.lsp.restartLanguage(lang.id, state.tabs) }
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                     )
                 }
@@ -531,7 +565,7 @@ fun CopyIntoProjectsWelcome(state: WorkbenchState, feature: String) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(36.dp)
+                .heightIn(min = 36.dp)
                 .background(c.buttonBackground.copy(alpha = if (busy == null) 1f else 0.6f), RoundedCornerShape(2.dp))
                 .clickable(enabled = busy == null, role = androidx.compose.ui.semantics.Role.Button) {
                     state.commands.execute(dev.ferride.workbench.CommandIds.COPY_INTO_PROJECTS)
@@ -541,4 +575,11 @@ fun CopyIntoProjectsWelcome(state: WorkbenchState, feature: String) {
             Text(busy ?: "Copy into Ferride Projects", color = c.buttonForeground, fontSize = 13.sp, maxLines = 1)
         }
     }
+}
+
+/** "1 result in 1 file", "3 results in 2 files" (+ a note when the search stopped at its limit). */
+internal fun searchSummary(hits: Int, files: Int, truncated: Boolean): String {
+    val results = if (hits == 1) "1 result" else "$hits results"
+    val inFiles = if (files == 1) "1 file" else "$files files"
+    return "$results in $inFiles" + if (truncated) " (truncated)" else ""
 }

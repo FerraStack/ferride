@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,8 +38,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -67,7 +72,11 @@ fun Panel(state: WorkbenchState, modifier: Modifier = Modifier) {
             PanelTab.entries.forEach { tab ->
                 val active = tab == state.panelTab
                 Column(
-                    Modifier.fillMaxHeight().clickable { state.panelTab = tab }.padding(horizontal = 10.dp),
+                    Modifier
+                        .fillMaxHeight()
+                        .semantics { selected = active }
+                        .clickable(role = Role.Tab) { state.panelTab = tab }
+                        .padding(horizontal = 10.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -335,9 +344,24 @@ private fun ProblemsList(state: WorkbenchState) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     FileIcon(rel.substringAfterLast('/'))
                     Spacer(Modifier.width(4.dp))
-                    Text(rel.substringAfterLast('/'), color = c.editorForeground, fontSize = 13.sp)
+                    Text(
+                        rel.substringAfterLast('/'),
+                        color = c.editorForeground,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        // Capped (not weighted) so the folder path beside it keeps the rest of the row.
+                        modifier = Modifier.widthIn(max = 200.dp),
+                    )
                     Spacer(Modifier.width(6.dp))
-                    Text(rel.substringBeforeLast('/', ""), color = c.descriptionForeground, fontSize = 12.sp, modifier = Modifier.weight(1f, fill = false))
+                    Text(
+                        rel.substringBeforeLast('/', ""),
+                        color = c.descriptionForeground,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
                     Spacer(Modifier.width(6.dp))
                     CountBadge(list.size)
                 }
@@ -365,6 +389,7 @@ private fun ProblemsList(state: WorkbenchState) {
                         color = c.editorForeground,
                         fontSize = 12.sp,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     Spacer(Modifier.width(6.dp))

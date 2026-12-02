@@ -47,6 +47,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -153,6 +157,9 @@ private fun CodeEditor(state: WorkbenchState, tab: EditorTab, model: EditorModel
         )
         if (state.find.visible) {
             FindWidget(state, matches.size, maxWidth, Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 14.dp))
+            // Back closes the Find widget first (registered before the selection and popup handlers
+            // below, which therefore still win); without it Back left the app with Find open.
+            BackHandler { state.closeFind() }
         }
         selectionUi?.let { ui ->
             SelectionToolbar(ui, onAction = { viewRef[0]?.onSelectionToolbarAction(it) })
@@ -223,8 +230,10 @@ private fun EditorTabItem(tab: EditorTab, active: Boolean, onSelect: () -> Unit,
     Box(
         Modifier
             .fillMaxHeight()
+            .widthIn(max = 240.dp)
             .background(if (active) c.tabActiveBackground else c.tabInactiveBackground)
-            .clickable(onClick = {
+            .semantics { selected = active }
+            .clickable(role = Role.Tab, onClick = {
                 if (active) tab.preview = false
                 onSelect()
             }),
@@ -244,13 +253,16 @@ private fun EditorTabItem(tab: EditorTab, active: Boolean, onSelect: () -> Unit,
                 fontSize = 13.sp,
                 fontStyle = if (tab.preview) FontStyle.Italic else FontStyle.Normal,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
             Box(
-                Modifier.size(32.dp).clickable(onClickLabel = "Close ${tab.name}", onClick = onClose),
+                Modifier.size(32.dp).clickable(role = Role.Button, onClickLabel = "Close ${tab.name}", onClick = onClose),
                 contentAlignment = Alignment.Center,
             ) {
                 if (tab.dirty) {
-                    Box(Modifier.size(9.dp).background(fg, CircleShape))
+                    // A dot alone says nothing to a screen reader.
+                    Box(Modifier.size(9.dp).background(fg, CircleShape).semantics { contentDescription = "Unsaved changes" })
                 } else {
                     Icon(Icons.Default.Close, "Close", tint = fg, modifier = Modifier.size(15.dp))
                 }
@@ -306,9 +318,13 @@ private fun Breadcrumbs(state: WorkbenchState, tab: EditorTab) {
 @Composable
 private fun Welcome(state: WorkbenchState, modifier: Modifier) {
     val c = LocalWorkbenchColors.current
-    Column(modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {
+    // Scrolls: in landscape or at a large font scale the five links no longer fit above the status bar.
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
         Text("Ferride", color = c.editorForeground, fontSize = 34.sp, fontWeight = FontWeight.Light)
-        Text("A code editor for your phone", color = c.descriptionForeground, fontSize = 16.sp)
+        Text("Editing evolved, in your pocket", color = c.descriptionForeground, fontSize = 16.sp)
         Spacer(Modifier.height(28.dp))
         Text("Start", color = c.editorForeground, fontSize = 17.sp)
         Spacer(Modifier.height(8.dp))
@@ -321,7 +337,7 @@ private fun Welcome(state: WorkbenchState, modifier: Modifier) {
         ).forEach { (label, id) ->
             val key = state.commands.get(id)?.keybinding
             Row(
-                Modifier.fillMaxWidth().clickable { state.commands.execute(id) }.padding(vertical = 8.dp),
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { state.commands.execute(id) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(label, color = c.focusBorder, fontSize = 14.sp, modifier = Modifier.weight(1f))
@@ -392,7 +408,7 @@ private fun CompletionPopup(
                     Icons.Default.Close,
                     "Dismiss suggestions",
                     tint = c.descriptionForeground,
-                    modifier = Modifier.size(14.dp).clickable(onClick = onDismiss),
+                    modifier = Modifier.clickable(role = Role.Button, onClick = onDismiss).padding(9.dp).size(14.dp),
                 )
             }
         } else {
@@ -485,7 +501,7 @@ private fun HoverCard(
                 Icons.Default.Close,
                 "Dismiss hover",
                 tint = c.descriptionForeground,
-                modifier = Modifier.size(16.dp).clickable(onClick = onDismiss),
+                modifier = Modifier.clickable(role = Role.Button, onClick = onDismiss).padding(8.dp).size(16.dp),
             )
         }
     }

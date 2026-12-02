@@ -35,6 +35,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,6 +86,7 @@ fun FerrideWorkbench(
             onSurface = colors.inputForeground,
         )
     }
+    SystemBarAppearance(colors.isDark)
     val clipboard = LocalClipboardManager.current
     SideEffect { state.setClipboard = { clipboard.setText(AnnotatedString(it)) } }
     val config = LocalConfiguration.current
@@ -180,11 +184,12 @@ fun FerrideWorkbench(
                         containerColor = colors.quickInputBackground,
                         title = { Text("Do you want to save the changes you made to ${tab.name}?", color = colors.inputForeground, fontSize = 16.sp) },
                         text = { Text("Your changes will be lost if you don't save them.", color = colors.descriptionForeground, fontSize = 13.sp) },
-                        confirmButton = { TextButton({ state.resolveCloseRequest(true) }) { Text("Save") } },
-                        dismissButton = {
-                            Row {
+                        // One wrapping row: three buttons side by side overflow the dialog at large font scales.
+                        confirmButton = {
+                            DialogButtonRow {
                                 TextButton({ state.resolveCloseRequest(false) }) { Text("Don't Save") }
                                 TextButton({ state.resolveCloseRequest(null) }) { Text("Cancel") }
+                                TextButton({ state.resolveCloseRequest(true) }) { Text("Save") }
                             }
                         },
                     )
@@ -201,6 +206,8 @@ fun FerrideWorkbench(
                             color = colors.inputForeground,
                             fontSize = 13.sp,
                             modifier = Modifier
+                                // Announced by screen readers when it appears (it disappears after 4 s).
+                                .semantics { liveRegion = LiveRegionMode.Polite }
                                 .padding(horizontal = 16.dp)
                                 .background(colors.quickInputBackground, RoundedCornerShape(6.dp))
                                 .clickable { state.message = null }

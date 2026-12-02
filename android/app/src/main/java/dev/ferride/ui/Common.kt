@@ -2,7 +2,11 @@ package dev.ferride.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -13,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -51,10 +56,11 @@ fun BarIcon(
 @Composable
 fun FileIcon(name: String, modifier: Modifier = Modifier) {
     val (label, color) = fileBadge(name)
+    val isDark = LocalWorkbenchColors.current.isDark
     Box(modifier.width(20.dp), contentAlignment = Alignment.Center) {
         Text(
             label,
-            color = color,
+            color = if (isDark) color else badgeColorOnLight(color),
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
@@ -62,6 +68,12 @@ fun FileIcon(name: String, modifier: Modifier = Modifier) {
         )
     }
 }
+
+/**
+ * The badge palette is tuned for dark backgrounds; on a light theme the pale hues (yellow, green, tan)
+ * fall below 3:1 against white, so they are darkened toward black.
+ */
+fun badgeColorOnLight(color: Color): Color = lerp(color, Color.Black, 0.4f)
 
 fun fileBadge(name: String): Pair<String, Color> {
     when (name) {
@@ -166,4 +178,17 @@ fun CountBadge(count: Int, modifier: Modifier = Modifier) {
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
         )
     }
+}
+
+/**
+ * Dialog buttons that wrap onto a new line instead of running past the dialog edge (a three-button
+ * dialog at a large font scale), right-aligned like Material's own button row.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DialogButtonRow(content: @Composable () -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+    ) { content() }
 }

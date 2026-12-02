@@ -27,6 +27,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
@@ -58,7 +60,7 @@ fun FindWidget(state: WorkbenchState, matchCount: Int, maxWidth: Dp, modifier: M
         ) { f.replaceVisible = !f.replaceVisible }
         Column(Modifier.weight(1f, fill = false)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                FindField(f.query, "Find", Modifier.weight(1f, fill = false)) {
+                FindField(f.query, "Find", Modifier.weight(1f, fill = false), onSearch = { state.findNext() }) {
                     f.query = it
                     f.current = -1
                 }
@@ -89,7 +91,9 @@ fun FindWidget(state: WorkbenchState, matchCount: Int, maxWidth: Dp, modifier: M
             if (f.replaceVisible) {
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    FindField(f.replacement, "Replace", Modifier.weight(1f, fill = false)) { f.replacement = it }
+                    FindField(f.replacement, "Replace", Modifier.weight(1f, fill = false), onSearch = { state.replaceCurrent() }) {
+                        f.replacement = it
+                    }
                     TextAction("Replace") { state.replaceCurrent() }
                     TextAction("All") { state.replaceAll() }
                 }
@@ -99,7 +103,13 @@ fun FindWidget(state: WorkbenchState, matchCount: Int, maxWidth: Dp, modifier: M
 }
 
 @Composable
-private fun FindField(value: String, placeholder: String, modifier: Modifier, onChange: (String) -> Unit) {
+private fun FindField(
+    value: String,
+    placeholder: String,
+    modifier: Modifier,
+    onSearch: () -> Unit,
+    onChange: (String) -> Unit,
+) {
     val c = LocalWorkbenchColors.current
     Box(
         modifier.widthIn(min = 120.dp, max = 220.dp).height(28.dp)
@@ -116,7 +126,10 @@ private fun FindField(value: String, placeholder: String, modifier: Modifier, on
             textStyle = TextStyle(color = c.inputForeground, fontSize = 13.sp),
             cursorBrush = SolidColor(c.editorCursor),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = {}),
+            // The keyboard's action key does what Enter does in VS Code (next match / replace);
+            // it used to do nothing.
+            keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+            modifier = Modifier.semantics { contentDescription = placeholder },
         )
     }
 }

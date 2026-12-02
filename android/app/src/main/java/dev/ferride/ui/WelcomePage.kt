@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -143,10 +144,25 @@ private fun RecentRow(state: WorkbenchState, recent: RecentFolder) {
                     },
                 )
             }
-            .semantics(mergeDescendants = true) { role = Role.Button },
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                // The tap above is a raw pointer gesture, which TalkBack can't trigger.
+                onClick(label = "Open folder") {
+                    state.openRecent(recent)
+                    true
+                }
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(recent.name, color = c.textLinkForeground, fontSize = 14.sp, maxLines = 1)
+        Text(
+            recent.name,
+            color = c.textLinkForeground,
+            fontSize = 14.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            // A very long folder name is cut here so the location keeps room.
+            modifier = Modifier.widthIn(max = 200.dp),
+        )
         Spacer(Modifier.width(12.dp))
         Text(
             recent.location,
