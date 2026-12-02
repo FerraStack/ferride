@@ -7,6 +7,7 @@
 pub mod encoding;
 mod fuzzy;
 mod search;
+pub mod snippets;
 pub mod symbols;
 pub mod vfs;
 

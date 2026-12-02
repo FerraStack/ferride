@@ -1,0 +1,116 @@
+package dev.ferride.ui
+
+import android.content.Context
+import android.view.KeyEvent
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
+import com.github.takahirom.roborazzi.captureRoboImage
+import dev.ferride.editor.Sel
+import dev.ferride.workbench.CommandIds
+import dev.ferride.workbench.FakeWorkspaceBackend
+import dev.ferride.workbench.InMemorySettingsStore
+import dev.ferride.workbench.SnippetStore
+import dev.ferride.workbench.WorkbenchState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Snippets in the UI, with the built-in Rust snippets from the app's assets: the completion popup that
+ * opens while typing a prefix (the server's items would sit in the same list), the snippet inserted with
+ * its first placeholder selected, and the Insert Snippet quick pick. Phone and tablet, dark and light.
+ */
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SnippetScreenshotTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val code = "/// Greets someone.\nfn greet(name: &str) {\n    println!(\"hello, {name}\");\n}\n\n"
+
+    private fun shoot(name: String, dark: Boolean, setup: (WorkbenchState) -> Unit) {
+        val assets = ApplicationProvider.getApplicationContext<Context>().assets
+        val store = SnippetStore(
+            builtIn = { file -> runCatching { assets.open("snippets/$file.json").bufferedReader().use { it.readText() } }.getOrNull() },
+            user = { null },
+        )
+        val state = WorkbenchState(
+            FakeWorkspaceBackend(initialFiles = mapOf("src/lib.rs" to code)),
+            CoroutineScope(Dispatchers.Unconfined),
+            Dispatchers.Unconfined,
+            settingsStore = InMemorySettingsStore(),
+        )
+        state.snippetLoader = store::forLanguage
+        state.systemDark = dark
+        state.start("src/lib.rs")
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.waitForIdle()
+        compose.runOnIdle { setup(state) }
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/${name}_${if (dark) "dark" else "light"}.png")
+    }
+
+    /** Types a character at the end of the file, like the keyboard: the snippet popup opens. */
+    private fun typeAtEnd(s: WorkbenchState, text: String) {
+        val tab = s.activeTab!!
+        val m = tab.model!!
+        for (ch in text) {
+            m.selection = Sel.caret(m.length)
+            m.insert(ch.toString(), true)
+            s.onEditorChanged(tab, true)
+        }
+    }
+
+    private fun popupWithSecondRowSelected(s: WorkbenchState) {
+        typeAtEnd(s, "f")
+        val rows = s.lsp.completionPopup!!.filteredItems
+        assertEquals(listOf("fn", "for", "iflet", "pfn"), rows.map { it.label })
+        assertEquals("Snippet: Function", rows[0].detail)
+        s.onEditorKeyDown(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
+    }
+
+    private fun inserted(s: WorkbenchState) {
+        typeAtEnd(s, "fn")
+        s.onEditorKeyDown(KeyEvent.KEYCODE_ENTER, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+        val m = s.activeModel!!
+        assertEquals("name", m.textRange(m.selection.start, m.selection.end))
+    }
+
+    private fun insertSnippetPick(s: WorkbenchState) {
+        s.commands.get(CommandIds.INSERT_SNIPPET)!!.run()
+        assertNotNull(s.quickPick)
+    }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneSnippetCompletionDark() = shoot("phone_snippet_completion", dark = true, setup = ::popupWithSecondRowSelected)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneSnippetCompletionLight() = shoot("phone_snippet_completion", dark = false, setup = ::popupWithSecondRowSelected)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneSnippetInsertedDark() = shoot("phone_snippet_inserted", dark = true, setup = ::inserted)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneSnippetInsertedLight() = shoot("phone_snippet_inserted", dark = false, setup = ::inserted)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneInsertSnippetDark() = shoot("phone_insert_snippet", dark = true, setup = ::insertSnippetPick)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneInsertSnippetLight() = shoot("phone_insert_snippet", dark = false, setup = ::insertSnippetPick)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletSnippetCompletionDark() = shoot("tablet_snippet_completion", dark = true, setup = ::popupWithSecondRowSelected)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletSnippetCompletionLight() = shoot("tablet_snippet_completion", dark = false, setup = ::popupWithSecondRowSelected)
+}

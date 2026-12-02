@@ -1056,3 +1056,40 @@ fn open_ferrux_tree_round_trip() {
     .unwrap();
     assert_eq!(ws.read_file("hello.txt".into()).unwrap(), "updated\n");
 }
+
+#[test]
+fn snippets_parse_and_expand_with_utf16_offsets() {
+    let list = parse_snippets(
+        r#"{ // user snippets
+            "emoji": { "prefix": ["em", "emo"], "body": ["😀 ${1:name} $TM_FILENAME", "\t$0"], "description": "d" },
+        }"#
+        .into(),
+    )
+    .unwrap();
+    assert_eq!(
+        list,
+        [SnippetDef {
+            name: "emoji".into(),
+            prefixes: vec!["em".into(), "emo".into()],
+            body: "😀 ${1:name} $TM_FILENAME\n\t$0".into(),
+            description: Some("d".into()),
+        }]
+    );
+    let vars = vec![SnippetVariable {
+        name: "TM_FILENAME".into(),
+        value: "a.rs".into(),
+    }];
+    let e = expand_snippet(list[0].body.clone(), "  ".into(), "    ".into(), vars);
+    assert_eq!(e.text, "😀 name a.rs\n      ");
+    let indexes: Vec<_> = e.stops.iter().map(|s| s.index).collect();
+    assert_eq!(indexes, [1, 0]);
+    // "😀 " is three UTF-16 units: the placeholder "name" is 3..7.
+    assert_eq!(e.stops[0].ranges, [SnippetRange { start: 3, end: 7 }]);
+    let end = i32::try_from(e.text.encode_utf16().count()).unwrap();
+    assert_eq!(e.stops[1].ranges, [SnippetRange { start: end, end }]);
+
+    assert!(matches!(
+        parse_snippets("[]".into()),
+        Err(FerrideError::InvalidArgument { .. })
+    ));
+}

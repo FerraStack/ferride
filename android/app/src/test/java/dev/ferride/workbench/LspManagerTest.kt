@@ -9,6 +9,7 @@ import dev.ferride.core.WorkspaceKind
 import dev.ferride.editor.EditorModel
 import dev.ferride.editor.RustEditorModel
 import dev.ferride.editor.Sel
+import dev.ferride.editor.Snippets
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -48,6 +49,7 @@ class LspManagerTest {
         val events = CopyOnWriteArrayList<String>()
         var initializedRoot: String? = null
         var nextCompletions: List<LspCompletion> = emptyList()
+        var completionError: Throwable? = null
         var nextHover: String? = null
         var nextFormatting: List<LspTextEdit> = emptyList()
         var closed = false
@@ -91,6 +93,7 @@ class LspManagerTest {
 
         override fun completion(path: String, line: Int, column: Int, cancel: LspCancellationToken?): List<LspCompletion> {
             events += "completion:$path:$line:$column"
+            completionError?.let { throw it }
             return nextCompletions
         }
 
@@ -369,6 +372,107 @@ class LspManagerTest {
             waitUntil { state.tabs.isNotEmpty() }
             assertEquals("off", state.lsp.statusSummary(state.activeTab))
             assertTrue(launcher.spawns.isEmpty())
+            state.closeLspNow()
+        } finally {
+            io.close()
+            pool.shutdownNow()
+        }
+    }
+
+    private val printSnippets = Snippets.parse(
+        """{ "println": { "prefix": "println", "body": "println!(\"${'$'}{1}\");${'$'}0", "description": "println!" } }""",
+    )
+
+    private fun rustStateWithServer(
+        launcher: FakeLspLauncher,
+        io: kotlinx.coroutines.CoroutineDispatcher,
+    ): WorkbenchState {
+        val backend = FakeWorkspaceBackend(
+            root = "/data/user/0/dev.ferrux/files/home/proj",
+            kind = WorkspaceKind.FERRUX,
+            initialFiles = linkedMapOf("src/main.rs" to "fn main() {}\n"),
+            ferruxProvider = { FerruxStatus.Ready("Ferrux (API v1)") },
+            modelFactory = RustEditorModel::create,
+        )
+        val state = WorkbenchState(
+            backend = backend,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            io = io,
+            lspLauncher = launcher,
+        )
+        state.snippetLoader = { if (it == "rust") printSnippets else emptyList() }
+        state.start(openFirst = "src/main.rs")
+        waitUntil { launcher.spawns.size == 1 && launcher.spawns[0].session.openedLatch.count == 0L }
+        return state
+    }
+
+    @Test
+    fun snippetsJoinTheServersCompletionsInOnePopup() {
+        val pool = Executors.newCachedThreadPool()
+        val io = pool.asCoroutineDispatcher()
+        try {
+            val launcher = FakeLspLauncher { _, _ ->
+                FakeLspSession().apply {
+                    nextCompletions = listOf(
+                        LspCompletion("println!", "macro", "println!(\"\")"),
+                        LspCompletion("print!", "macro", "print!()"),
+                    )
+                }
+            }
+            val state = rustStateWithServer(launcher, io)
+            val tab = state.activeTab!!
+            val model = tab.model!!
+            model.selection = Sel.caret(model.length)
+            model.insert("pr", true)
+            state.onEditorChanged(tab, contentChanged = true)
+            // Typing alone offers the snippet, without asking the server.
+            assertEquals(listOf("println"), state.lsp.completionPopup!!.filteredItems.map { it.label })
+            assertTrue(launcher.spawns.single().session.events.none { it.startsWith("completion:") })
+
+            state.lsp.triggerCompletion()
+            waitUntil { state.lsp.completionPopup?.loading == false }
+            val rows = state.lsp.completionPopup!!.filteredItems
+            assertEquals(listOf("println!", "print!", "println"), rows.map { it.label })
+            assertNull(rows[0].snippet)
+            assertEquals("Snippet: println!", rows[2].detail)
+            assertEquals("macro", rows[0].detail)
+
+            // The server's item inserts its text; the snippet expands.
+            assertTrue(state.lsp.acceptCompletion(rows[2]))
+            assertEquals("fn main() {}\nprintln!(\"\");", model.text())
+            assertNull(state.lsp.completionPopup)
+            state.closeLspNow()
+        } finally {
+            io.close()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun aServerErrorStillLeavesTheSnippetsInThePopup() {
+        val pool = Executors.newCachedThreadPool()
+        val io = pool.asCoroutineDispatcher()
+        try {
+            val launcher = FakeLspLauncher { _, _ ->
+                FakeLspSession().apply { completionError = IllegalStateException("server crashed") }
+            }
+            val state = rustStateWithServer(launcher, io)
+            val tab = state.activeTab!!
+            val model = tab.model!!
+            model.selection = Sel.caret(model.length)
+            model.insert("pr", true)
+            state.onEditorChanged(tab, contentChanged = true)
+            state.lsp.triggerCompletion()
+            waitUntil { launcher.spawns.single().session.events.any { it.startsWith("completion:") } }
+            waitUntil { state.lsp.completionPopup?.loading == false }
+            assertEquals(listOf("println"), state.lsp.completionPopup!!.filteredItems.map { it.label })
+
+            // With nothing matching what was typed, the failed request leaves no popup.
+            state.lsp.dismissCompletion()
+            model.insert("z", true)
+            state.onEditorChanged(tab, contentChanged = true)
+            state.lsp.triggerCompletion()
+            waitUntil { state.lsp.completionPopup == null }
             state.closeLspNow()
         } finally {
             io.close()

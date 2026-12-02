@@ -19,6 +19,8 @@ import dev.ferride.core.WorkspaceKind
 import dev.ferride.editor.EditorActions
 import dev.ferride.editor.EditorModel
 import dev.ferride.editor.Sel
+import dev.ferride.editor.Snippet
+import dev.ferride.editor.Snippets
 import dev.ferride.scm.CredentialStore
 import dev.ferride.scm.InMemoryCredentialStore
 import dev.ferride.scm.NoScmProvider
@@ -29,6 +31,7 @@ import dev.ferride.theme.DarkModern
 import dev.ferride.theme.LightModern
 import dev.ferride.theme.WorkbenchColors
 import java.io.Closeable
+import java.util.Calendar
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -1456,6 +1459,9 @@ class WorkbenchState(
         cmd(CommandIds.CHANGE_ENCODING, "Change File Encoding", null, enabled = { activeTab?.kind == TabKind.File }) {
             showQuickPick(encodingActionPick())
         }
+        cmd(CommandIds.INSERT_SNIPPET, "Insert Snippet", "Snippets", enabled = hasEditor) {
+            showQuickPick(snippetPick())
+        }
         cmd(CommandIds.CHANGE_LANGUAGE_MODE, "Change Language Mode", null, enabled = hasEditor) {
             showQuickPick(languagePick())
         }
@@ -1627,6 +1633,78 @@ class WorkbenchState(
                 tab.encodingLabel = previous.second
                 message = it.message
             }
+        }
+    }
+
+    // ----- snippets ---------------------------------------------------------------
+
+    /**
+     * Snippets for a language id (VS Code snippet JSON): the app reads the
+     * built-in ones from assets and the user's from `files/snippets/` (see
+     * [SnippetStore]); tests pass their own.
+     */
+    var snippetLoader: (String) -> List<Snippet> = { emptyList() }
+
+    /** The clock behind `CURRENT_YEAR` and friends. */
+    var snippetClock: () -> Calendar = { Calendar.getInstance() }
+
+    /** The snippets that apply to [tab]'s language, offered by prefix as the user types. */
+    fun snippetsFor(tab: EditorTab?): List<Snippet> {
+        val model = tab?.model?.takeIf { !it.isClosed && tab.kind == TabKind.File } ?: return emptyList()
+        return runCatching { snippetLoader(model.language ?: Languages.PLAIN_TEXT_ID) }.getOrDefault(emptyList())
+    }
+
+    /** Snippets: Insert Snippet — the active language's snippets by prefix and name. */
+    fun snippetPick(): QuickPick = QuickPick("Select a snippet") {
+        val tab = activeTab
+        val model = tab?.model?.takeIf { !it.isClosed }
+        val list = snippetsFor(tab)
+        if (list.isEmpty()) {
+            listOf(PaletteItem("No snippets for ${Languages.displayName(model?.language)}") {})
+        } else {
+            list.sortedBy { it.prefixes.firstOrNull() ?: it.name }.map { sn ->
+                PaletteItem(
+                    label = sn.prefixes.firstOrNull() ?: sn.name,
+                    description = sn.description ?: sn.name,
+                ) {
+                    paletteOpen = false
+                    quickPick = null
+                    insertSnippet(sn)
+                }
+            }
+        }
+    }
+
+    /**
+     * Expands [snippet] for the active editor (indentation, tabs, variables)
+     * and inserts it, selecting its first tab stop. It replaces the selection,
+     * or the text from [replaceFrom] to the caret (the prefix just typed).
+     */
+    fun insertSnippet(snippet: Snippet, replaceFrom: Int? = null) {
+        val tab = activeTab ?: return
+        val model = tab.model?.takeIf { !it.isClosed } ?: return
+        val sel = model.selection
+        val start = if (replaceFrom != null) replaceFrom.coerceIn(0, sel.head) else sel.start
+        val end = if (replaceFrom != null) sel.head else sel.end
+        val line = model.lineOfOffset(start)
+        val lineText = model.textRange(model.lineStart(line), model.lineEnd(line))
+        val indent = lineText.takeWhile { it == ' ' || it == '\t' }
+        val tabText = if (settings.insertSpaces) " ".repeat(settings.tabSize) else "\t"
+        val selected = if (replaceFrom != null) "" else model.textRange(start, end)
+        val variables = snippetVariables(tab.name, tab.path, backend.root, backend.name, selected, lineText, line, snippetClock())
+        val expanded = Snippets.expand(snippet.body, indent, tabText, variables)
+        val editor = editor
+        if (editor != null) {
+            model.selection = Sel(start, end)
+            editor.insertSnippet(expanded)
+        } else {
+            // No editor view yet: insert the text and select the first stop (no Tab navigation).
+            model.sealUndoGroup()
+            model.replace(start, end, expanded.text, false)
+            model.sealUndoGroup()
+            val first = expanded.stops.first().ranges.first()
+            model.selection = Sel(start + first.first, start + first.last + 1)
+            onEditorChanged(tab, true)
         }
     }
 

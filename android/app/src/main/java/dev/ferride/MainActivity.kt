@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.Settings as AndroidSettings
+import android.util.Log
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -34,6 +35,7 @@ import dev.ferride.workbench.RustWorkspaceBackend
 import dev.ferride.workbench.SampleProject
 import dev.ferride.workbench.RecentFolder
 import dev.ferride.workbench.SettingsStore
+import dev.ferride.workbench.SnippetStore
 import dev.ferride.workbench.WorkbenchState
 import dev.ferride.workbench.WorkspaceBackend
 import dev.ferride.workbench.WorkspaceHost
@@ -120,6 +122,13 @@ class FerrideViewModel(app: Application) : AndroidViewModel(app) {
     private val restoredLocal: WorkspaceBackend? = last?.removePrefix("path:")?.takeIf { last.startsWith("path:") }
         ?.let { runCatching { RustWorkspaceBackend.open(it) }.getOrNull() }
 
+    /** Built-in snippets from the assets, the user's from `files/snippets/<language>.json`. */
+    private val snippets = SnippetStore(
+        builtIn = { file -> runCatching { app.assets.open("snippets/$file.json").bufferedReader().use { it.readText() } }.getOrNull() },
+        user = { language -> File(app.filesDir, "snippets/$language.json").takeIf { it.isFile }?.readText() },
+        onError = { file, message -> Log.w("Ferride", "Ignoring $file: $message") },
+    )
+
     val state: WorkbenchState = WorkbenchState(
         backend = restoredLocal ?: RustWorkspaceBackend.open(SampleProject.seed(projectsDir).absolutePath),
         scope = viewModelScope,
@@ -136,6 +145,7 @@ class FerrideViewModel(app: Application) : AndroidViewModel(app) {
         connector.setWorkspaceOpen(true)
         it.onWorkspaceOpened = ::remember
         it.scm.projectsDir = projectsDir.absolutePath
+        it.snippetLoader = snippets::forLanguage
         it.start(openFirst = if (restoredLocal == null) "src/main.rs" else null, showWelcome = true)
     }
 

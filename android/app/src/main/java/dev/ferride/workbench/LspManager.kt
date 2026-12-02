@@ -16,6 +16,7 @@ import dev.ferride.core.LspTextEdit
 import dev.ferride.core.WorkspaceKind
 import dev.ferride.editor.EditorModel
 import dev.ferride.editor.Sel
+import dev.ferride.editor.Snippet
 import java.io.Closeable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -150,6 +151,15 @@ data class LspServerSpec(
     val commands: List<List<String>>,
 )
 
+/** One row of the completion popup: a language-server item or a snippet. */
+data class CompletionEntry(
+    val label: String,
+    val detail: String?,
+    val insertText: String,
+    /** Set for a snippet row: accepting it expands the snippet (tab stops, placeholders). */
+    val snippet: Snippet? = null,
+)
+
 data class CompletionPopupState(
     val path: String,
     val anchorOffset: Int,
@@ -158,18 +168,34 @@ data class CompletionPopupState(
     val items: List<LspCompletion>,
     val selectedIndex: Int = 0,
     val loading: Boolean = false,
+    /** The language's snippets, offered next to the server's items by their prefixes. */
+    val snippets: List<Snippet> = emptyList(),
 ) {
-    val filteredItems: List<LspCompletion>
+    /** The rows to show: an exact match first, then prefix, substring and fuzzy matches (server items before snippets in each group). */
+    val filteredItems: List<CompletionEntry>
         get() {
+            val all = items.map { CompletionEntry(it.label, it.detail, it.insertText) } +
+                snippets.flatMap { sn ->
+                    sn.prefixes.map { CompletionEntry(it, "$SNIPPET_LABEL: ${sn.description ?: sn.name}", sn.body, sn) }
+                }
             val q = prefix.trim()
-            if (q.isEmpty()) return items
-            val starts = items.filter { it.label.startsWith(q, ignoreCase = true) }
-            val contains = items.filter { !it.label.startsWith(q, ignoreCase = true) && it.label.contains(q, ignoreCase = true) }
-            val fuzzy = items.filter {
+            if (q.isEmpty()) return all
+            val exact = all.filter { it.label.equals(q, ignoreCase = true) }
+            val starts = all.filter { !it.label.equals(q, ignoreCase = true) && it.label.startsWith(q, ignoreCase = true) }
+            val contains = all.filter { !it.label.startsWith(q, ignoreCase = true) && it.label.contains(q, ignoreCase = true) }
+            val fuzzy = all.filter {
                 !it.label.contains(q, ignoreCase = true) && fuzzyScore(q, it.label) != null
             }
-            return starts + contains + fuzzy
+            return exact + starts + contains + fuzzy
         }
+
+    /** Whether some row starts with what was typed (a fuzzy or substring match alone doesn't count). */
+    fun hasPrefixMatch(): Boolean = filteredItems.any { it.label.startsWith(prefix.trim(), ignoreCase = true) }
+
+    companion object {
+        /** What a snippet row's detail starts with: the text that tells it from a server item. */
+        const val SNIPPET_LABEL = "Snippet"
+    }
 }
 
 data class HoverPopupState(
@@ -223,6 +249,9 @@ class LspManager(
     private var formatCancel: LspCancellationToken? = null
     private var formatGen = 0
     private var nextGeneration = 1
+    /** Each open file's length at the last edit, to tell typing from deleting. */
+    private val lastLengths = HashMap<String, Int>()
+    private var suppressSnippetSuggest = false
 
     fun serverSpecFor(languageId: String?): LspServerSpec? {
         if (languageId.isNullOrBlank() || languageId == Languages.PLAIN_TEXT_ID) return null
@@ -264,6 +293,7 @@ class LspManager(
         launcher != null && state.settings.lspEnabled && state.ferrux is FerruxStatus.Ready
 
     fun onTabOpened(tab: EditorTab) {
+        tab.model?.takeIf { !it.isClosed }?.let { lastLengths[tab.path] = it.length }
         if (!canRun() || !isEligibleTab(tab)) return
         val model = tab.model?.takeIf { !it.isClosed } ?: return
         val lang = model.language ?: return
@@ -278,6 +308,7 @@ class LspManager(
     }
 
     fun onTabClosed(tab: EditorTab) {
+        lastLengths.remove(tab.path)
         if (completionPopup?.path == tab.path) dismissCompletion()
         if (hoverPopup?.path == tab.path) dismissHover()
         closeTrackedDoc(tab.path, tab.model)
@@ -313,17 +344,19 @@ class LspManager(
         }
 
         dismissHover()
-        if (!canRun() || !isEligibleTab(tab) || model == null) {
+        if (model == null) {
             dismissCompletion()
             return
         }
 
-        val doc = openDocs[tab.path]
+        val doc = if (canRun() && isEligibleTab(tab)) openDocs[tab.path] else null
         if (doc != null) {
             scheduleDidChange(tab, doc)
         }
 
         val caret = model.selection.head
+        val grew = model.length > (lastLengths[tab.path] ?: model.length)
+        lastLengths[tab.path] = model.length
         val popup = completionPopup
         if (popup != null && popup.path == tab.path) {
             if (caret < popup.anchorOffset) {
@@ -333,9 +366,17 @@ class LspManager(
                 if (typedPrefix.any { !isWordChar(it) }) {
                     dismissCompletion()
                 } else {
-                    completionPopup = popup.copy(caretOffset = caret, prefix = typedPrefix, selectedIndex = 0)
+                    val next = popup.copy(caretOffset = caret, prefix = typedPrefix, selectedIndex = 0)
+                    // A popup of snippets alone closes once no snippet prefix starts with what was typed.
+                    if (next.items.isEmpty() && !next.loading && !next.hasPrefixMatch()) {
+                        dismissCompletion()
+                    } else {
+                        completionPopup = next
+                    }
                 }
             }
+        } else if (grew && !suppressSnippetSuggest) {
+            suggestSnippets(tab, model)
         }
 
         if (doc != null && caret > 0) {
@@ -345,6 +386,29 @@ class LspManager(
                 triggerCompletion(tab)
             }
         }
+    }
+
+    /**
+     * While typing a word that starts a snippet prefix, offers the language's
+     * snippets (no language server needed). Only typing opens it: a selection
+     * (a snippet's placeholder), a deletion or an accepted completion doesn't.
+     */
+    private fun suggestSnippets(tab: EditorTab, model: EditorModel) {
+        if (!model.selection.isEmpty) return
+        val caret = model.selection.head
+        if (caret == 0 || !isWordChar(model.textRange(caret - 1, caret).first())) return
+        val snippets = state.snippetsFor(tab)
+        if (snippets.isEmpty()) return
+        val anchor = wordStartBefore(model, caret)
+        val next = CompletionPopupState(
+            path = tab.path,
+            anchorOffset = anchor,
+            caretOffset = caret,
+            prefix = model.textRange(anchor, caret),
+            items = emptyList(),
+            snippets = snippets,
+        )
+        if (next.hasPrefixMatch()) completionPopup = next
     }
 
     fun onSaved(tab: EditorTab) {
@@ -400,15 +464,22 @@ class LspManager(
     }
 
     fun triggerCompletion(tab: EditorTab? = state.activeTab) {
-        if (!canRun() || !isEligibleTab(tab)) return
         val active = tab ?: return
+        if (active.kind != TabKind.File) return
         val model = active.model?.takeIf { !it.isClosed } ?: return
-        val doc = ensureTracked(active, model) ?: return
-        val slot = slots[doc.serverKey] ?: return
+        val snippets = state.snippetsFor(active)
+        val doc = if (canRun() && isEligibleTab(active)) ensureTracked(active, model) else null
+        val slot = doc?.let { slots[it.serverKey] }
 
         val caret = model.selection.head
         val anchor = wordStartBefore(model, caret)
         val prefix = model.textRange(anchor, caret)
+        if (doc == null || slot == null) {
+            // No language server for this file: the snippets alone.
+            val popup = CompletionPopupState(active.path, anchor, caret, prefix, emptyList(), snippets = snippets)
+            if (popup.filteredItems.isNotEmpty()) completionPopup = popup
+            return
+        }
         val line = model.lineOfOffset(caret)
         val col = caret - model.lineStart(line)
 
@@ -426,6 +497,7 @@ class LspManager(
             items = existing?.items.orEmpty(),
             selectedIndex = 0,
             loading = true,
+            snippets = snippets,
         )
 
         val barrier = flushAndBarrier(active, doc, slot)
@@ -445,22 +517,25 @@ class LspManager(
                     return@onSuccess
                 }
                 val latestPrefix = currentModel?.textRange(anchor, currentCaret) ?: prefix
-                if (items.isEmpty() || latestPrefix.any { !isWordChar(it) }) {
+                val next = CompletionPopupState(
+                    path = active.path,
+                    anchorOffset = anchor,
+                    caretOffset = currentCaret,
+                    prefix = latestPrefix,
+                    items = items,
+                    selectedIndex = 0,
+                    loading = false,
+                    snippets = snippets,
+                )
+                if (latestPrefix.any { !isWordChar(it) } || (items.isEmpty() && next.filteredItems.isEmpty())) {
                     dismissCompletion()
                 } else {
-                    completionPopup = CompletionPopupState(
-                        path = active.path,
-                        anchorOffset = anchor,
-                        caretOffset = currentCaret,
-                        prefix = latestPrefix,
-                        items = items,
-                        selectedIndex = 0,
-                        loading = false,
-                    )
+                    completionPopup = next
                 }
             }.onFailure {
-                if (completionPopup?.items.isNullOrEmpty()) dismissCompletion()
-                else completionPopup = completionPopup?.copy(loading = false)
+                val current = completionPopup
+                if (current == null || (current.items.isEmpty() && current.filteredItems.isEmpty())) dismissCompletion()
+                else completionPopup = current.copy(loading = false)
             }
         }
     }
@@ -473,7 +548,7 @@ class LspManager(
         completionPopup = popup.copy(selectedIndex = next)
     }
 
-    fun acceptCompletion(item: LspCompletion? = null): Boolean {
+    fun acceptCompletion(item: CompletionEntry? = null): Boolean {
         val popup = completionPopup ?: return false
         val filtered = popup.filteredItems
         val chosen = item ?: filtered.getOrNull(popup.selectedIndex) ?: filtered.firstOrNull()
@@ -486,15 +561,27 @@ class LspManager(
         val end = model.selection.head.coerceIn(popup.anchorOffset, model.length)
         val start = popup.anchorOffset.coerceIn(0, end)
         dismissCompletion()
-        val editor = state.editor
-        if (editor != null && state.activeTab === tab) {
-            editor.replaceRange(start, end, chosen.insertText)
-        } else {
-            model.sealUndoGroup()
-            val newPos = model.replace(start, end, chosen.insertText, false)
-            model.selection = Sel.caret(newPos)
-            model.sealUndoGroup()
-            state.onEditorChanged(tab, true)
+        // The edit below reports a change: it must not open a new snippet popup.
+        suppressSnippetSuggest = true
+        try {
+            val snippet = chosen.snippet
+            if (snippet != null) {
+                if (state.activeTab !== tab) return false
+                state.insertSnippet(snippet, replaceFrom = start)
+                return true
+            }
+            val editor = state.editor
+            if (editor != null && state.activeTab === tab) {
+                editor.replaceRange(start, end, chosen.insertText)
+            } else {
+                model.sealUndoGroup()
+                val newPos = model.replace(start, end, chosen.insertText, false)
+                model.selection = Sel.caret(newPos)
+                model.sealUndoGroup()
+                state.onEditorChanged(tab, true)
+            }
+        } finally {
+            suppressSnippetSuggest = false
         }
         return true
     }

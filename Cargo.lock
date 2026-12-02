@@ -692,6 +692,7 @@ dependencies = [
  "grep-regex",
  "grep-searcher",
  "ignore",
+ "serde_json",
  "tempfile",
  "thiserror",
 ]

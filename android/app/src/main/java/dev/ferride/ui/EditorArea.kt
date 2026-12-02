@@ -47,6 +47,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -56,7 +58,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import dev.ferride.core.LspCompletion
 import dev.ferride.editor.CodeEditorView
 import dev.ferride.editor.EditorModel
 import dev.ferride.editor.SelectionUi
@@ -64,6 +65,7 @@ import dev.ferride.editor.Squiggle
 import dev.ferride.scm.GitCommandIds
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.workbench.CommandIds
+import dev.ferride.workbench.CompletionEntry
 import dev.ferride.workbench.CompletionPopupState
 import dev.ferride.workbench.EditorTab
 import dev.ferride.workbench.HoverPopupState
@@ -338,7 +340,7 @@ private fun CompletionPopup(
     lineHeightPx: Float,
     maxContainerWidth: Dp,
     maxContainerHeight: Dp,
-    onSelect: (LspCompletion) -> Unit,
+    onSelect: (CompletionEntry) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val c = LocalWorkbenchColors.current
@@ -402,6 +404,8 @@ private fun CompletionPopup(
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            // One TalkBack stop per row ("fn, Snippet: Function"), announced as selected when highlighted.
+                            .semantics(mergeDescendants = true) { this.selected = selected }
                             .background(if (selected) c.menuSelectionBackground else c.menuBackground)
                             .clickable { onSelect(item) }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
