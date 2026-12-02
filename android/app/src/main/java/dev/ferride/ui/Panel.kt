@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
@@ -342,7 +343,7 @@ private fun ProblemsList(state: WorkbenchState) {
             val rel = path.removePrefix(state.backend.root).trimStart('/')
             item(key = "f:$path") {
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FileIcon(rel.substringAfterLast('/'), background = c.panelBackground)
+                    FileIcon(rel.substringAfterLast('/'), background = c.panelBackground.compositeOver(c.editorSurface()))
                     Spacer(Modifier.width(4.dp))
                     Text(
                         rel.substringAfterLast('/'),

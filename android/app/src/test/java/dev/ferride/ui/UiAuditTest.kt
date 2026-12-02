@@ -3,8 +3,11 @@ package dev.ferride.ui
 import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -12,12 +15,15 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -75,23 +81,62 @@ class UiAuditTest {
         assertEquals(1, acceptedNumber("1", 1..16))
     }
 
-    @Test
-    fun fontSizeCanBeTypedWithATransientOutOfRangeDigit() {
+    private fun settingsWorkbench(): WorkbenchState {
         val state = workbench()
         state.start("src/main.rs")
         state.openSettings()
         compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
         compose.waitForIdle()
-        val before = state.settings.fontSize
+        return state
+    }
 
-        // "1" on the way to "20" is not a valid size: it must not be clamped and applied.
-        compose.onNodeWithContentDescription("Font Size").performTextReplacement("1")
+    @Test
+    fun fontSizeCanBeTypedOneDigitAtATimeIntoTheSameField() {
+        val state = settingsWorkbench()
+        val before = state.settings.fontSize
+        val field = compose.onNodeWithContentDescription("Font Size")
+
+        // "1" on the way to "17" is not a valid size: it stays visible, nothing is clamped or applied.
+        field.performTextReplacement("1")
         compose.waitForIdle()
+        field.assertTextEquals("1")
         assertEquals(before, state.settings.fontSize)
 
-        compose.onNodeWithContentDescription("Font Size").performTextReplacement("20")
+        // The second digit goes into the same focused field and completes a valid value.
+        field.performTextInput("7")
         compose.waitForIdle()
+        field.assertTextEquals("17")
+        assertEquals(17, state.settings.fontSize)
+
+        field.performTextReplacement("")
+        compose.waitForIdle()
+        field.assertTextEquals("")
+        assertEquals("an empty box is not applied", 17, state.settings.fontSize)
+        field.performTextInput("2")
+        field.performTextInput("0")
+        compose.waitForIdle()
+        field.assertTextEquals("20")
         assertEquals(20, state.settings.fontSize)
+    }
+
+    @Test
+    fun tabSizeKeepsAnOutOfRangeEditVisibleAndRestoresTheSavedValueOnBlur() {
+        val state = settingsWorkbench()
+        val tab = compose.onNodeWithContentDescription("Tab Size")
+
+        tab.performTextReplacement("2")
+        compose.waitForIdle()
+        assertEquals(2, state.settings.tabSize)
+        tab.performTextInput("0")
+        compose.waitForIdle()
+        tab.assertTextEquals("20")
+        assertEquals("20 is above the 1..16 range, so the saved value is untouched", 2, state.settings.tabSize)
+
+        // Moving focus to another field restores the saved value in the box.
+        compose.onNodeWithContentDescription("Search settings").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        tab.assertTextEquals("2")
+        assertEquals(2, state.settings.tabSize)
     }
 
     // ----- UI-002 / UI-003: Find widget keyboard action and Back -----------------------------
@@ -199,22 +244,55 @@ class UiAuditTest {
         return (hi + 0.05f) / (lo + 0.05f)
     }
 
+    private val badgeNames = listOf(
+        "a.rs", "a.py", "a.ts", "a.tsx", "a.js", "a.jsx", "a.json", "a.md", "a.toml", "a.c", "a.h", "a.cpp",
+        "a.go", "a.java", "a.kt", "a.html", "a.css", "a.yaml", "a.sh", "a.sql", "a.txt", ".bashrc", "Cargo.lock",
+    )
+
+    private fun assertBadgesReadable(theme: dev.ferride.theme.WorkbenchColors, selected: Boolean) {
+        val surface = explorerRowSurface(theme, selected)
+        assertEquals("the rendered surface is opaque", 1f, surface.alpha, 0f)
+        for (name in badgeNames) {
+            val (_, raw) = fileBadge(name)
+            val ratio = contrast(badgeColorOn(raw, surface), surface)
+            assertTrue("${theme.name} selected=$selected $name contrast $ratio", ratio >= 3f)
+        }
+    }
+
     @Test
     fun fileBadgesMeetContrastOnSelectedAndUnselectedRowsInBothThemes() {
-        val names = listOf(
-            "a.rs", "a.py", "a.ts", "a.tsx", "a.js", "a.jsx", "a.json", "a.md", "a.toml", "a.c", "a.h", "a.cpp",
-            "a.go", "a.java", "a.kt", "a.html", "a.css", "a.yaml", "a.sh", "a.sql", "a.txt", ".bashrc", "Cargo.lock",
+        for (theme in listOf(DarkModern, LightModern)) for (selected in listOf(false, true)) assertBadgesReadable(theme, selected)
+        assertTrue(contrast(fileBadge("a.ts").second, explorerRowSurface(DarkModern, true)) < 3f)
+        assertTrue(contrast(fileBadge("a.js").second, explorerRowSurface(LightModern, false)) < 3f)
+    }
+
+    /** A translucent side bar and selection paint over the opaque chrome; contrast is measured on that stack, not on black. */
+    @Test
+    fun fileBadgesMeetContrastOnTranslucentThemes() {
+        val whiteChrome = LightModern.copy(
+            name = "Translucent White",
+            activityBarBackground = Color.White,
+            sideBarBackground = Color.Transparent,
+            listActiveSelectionBackground = Color(0x330060C0),
         )
-        for (theme in listOf(DarkModern, LightModern)) for (selected in listOf(false, true)) {
-            val background = explorerRowBackground(theme, selected)
-            for (name in names) {
-                val (_, raw) = fileBadge(name)
-                val ratio = contrast(badgeColorOn(raw, background), background)
-                assertTrue("${theme.name} selected=$selected $name contrast $ratio", ratio >= 3f)
-            }
-        }
-        assertTrue(contrast(fileBadge("a.ts").second, explorerRowBackground(DarkModern, true)) < 3f)
-        assertTrue(contrast(fileBadge("a.js").second, explorerRowBackground(LightModern, false)) < 3f)
+        val glassOnDark = DarkModern.copy(
+            name = "Translucent Dark",
+            activityBarBackground = Color(0xFF101010),
+            sideBarBackground = Color(0x1AFFFFFF),
+            listActiveSelectionBackground = Color(0x4D0078D4),
+        )
+        for (theme in listOf(whiteChrome, glassOnDark)) for (selected in listOf(false, true)) assertBadgesReadable(theme, selected)
+
+        // The docked Explorer of the white theme really is white: over black the yellow JS looked fine (13.96:1).
+        assertEquals(Color.White, explorerRowSurface(whiteChrome, selected = false))
+        val js = fileBadge("a.js").second
+        assertTrue("raw JS yellow is unreadable on the rendered white surface", contrast(js, Color.White) < 1.6f)
+        assertTrue(badgeColorOn(js, explorerRowSurface(whiteChrome, false)) != js)
+        // Selected = selection layer over the side bar layer over the chrome, painted once.
+        assertEquals(
+            whiteChrome.listActiveSelectionBackground.compositeOver(Color.White),
+            explorerRowSurface(whiteChrome, selected = true),
+        )
     }
 
     @Test
@@ -331,5 +409,40 @@ class UiAuditTest {
         assertEquals("Deleted", changeStatusName("D"))
         assertEquals("Conflict", changeStatusName("!"))
         assertEquals("X", changeStatusName("X"))
+    }
+
+    // ----- UI-020: Source Control while the repository opens ---------------------------------------
+
+    @Test
+    fun sourceControlShowsActivityWhileTheRepositoryOpens() {
+        val state = workbench() // never started: the repository is still being opened
+        assertEquals(dev.ferride.scm.ScmMode.Loading, state.scm.mode)
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(dev.ferride.theme.LocalWorkbenchColors provides DarkModern) {
+                SourceControlView(state)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertExists()
+    }
+
+    // ----- UI-022: the window is painted before Compose has any content ------------------------------
+
+    @Test
+    fun coldStartWindowIsPaintedBeforeComposeContentExists() {
+        val window = compose.activity.window
+        val content = compose.activity.findViewById<android.view.ViewGroup>(android.R.id.content)
+        for ((theme, lightIcons) in listOf(LightModern to true, DarkModern to false)) {
+            val chrome = workbenchChrome(theme.activityBarBackground)
+            compose.runOnUiThread {
+                assertEquals("no Compose content has been set yet", 0, content.childCount)
+                paintColdStartWindow(window, chrome)
+            }
+            val painted = window.decorView.background as android.graphics.drawable.ColorDrawable
+            assertEquals("${theme.name} window background", chrome.toArgb(), painted.color)
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            assertEquals("${theme.name} status bar icons", lightIcons, controller.isAppearanceLightStatusBars)
+            assertEquals("${theme.name} navigation bar icons", lightIcons, controller.isAppearanceLightNavigationBars)
+        }
     }
 }

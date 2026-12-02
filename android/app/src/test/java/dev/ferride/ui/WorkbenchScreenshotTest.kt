@@ -394,7 +394,7 @@ class WorkbenchScreenshotTest {
 
 /** A drawing of a soft keyboard (Robolectric has no IME), so the IME screenshot shows the resized layout. */
 @Composable
-private fun FakeKeyboard(dark: Boolean) {
+internal fun FakeKeyboard(dark: Boolean) {
     val bg = if (dark) Color(0xFF2B2B2F) else Color(0xFFE3E5EA)
     val key = if (dark) Color(0xFF47474D) else Color.White
     val fg = if (dark) Color(0xFFE8E8E8) else Color(0xFF202124)

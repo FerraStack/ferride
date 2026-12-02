@@ -70,7 +70,18 @@ fun FileIcon(name: String, background: Color, modifier: Modifier = Modifier) {
     }
 }
 
-/** Keep the file-type hue when it meets 3:1 on this surface; otherwise move it toward black or white. */
+/**
+ * The surfaces a badge can sit on, composited the way they render: the root chrome is opaque, the side bar
+ * and the editor column paint over it, and rows/tabs/panels paint over those. A translucent theme colour
+ * therefore never contrasts against black or the wrong layer.
+ */
+internal fun WorkbenchColors.chromeSurface(): Color = workbenchChrome(activityBarBackground)
+
+internal fun WorkbenchColors.sideBarSurface(): Color = sideBarBackground.compositeOver(chromeSurface())
+
+internal fun WorkbenchColors.editorSurface(): Color = editorBackground.compositeOver(chromeSurface())
+
+/** Keep the file-type hue when it meets 3:1 on this (already composited) surface; otherwise move it toward black or white. */
 internal fun badgeColorOn(color: Color, background: Color): Color {
     val surface = background.compositeOver(Color.Black).luminance() + 0.05f
     fun passes(candidate: Color): Boolean {

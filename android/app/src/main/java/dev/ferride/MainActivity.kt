@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
-import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -19,7 +18,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -32,7 +30,7 @@ import dev.ferride.storage.SafDocumentTree
 import dev.ferride.storage.StoragePaths
 import dev.ferride.theme.VsCodeTheme
 import dev.ferride.ui.FerrideWorkbench
-import dev.ferride.ui.applySystemBarAppearance
+import dev.ferride.ui.paintColdStartWindow
 import dev.ferride.ui.workbenchChrome
 import dev.ferride.workbench.RecentFolder
 import dev.ferride.workbench.RustLspLauncher
@@ -221,8 +219,7 @@ class MainActivity : ComponentActivity() {
         vm.state.systemDark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
             Configuration.UI_MODE_NIGHT_YES
         val chrome = workbenchChrome(vm.state.colors.activityBarBackground)
-        window.setBackgroundDrawable(ColorDrawable(chrome.toArgb()))
-        applySystemBarAppearance(window, window.decorView, chrome, chrome)
+        paintColdStartWindow(window, chrome)
         lifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) = vm.onForeground(true)

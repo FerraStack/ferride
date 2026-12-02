@@ -7,6 +7,8 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
@@ -25,6 +27,7 @@ import dev.ferride.workbench.WorkbenchState
 import java.util.concurrent.CompletableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -79,6 +82,12 @@ class ScmScreenshotTest {
             val label = "Remember on this device"
             val checkbox = compose.onNode(hasText(label) and hasRole(Role.Checkbox))
             checkbox.assertIsOn()
+            // The toggleable row reserves a 48 dp target of its own, clear of the token field above it.
+            val density = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().resources.displayMetrics.density
+            val row = compose.onNodeWithTag("scm-remember-row").fetchSemanticsNode().boundsInRoot
+            assertTrue("remember row is ${row.height / density} dp tall", row.height >= 48 * density - 1)
+            val token = compose.onNodeWithContentDescription("Personal access token").fetchSemanticsNode().boundsInRoot
+            assertTrue("token field $token must end above the row $row", token.bottom <= row.top + 1)
             // Tap the text itself, not the checkbox glyph.
             val labelNode = compose.onNodeWithText(label, useUnmergedTree = true)
             labelNode.performTouchInput { click() }

@@ -42,6 +42,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -263,9 +264,10 @@ private fun CredentialDialog(prompt: CredentialPrompt) {
                 QuickField(prompt.token, "Personal access token", { prompt.token = it }, autoFocus = false, password = true) {
                     if (prompt.token.isNotBlank()) prompt.submit()
                 }
-                // The label toggles the box too (the whole row is the 48 dp target).
+                // The label toggles the box too (the whole row is the 48 dp target). The toggleable row
+                // has no Material minimum size of its own, so it reserves 48 dp itself.
                 Row(
-                    Modifier.toggleable(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("scm-remember-row").toggleable(
                         value = prompt.remember,
                         role = Role.Checkbox,
                         onValueChange = { prompt.remember = it },

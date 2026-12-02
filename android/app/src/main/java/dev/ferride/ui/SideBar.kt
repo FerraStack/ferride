@@ -219,12 +219,14 @@ private fun TreeRow(state: WorkbenchState, node: FileNode, depth: Int, active: B
         }
     }
     val expanded = node.path in state.expanded
-    val background = explorerRowBackground(c, active)
+    val background = explorerRowSurface(c, active)
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 30.dp)
-            .background(background)
+            // Only the selection layer is painted here: the side bar already painted its own layer,
+            // so repainting a composited colour would stack the translucent layers twice.
+            .background(if (active) c.listActiveSelectionBackground else Color.Transparent)
             .onGloballyPositioned { coords.value = it }
             .pointerInput(node.path) {
                 detectTapGestures(
@@ -266,8 +268,9 @@ private fun TreeRow(state: WorkbenchState, node: FileNode, depth: Int, active: B
     }
 }
 
-internal fun explorerRowBackground(colors: WorkbenchColors, selected: Boolean): Color =
-    if (selected) colors.listActiveSelectionBackground.compositeOver(colors.sideBarBackground) else colors.sideBarBackground
+/** The opaque colour an Explorer row actually renders on (chrome, then side bar, then the selection layer). */
+internal fun explorerRowSurface(colors: WorkbenchColors, selected: Boolean): Color =
+    if (selected) colors.listActiveSelectionBackground.compositeOver(colors.sideBarSurface()) else colors.sideBarSurface()
 
 @Composable
 private fun RowIcon(isDir: Boolean, expanded: Boolean, name: String, background: Color) {
@@ -307,7 +310,7 @@ private fun NameBox(state: WorkbenchState, edit: ExplorerEdit, depth: Int) {
     Column(Modifier.fillMaxWidth().padding(start = (8 + depth * 12).dp, end = 8.dp, top = 2.dp, bottom = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val isDir = edit.kind == ExplorerEdit.Kind.NewFolder || edit.target?.isDir == true
-            RowIcon(isDir, false, value.text.ifEmpty { "file" })
+            RowIcon(isDir, false, value.text.ifEmpty { "file" }, c.sideBarSurface())
             BasicTextField(
                 value = value,
                 onValueChange = { value = it },
@@ -411,7 +414,7 @@ private fun SearchView(state: WorkbenchState) {
                 files.forEach { (rel, hits) ->
                     item(key = "f:$rel") {
                         Row(Modifier.fillMaxWidth().height(26.dp), verticalAlignment = Alignment.CenterVertically) {
-                            FileIcon(rel.substringAfterLast('/'), background = c.sideBarBackground)
+                            FileIcon(rel.substringAfterLast('/'), background = c.sideBarSurface())
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 rel.substringAfterLast('/'),
@@ -499,7 +502,7 @@ private fun LanguagesView(state: WorkbenchState) {
                     Modifier.size(36.dp).background(c.inputBackground, RoundedCornerShape(4.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    FileIcon(lang.iconFile, background = c.sideBarBackground)
+                    FileIcon(lang.iconFile, background = c.sideBarSurface())
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {

@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -247,7 +248,11 @@ private fun EditorTabItem(tab: EditorTab, active: Boolean, onSelect: () -> Unit,
             } else if (tab.kind == TabKind.Welcome) {
                 CodiconIcon(Codicon.ROCKET, fg)
             } else {
-                FileIcon(tab.name, background = if (active) c.tabActiveBackground else c.tabInactiveBackground)
+                FileIcon(
+                    tab.name,
+                    background = (if (active) c.tabActiveBackground else c.tabInactiveBackground)
+                        .compositeOver(c.editorGroupHeaderBackground.compositeOver(c.editorSurface())),
+                )
             }
             Spacer(Modifier.width(4.dp))
             Text(
@@ -303,7 +308,7 @@ private fun Breadcrumbs(state: WorkbenchState, tab: EditorTab) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         parts.forEachIndexed { i, p ->
-            if (i == parts.lastIndex) FileIcon(p, background = c.editorBackground)
+            if (i == parts.lastIndex) FileIcon(p, background = c.editorSurface())
             Text(p, color = c.breadcrumbForeground, fontSize = 12.sp, maxLines = 1, softWrap = false)
             if (i < parts.lastIndex || chain.isNotEmpty()) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.breadcrumbForeground, modifier = Modifier.size(14.dp))

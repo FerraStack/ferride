@@ -273,8 +273,10 @@ echo "source control: OK"
 shoot light
 
 # Start a fresh process with a saved theme that disagrees with the emulator.
-# These captures show the application's first stable frame, not the OS starting
-# window (Android chooses that surface before reading the app's settings).
+# These captures show the application's first stable frame (they wait for the
+# editor, so after Compose), not the OS starting window (Android chooses that
+# surface before reading the app's settings). The window painted before Compose
+# is covered separately by UiAuditTest.coldStartWindowIsPaintedBeforeComposeContentExists.
 audit_settings="$(adb shell run-as dev.ferride cat files/settings.json 2>/dev/null || true)"
 audit_ime_setting="$(adb shell settings get secure show_ime_with_hard_keyboard | tr -d '\r')"
 write_audit_settings() {
@@ -375,12 +377,52 @@ audit_find_ime() {
   expect_text 'main.rs' 'the workbench still shows the active editor after Back'
 }
 
+# "l t r b" of the first node whose content-desc or text is exactly $1.
+node_bounds() {
+  ui_dump | awk -v RS='<node ' -v label="$1" '
+    (index($0, "content-desc=\"" label "\"") || index($0, "text=\"" label "\"")) &&
+    match($0, /bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"/) {
+      b = substr($0, RSTART, RLENGTH); gsub(/[^0-9]+/, " ", b);
+      split(b, a, " "); print a[1], a[2], a[3], a[4]; exit
+    }'
+}
+
+# The symbols row above the real keyboard: long press "(" and check that its
+# alternates open above the key (so above the keyboard), then pick one.
+audit_symbols_ime() {
+  local theme="$1" kl kt kr kb al at ar ab
+  adb shell input tap "$lx" "$ly"
+  wait_for_ime true
+  read -r kl kt kr kb < <(node_bounds "(") && [ -n "${kl:-}" ] || {
+    echo "::error::The symbols row has no ( key while the keyboard is shown"
+    adb exec-out screencap -p > "$out/failure.png" || true
+    return 1
+  }
+  adb shell input swipe "$(((kl + kr) / 2))" "$(((kt + kb) / 2))" "$(((kl + kr) / 2))" "$(((kt + kb) / 2))" 1200
+  sleep 1
+  expect_text '="()"' 'long press on ( opens its alternates'
+  read -r al at ar ab < <(node_bounds "()") && [ -n "${al:-}" ] || { echo "::error::alternate () has no bounds"; return 1; }
+  if [ "$ab" -gt "$kt" ] || [ "$al" -lt 0 ] || [ "$ar" -gt "$sw" ]; then
+    echo "::error::The alternates [$al,$at][$ar,$ab] must sit above the key (top $kt) and inside the screen"
+    adb exec-out screencap -p > "$out/failure.png" || true
+    return 1
+  fi
+  adb exec-out screencap -p > "$out/emulator_audit_symbols_ime_${theme}.png"
+  adb shell input tap "$(((al + ar) / 2))" "$(((at + ab) / 2))"
+  expect_no_text '="()"' 'choosing an alternate closes the popup'
+  alive "symbols alternates with the keyboard shown"
+  adb shell input keyevent 4
+  wait_for_ime false
+}
+
 audit_launch no "Ferride Dark Modern"
 adb exec-out screencap -p > "$out/emulator_audit_dark_app_light_os.png"
 audit_find_ime dark
+audit_symbols_ime dark
 audit_launch yes "Ferride Light Modern"
 adb exec-out screencap -p > "$out/emulator_audit_light_app_dark_os.png"
 audit_find_ime light
+audit_symbols_ime light
 
 # Dark-typed custom theme whose independently supplied chrome color is light.
 adb shell run-as dev.ferride mkdir -p files/themes

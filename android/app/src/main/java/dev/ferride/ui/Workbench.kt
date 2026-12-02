@@ -153,7 +153,8 @@ fun FerrideWorkbench(
                     )
                     SideBar(
                         state,
-                        Modifier.safeDrawingPadding().fillMaxHeight().width(minOf(360.dp, maxWidth * 0.85f)),
+                        // Opaque base: a translucent side bar must not show the dimmed editor through the drawer.
+                        Modifier.safeDrawingPadding().fillMaxHeight().width(minOf(360.dp, maxWidth * 0.85f)).background(chrome),
                     )
                     BackHandler { state.sideBarVisible = false }
                 }

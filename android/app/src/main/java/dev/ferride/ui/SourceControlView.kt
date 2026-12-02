@@ -380,7 +380,7 @@ private fun ChangeRow(change: ScmChange, actions: @Composable (ScmChange) -> Uni
             .padding(start = 22.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FileIcon(name, background = c.sideBarBackground)
+        FileIcon(name, background = c.sideBarSurface())
         Spacer(Modifier.width(4.dp))
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             Text(

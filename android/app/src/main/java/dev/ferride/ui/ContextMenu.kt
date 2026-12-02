@@ -46,7 +46,12 @@ import dev.ferride.workbench.ContextMenuRequest
  * outside or Back closes it.
  */
 @Composable
-fun ContextMenuOverlay(request: ContextMenuRequest, onDismiss: () -> Unit) {
+fun ContextMenuOverlay(
+    request: ContextMenuRequest,
+    onDismiss: () -> Unit,
+    /** The system-bar and cutout area the menu stays out of (a parameter so tests can use a known inset). */
+    safe: WindowInsets = WindowInsets.safeDrawing,
+) {
     BackHandler(onBack = onDismiss)
     Box(
         Modifier.fillMaxSize().clickable(
@@ -56,7 +61,6 @@ fun ContextMenuOverlay(request: ContextMenuRequest, onDismiss: () -> Unit) {
             onClick = onDismiss,
         ),
     )
-    val safe = WindowInsets.safeDrawing
     Layout(content = { MenuBody(request.items, onDismiss) }, modifier = Modifier.fillMaxSize()) { measurables, constraints ->
         val margin = 8.dp.roundToPx()
         val left = (safe.getLeft(this, layoutDirection) + margin).coerceAtMost(constraints.maxWidth)

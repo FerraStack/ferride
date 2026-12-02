@@ -364,11 +364,12 @@ private fun Dropdown(value: String, options: List<String>, onSelect: (String) ->
     var open by remember { mutableStateOf(false) }
     Box {
         Row(
-            Modifier.widthIn(min = 160.dp).height(28.dp)
+            // Grows with its content: "System Default (No Override)" wraps at a narrow width or a large font.
+            Modifier.widthIn(min = 160.dp).heightIn(min = 28.dp)
                 .background(c.inputBackground, RoundedCornerShape(2.dp))
                 .border(1.dp, c.inputBorder, RoundedCornerShape(2.dp))
                 .clickable(role = Role.DropdownList) { open = true }
-                .padding(start = 8.dp, end = 4.dp),
+                .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(value, color = c.inputForeground, fontSize = 13.sp, modifier = Modifier.weight(1f, fill = false))

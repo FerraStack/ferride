@@ -1,6 +1,27 @@
 package dev.ferride.ui
 
 import androidx.activity.ComponentActivity
+import dev.ferride.workbench.PanelTab
+import dev.ferride.workbench.Diagnostic
+import dev.ferride.workbench.ContextMenuRequest
+import dev.ferride.workbench.ContextMenuItem
+import dev.ferride.theme.WorkbenchColors
+import dev.ferride.theme.LocalWorkbenchColors
+import dev.ferride.theme.LightModern
+import dev.ferride.theme.DarkModern
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
@@ -95,6 +116,8 @@ class UiAuditScreenshotTest {
         fontScale: Float = 1f,
         settings: String? = null,
         repo: FakeScmRepo? = null,
+        extraThemes: List<WorkbenchColors> = emptyList(),
+        keyboard: Boolean = false,
         setup: (WorkbenchState) -> Unit = {},
     ): WorkbenchState {
         val state = WorkbenchState(
@@ -103,6 +126,7 @@ class UiAuditScreenshotTest {
             Dispatchers.Unconfined,
             settingsStore = InMemorySettingsStore(settings),
             scmProvider = FakeScmProvider(repo),
+            extraThemes = extraThemes,
         )
         state.systemDark = dark
         state.start(openFirst)
@@ -110,7 +134,15 @@ class UiAuditScreenshotTest {
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
-                FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false)
+                if (keyboard) {
+                    // Robolectric has no IME: the workbench gets the shorter area a shown keyboard leaves it.
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f)) { FerrideWorkbench(state, imeVisible = true, hardwareKeyboard = false) }
+                        FakeKeyboard(dark)
+                    }
+                } else {
+                    FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false)
+                }
             }
         }
         compose.waitForIdle()
@@ -352,7 +384,7 @@ class UiAuditScreenshotTest {
     fun tabsDark() = tabs(dark = true)
 
     private fun symbolsPopup(dark: Boolean) {
-        val state = show(dark)
+        val state = show(dark, keyboard = true)
         val original = state.activeModel!!.text()
         val key = compose.onNode(hasContentDescription("(") and hasRole(Role.Button))
         key.performTouchInput { longClick() }
@@ -360,6 +392,10 @@ class UiAuditScreenshotTest {
         val popupOrigin = popup.positionOnScreen
         val keyOrigin = key.fetchSemanticsNode().positionOnScreen
         assertTrue("alternates must sit above the key", popupOrigin.y + popup.size.height <= keyOrigin.y)
+        val density = compose.activity.resources.displayMetrics.density
+        val keyboardTop = compose.activity.resources.displayMetrics.heightPixels - 260 * density
+        assertTrue("the key row sits above the shown keyboard", keyOrigin.y + key.fetchSemanticsNode().size.height <= keyboardTop + 1)
+        assertTrue("alternates must not cover the keyboard", popupOrigin.y + popup.size.height <= keyboardTop)
         val viewport = compose.activity.resources.displayMetrics.widthPixels
         assertTrue("alternates must not leave the viewport", popupOrigin.x >= 0f && popupOrigin.x + popup.size.width <= viewport)
         val alternate = compose.onNode(hasText("()") and hasAnyAncestor(isPopup()), useUnmergedTree = true)
@@ -376,21 +412,31 @@ class UiAuditScreenshotTest {
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
     fun symbolsPopupDark() = symbolsPopup(dark = true)
 
-    private fun settingsTheme(dark: Boolean) {
-        val state = show(dark) { it.openSettings() }
+    /** The dropdown grows with its label: the text must be whole, inside the box, at any width and font scale. */
+    private fun assertDropdownHolds(label: String) {
+        val textBounds = text(label).assertWholeText()
+        val box = compose.onNode(hasText(label) and hasRole(Role.DropdownList)).fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "$label $textBounds must sit inside its dropdown $box",
+            textBounds.top >= box.top && textBounds.bottom <= box.bottom && textBounds.left >= box.left && textBounds.right <= box.right,
+        )
+    }
+
+    private fun settingsTheme(dark: Boolean, fontScale: Float = 1f, tag: String = "") {
+        val state = show(dark, fontScale = fontScale) { it.openSettings() }
         compose.onNodeWithContentDescription("Search settings").performTextReplacement("Color Theme")
         val system = "Automatic (System)"
         val explicit = if (dark) "Ferride Light Modern" else "Ferride Dark Modern"
-        text(system).assertWholeText()
-        capture("ui_settings_automatic", dark)
+        assertDropdownHolds(system)
+        capture("ui_settings_automatic$tag", dark)
         compose.runOnIdle { state.updateSettings { it.copy(autoDetectColorScheme = false) } }
         val unset = "System Default (No Override)"
-        text(unset).assertWholeText()
-        capture("ui_settings_no_override", dark)
+        assertDropdownHolds(unset)
+        capture("ui_settings_no_override$tag", dark)
         compose.onNode(hasText(unset) and hasRole(Role.DropdownList)).performClick()
         compose.onNode(hasText(explicit) and hasClickAction()).performClick()
-        text(explicit).assertWholeText()
-        capture("ui_settings_explicit", dark = !dark)
+        assertDropdownHolds(explicit)
+        capture("ui_settings_explicit$tag", dark = !dark)
         compose.runOnIdle {
             assertFalse(state.settings.autoDetectColorScheme)
             assertEquals(explicit, state.colors.name)
@@ -402,4 +448,226 @@ class UiAuditScreenshotTest {
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
     fun automaticThemeOnDarkSystem() = settingsTheme(dark = true)
+
+    // ----- narrow width and large font: the same dropdown labels ------------------------------
+
+    @Test @Config(qualifiers = NARROW)
+    fun automaticThemeLargeFontNarrowLight() = settingsTheme(dark = false, fontScale = 2f, tag = "_320dp_font200")
+
+    @Test @Config(qualifiers = NARROW)
+    fun automaticThemeLargeFontNarrowDark() = settingsTheme(dark = true, fontScale = 2f, tag = "_320dp_font200")
+
+    // ----- UI-001: a number typed digit by digit, phone and tablet ----------------------------
+
+    private fun settingsNumbers(dark: Boolean, viewport: String) {
+        val state = show(dark) { it.openSettings() }
+        val font = compose.onNodeWithContentDescription("Font Size")
+        font.performTextReplacement("1")
+        font.assertTextEquals("1")
+        assertEquals("a half-typed size is not applied", 14, state.settings.fontSize)
+        font.performTextInput("8")
+        font.assertTextEquals("18")
+        val tab = compose.onNodeWithContentDescription("Tab Size")
+        tab.performTextReplacement("2")
+        tab.assertTextEquals("2")
+        compose.runOnIdle {
+            assertEquals(18, state.settings.fontSize)
+            assertEquals(2, state.settings.tabSize)
+        }
+        capture("ui_settings_numbers_$viewport", dark)
+    }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun settingsNumbersPhoneLight() = settingsNumbers(false, "phone")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun settingsNumbersPhoneDark() = settingsNumbers(true, "phone")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun settingsNumbersTabletLight() = settingsNumbers(false, "tablet")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun settingsNumbersTabletDark() = settingsNumbers(true, "tablet")
+
+    // ----- Find on a narrow window, default and large font, with the keyboard shown -------------
+
+    private fun findNarrow(dark: Boolean, fontScale: Float, tag: String) {
+        val state = show(dark, fontScale = fontScale, keyboard = true)
+        compose.runOnIdle { state.openFind(replace = true) }
+        compose.waitForIdle()
+        val density = compose.activity.resources.displayMetrics.density
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        fun reachable(label: String, node: SemanticsNodeInteraction) {
+            node.assertIsDisplayed()
+            val b = node.fetchSemanticsNode().boundsInRoot
+            assertTrue("$label $b must stay inside the window $root", b.left >= root.left && b.right <= root.right)
+        }
+
+        val find = compose.onNodeWithContentDescription("Find")
+        find.performTextInput("counts")
+        compose.waitForIdle()
+        find.assertTextEquals("counts")
+        val field = find.fetchSemanticsNode().boundsInRoot
+        assertTrue("the query field keeps room to type: ${field.width / density} dp", field.width >= 120 * density)
+        reachable("Find field", find)
+        val replace = compose.onNodeWithContentDescription("Replace")
+        replace.performTextInput("x")
+        replace.assertTextEquals("x")
+        assertTrue("the replace field keeps room to type", replace.fetchSemanticsNode().boundsInRoot.width >= 120 * density)
+
+        for (label in listOf("Toggle Replace", "Previous Match", "Next Match", "Close")) {
+            reachable(label, compose.onNodeWithContentDescription(label))
+        }
+        for (glyph in listOf("Aa", "ab", ".*", "Replace", "All")) {
+            reachable(glyph, compose.onNode(hasText(glyph) and hasClickAction()))
+        }
+        capture("ui_find_narrow$tag", dark)
+
+        compose.onNodeWithContentDescription("Next Match").performClick()
+        compose.runOnIdle { assertTrue("Next Match reaches a match", state.find.current >= 0) }
+        val hits = { state.activeModel!!.text().split("counts").size - 1 }
+        val before = hits()
+        compose.onNode(hasText("Replace") and hasClickAction()).performClick()
+        compose.runOnIdle { assertEquals("Replace edits the current match", before - 1, hits()) }
+        compose.onNodeWithContentDescription("Close").performClick()
+        compose.runOnIdle { assertFalse(state.find.visible) }
+    }
+
+    @Test @Config(qualifiers = DIALOG_PHONE)
+    fun findNarrowLight() = findNarrow(false, 1f, "_280dp")
+
+    @Test @Config(qualifiers = DIALOG_PHONE)
+    fun findNarrowDark() = findNarrow(true, 1f, "_280dp")
+
+    @Test @Config(qualifiers = DIALOG_PHONE)
+    fun findNarrowLargeFontLight() = findNarrow(false, 2f, "_280dp_font200")
+
+    @Test @Config(qualifiers = DIALOG_PHONE)
+    fun findNarrowLargeFontDark() = findNarrow(true, 2f, "_280dp_font200")
+
+    // ----- UI-026: a tall menu inside a known safe inset scrolls and keeps its last action usable --
+
+    private fun menuInsideSafeInset(dark: Boolean) {
+        val picked = mutableListOf<String>()
+        val items = (1..14).map { i -> ContextMenuItem("Action $i") { picked += "Action $i" } }
+        val colors = if (dark) DarkModern else LightModern
+        val topInset = 24.dp
+        val bottomInset = 48.dp
+        compose.setContent {
+            CompositionLocalProvider(LocalWorkbenchColors provides colors) {
+                Box(Modifier.fillMaxSize().background(colors.editorBackground)) {
+                    ContextMenuOverlay(
+                        ContextMenuRequest(300f, 40f, items),
+                        onDismiss = {},
+                        safe = WindowInsets(top = topInset, bottom = bottomInset),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        val density = compose.activity.resources.displayMetrics.density
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val margin = 8 * density
+        val menu = compose.onNodeWithTag("context-menu").fetchSemanticsNode().boundsInRoot
+        val safeTop = root.top + topInset.value * density + margin
+        val safeBottom = root.bottom - bottomInset.value * density - margin
+        assertTrue("menu $menu must start below the top inset ($safeTop)", menu.top >= safeTop - 1)
+        assertTrue("menu $menu must end above the bottom inset ($safeBottom)", menu.bottom <= safeBottom + 1)
+        assertTrue("the fixture must be taller than the safe area, so the menu scrolls", 14 * 36 * density > safeBottom - safeTop)
+        capture("ui_menu_safe_inset_top", dark)
+
+        val last = compose.onNode(hasText("Action 14") and hasRole(Role.Button))
+        last.performScrollTo()
+        val bounds = text("Action 14").assertWholeText()
+        val after = compose.onNodeWithTag("context-menu").fetchSemanticsNode().boundsInRoot
+        assertTrue("the last action is inside the menu and the safe area", bounds.bottom <= after.bottom && bounds.bottom <= safeBottom + 1)
+        capture("ui_menu_safe_inset_scrolled", dark)
+        last.performClick()
+        compose.runOnIdle { assertEquals(listOf("Action 14"), picked) }
+    }
+
+    @Test @Config(qualifiers = LANDSCAPE)
+    fun menuInsideSafeInsetLight() = menuInsideSafeInset(false)
+
+    @Test @Config(qualifiers = LANDSCAPE)
+    fun menuInsideSafeInsetDark() = menuInsideSafeInset(true)
+
+    // ----- UI-005: a translucent side bar and selection on the docked Explorer -------------------
+
+    private val translucentLight = LightModern.copy(
+        name = "Translucent Light",
+        activityBarBackground = Color.White,
+        sideBarBackground = Color.Transparent,
+        listActiveSelectionBackground = Color(0x33007ACC),
+    )
+    private val translucentDark = DarkModern.copy(
+        name = "Translucent Dark",
+        activityBarBackground = Color(0xFF101010),
+        sideBarBackground = Color(0x1AFFFFFF),
+        listActiveSelectionBackground = Color(0x4D0078D4),
+    )
+
+    private fun explorerBadgesTranslucent(dark: Boolean) {
+        val theme = if (dark) translucentDark else translucentLight
+        show(
+            dark,
+            settings = """{ "window.autoDetectColorScheme": false, "workbench.colorTheme": "${theme.name}" }""",
+            extraThemes = listOf(theme),
+        ) {
+            it.openFile("${it.backend.root}/web/app.ts", preview = true)
+            it.toggleDir("${it.backend.root}/web")
+            it.showView(SideView.Explorer)
+        }
+        // At 900 dp the Explorer is docked on the painted chrome, not in a drawer.
+        compose.onNode(hasText("app.ts") and hasRole(Role.Button)).assertIsDisplayed()
+        compose.onNode(hasText("Cargo.toml") and hasRole(Role.Button)).assertIsDisplayed()
+        capture("ui_explorer_badges_translucent", dark)
+    }
+
+    @Test @Config(qualifiers = "w900dp-h700dp-land-xhdpi")
+    fun explorerBadgesTranslucentLight() = explorerBadgesTranslucent(dark = false)
+
+    @Test @Config(qualifiers = "w900dp-h700dp-land-xhdpi")
+    fun explorerBadgesTranslucentDark() = explorerBadgesTranslucent(dark = true)
+
+    // ----- edge states of fixed rows ----------------------------------------------------------
+
+    private fun longCommandCenter(dark: Boolean) {
+        val name = "a-very-long-project-folder-name-that-cannot-fit-in-the-command-center"
+        show(dark, backend = FakeWorkspaceBackend(name = name))
+        val title = compose.onAllNodesWithText(name, useUnmergedTree = true).onFirst()
+        val bounds = title.assertWholeText(allowEllipsis = true)
+        val pill = compose.onNode(hasClickAction() and hasAnyDescendant(hasText(name)), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("the title $bounds stays inside the command center $pill", bounds.left >= pill.left && bounds.right <= pill.right)
+        capture("ui_command_center_long_title", dark)
+    }
+
+    @Test @Config(qualifiers = NARROW)
+    fun longCommandCenterLight() = longCommandCenter(false)
+
+    @Test @Config(qualifiers = NARROW)
+    fun longCommandCenterDark() = longCommandCenter(true)
+
+    private fun longProblems(dark: Boolean) {
+        val file = "a-very-long-source-file-name-that-does-not-fit-the-problems-panel.rs"
+        val message = "mismatched types: expected `HashMap<String, Vec<usize>>`, found `Vec<(&str, &usize)>` in this expression"
+        show(dark) {
+            val root = it.backend.root
+            it.diagnostics["$root/src/$file"] = listOf(Diagnostic(41, 8, 41, 14, 1, message, "rustc", "E0308"))
+            it.showPanel(PanelTab.Problems)
+        }
+        text(file).assertWholeText(allowEllipsis = true)
+        compose.onNode(hasText(message, substring = true), useUnmergedTree = true).assertWholeText(allowEllipsis = true)
+        val position = text("[Ln 42, Col 9]")
+        position.assertWholeText()
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        assertTrue("the position stays in the window", position.fetchSemanticsNode().boundsInRoot.right <= root.right)
+        capture("ui_problems_long_row", dark)
+    }
+
+    @Test @Config(qualifiers = NARROW)
+    fun longProblemsLight() = longProblems(false)
+
+    @Test @Config(qualifiers = NARROW)
+    fun longProblemsDark() = longProblems(true)
 }

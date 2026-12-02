@@ -186,7 +186,11 @@ private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: 
             Spacer(Modifier.width(6.dp))
         }
         if (files) {
-            FileIcon(item.label, background = if (selected) c.listActiveSelectionBackground.compositeOver(c.quickInputBackground) else c.quickInputBackground)
+            FileIcon(
+                item.label,
+                background = (if (selected) c.listActiveSelectionBackground.compositeOver(c.quickInputBackground) else c.quickInputBackground)
+                    .compositeOver(c.editorSurface()),
+            )
             Spacer(Modifier.width(6.dp))
         }
         // The label takes the remaining width (one weighted child, so it isn't
