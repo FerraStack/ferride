@@ -14,13 +14,16 @@
 //! `${1|one,two|}` (choices; the first is inserted), `$0` (the final cursor,
 //! at the end when absent), variables (`$NAME`, `${NAME}`, `${NAME:default}`),
 //! and the escapes `\$`, `\}` and `\\` (plus `\,` and `\|` inside choices).
-//! Mirrors (the same index twice) show the placeholder's default text.
+//! Mirrors (the same index twice) show the placeholder's default text, nested
+//! placeholders included (each copy of `${1:a${2:b}}` has its own stop 2 range).
+//! The first placeholder of an index that has a default is the one Tab selects;
+//! an empty `${1:}` before it is a mirror.
 //! A variable VS Code doesn't define (`$SomeName`) is not dropped: like VS Code
 //! it becomes a placeholder showing its name (or its default), one synthetic
 //! tab stop per name, numbered after the snippet's own stops. A known variable
 //! with no value (`$CLIPBOARD` without a clipboard) falls back to its default or
-//! to nothing. Variable transforms (`${NAME/regex/format/}`) are reduced to the
-//! plain variable.
+//! to nothing. Variable transforms (`${NAME/regex/format/flags}`) are not applied:
+//! the whole form is consumed and the plain variable is used.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -232,7 +235,7 @@ pub fn expand(
         next_synthetic,
         unknown: HashMap::new(),
     };
-    r.render(&nodes, true);
+    r.render(&nodes, false);
     r.finish()
 }
 
@@ -338,13 +341,38 @@ fn close_brace(c: &[char], i: &mut usize) {
     }
 }
 
-/// `${1/regex/format/flags}` isn't supported: drop it up to the closing brace.
+/// `${1/regex/format/flags}` isn't applied: the form is consumed up to (not including) its closing
+/// brace and the plain value is used. A `/` ends the regex and the format unless it is escaped, and
+/// in the format unless it sits inside a `${…}` (as in `${1:/upcase}`).
 fn skip_transform(c: &[char], i: &mut usize) {
     if c.get(*i) != Some(&'/') {
         return;
     }
-    while *i < c.len() && c[*i] != '}' {
-        *i += if c[*i] == '\\' { 2 } else { 1 };
+    *i += 1;
+    let mut part = 0; // 0: the regex, 1: the format, 2: the flags
+    let mut depth = 0; // open `${` in the format
+    while *i < c.len() {
+        match (part, c[*i]) {
+            (_, '\\') => *i += 2,
+            (1 | 2, '}') if depth == 0 => break,
+            (1, '}') => {
+                depth -= 1;
+                *i += 1;
+            }
+            (1, '$') if c.get(*i + 1) == Some(&'{') => {
+                depth += 1;
+                *i += 2;
+            }
+            (0, '/') => {
+                part = 1;
+                *i += 1;
+            }
+            (1, '/') if depth == 0 => {
+                part = 2;
+                *i += 1;
+            }
+            _ => *i += 1,
+        }
     }
     *i = (*i).min(c.len());
 }
@@ -412,12 +440,15 @@ enum Fallback<'a> {
     Text(&'a str),
 }
 
-/// The first placeholder or choice of each index, in document order.
+/// The first placeholder (with a default) or choice of each index, in document order.
 fn collect_defaults<'a>(nodes: &'a [Node], defaults: &mut HashMap<u32, Fallback<'a>>) {
     for node in nodes {
         match node {
             Node::Placeholder(n, children) => {
-                defaults.entry(*n).or_insert(Fallback::Nodes(children));
+                // An empty `${1:}` defines nothing: a later `${1:default}` does.
+                if !children.is_empty() {
+                    defaults.entry(*n).or_insert(Fallback::Nodes(children));
+                }
                 collect_defaults(children, defaults);
             }
             Node::Choice(n, options) => {
@@ -457,6 +488,7 @@ fn is_known_variable(name: &str) -> bool {
     matches!(
         name,
         "TM_SELECTED_TEXT"
+            | "SELECTION"
             | "TM_CURRENT_LINE"
             | "TM_CURRENT_WORD"
             | "TM_LINE_INDEX"
@@ -535,25 +567,29 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    /// `register` is false while writing a mirror's text: no stops are recorded.
-    fn render(&mut self, nodes: &'a [Node], register: bool) {
+    /// `mirror` is true while writing the text of a mirror: every stop met there is another
+    /// occurrence of a stop that has its own placeholder, never the one Tab selects.
+    fn render(&mut self, nodes: &'a [Node], mirror: bool) {
         for node in nodes {
             match node {
                 Node::Text(t) => self.text(t),
                 Node::Tabstop(n) => {
                     let start = self.len16;
-                    if register {
-                        self.mirror_text(*n);
-                        self.add_range(*n, start, false);
-                    }
+                    self.mirror_text(*n);
+                    self.add_range(*n, start, false);
                 }
                 Node::Placeholder(n, children) => {
                     let start = self.len16;
-                    if !register {
-                        self.render(children, false);
-                    } else if self.defined.insert(*n) {
+                    if mirror {
+                        if !self.active.contains(n) {
+                            self.render(children, true);
+                        }
+                        self.add_range(*n, start, false);
+                    } else if !(children.is_empty() && self.defaults.contains_key(n))
+                        && self.defined.insert(*n)
+                    {
                         self.active.insert(*n);
-                        self.render(children, true);
+                        self.render(children, false);
                         self.active.remove(n);
                         self.add_range(*n, start, true);
                     } else {
@@ -563,25 +599,28 @@ impl<'a> Renderer<'a> {
                 }
                 Node::Choice(n, options) => {
                     let start = self.len16;
-                    if register && self.defined.insert(*n) {
+                    if !mirror && self.defined.insert(*n) {
                         self.verbatim(options.first().map_or("", String::as_str));
                         self.add_range(*n, start, true);
                         self.choices.insert(*n, options.clone());
-                    } else if register {
+                    } else if !mirror {
                         self.mirror_text(*n);
                         self.add_range(*n, start, false);
                     } else {
-                        self.verbatim(options.first().map_or("", String::as_str));
+                        if !self.active.contains(n) {
+                            self.verbatim(options.first().map_or("", String::as_str));
+                        }
+                        self.add_range(*n, start, false);
                     }
                 }
                 Node::Variable { name, default } => match (self.variables)(name).filter(|v| !v.is_empty()) {
                     Some(value) => self.verbatim(&value),
                     None if is_known_variable(name) => {
                         if let Some(children) = default {
-                            self.render(children, register);
+                            self.render(children, mirror);
                         }
                     }
-                    None => self.unknown_variable(name, default.as_deref(), register),
+                    None => self.unknown_variable(name, default.as_deref(), mirror),
                 },
             }
         }
@@ -589,43 +628,40 @@ impl<'a> Renderer<'a> {
 
     /// A variable VS Code doesn't know: an editable placeholder showing its default or its name.
     /// Every use of one name shares one synthetic stop.
-    fn unknown_variable(&mut self, name: &'a str, default: Option<&'a [Node]>, register: bool) {
+    fn unknown_variable(&mut self, name: &'a str, default: Option<&'a [Node]>, mirror: bool) {
         let known = self.unknown.get(name).cloned();
         let start = self.len16;
         match known {
             Some((index, text)) => {
                 self.verbatim(&text);
-                if register {
-                    self.add_range(index, start, false);
-                }
+                self.add_range(index, start, false);
             }
             None => {
                 let from = self.out.len();
                 match default {
-                    Some(children) => self.render(children, register),
+                    Some(children) => self.render(children, mirror),
                     None => self.verbatim(name),
                 }
-                if register {
-                    let index = self.next_synthetic;
-                    self.next_synthetic = index.saturating_add(1);
-                    self.add_range(index, start, true);
-                    let text = self.out[from..].to_owned();
-                    self.unknown.insert(name.to_owned(), (index, text));
-                }
+                let index = self.next_synthetic;
+                self.next_synthetic = index.saturating_add(1);
+                self.add_range(index, start, true);
+                let text = self.out[from..].to_owned();
+                self.unknown.insert(name.to_owned(), (index, text));
             }
         }
     }
 
     /// Writes the default text of index `n`, if its placeholder defines one.
     fn mirror_text(&mut self, n: u32) {
-        if self.active.contains(&n) {
+        if !self.active.insert(n) {
             return;
         }
         match self.defaults.get(&n).copied() {
-            Some(Fallback::Nodes(children)) => self.render(children, false),
+            Some(Fallback::Nodes(children)) => self.render(children, true),
             Some(Fallback::Text(t)) => self.verbatim(t),
             None => {}
         }
+        self.active.remove(&n);
     }
 
     fn add_range(&mut self, n: u32, start: usize, primary: bool) {

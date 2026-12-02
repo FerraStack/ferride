@@ -47,6 +47,9 @@ pub enum EditKind {
     Typing,
     /// Anything else (paste, cut, indent, replace-all...): its own undo step.
     Other,
+    /// A follow-up of the edit just made (a snippet's mirrors, say): folded into
+    /// that edit's undo step, so one undo reverts both.
+    Joined,
 }
 
 /// A row/column point where the column is in **bytes** (tree-sitter's model).
@@ -432,15 +435,17 @@ impl Buffer {
         after.clamp(self.len_chars());
         self.selections = after.clone();
         let now = self.clock.unwrap_or_else(Instant::now);
-        self.history.record(
-            Transaction {
-                changes,
-                selections_before: before,
-                selections_after: after,
-                mergeable: kind == EditKind::Typing,
-            },
-            now,
-        );
+        let tx = Transaction {
+            changes,
+            selections_before: before,
+            selections_after: after,
+            mergeable: kind == EditKind::Typing,
+        };
+        if kind == EditKind::Joined {
+            self.history.join(tx, now);
+        } else {
+            self.history.record(tx, now);
+        }
         Ok(byte_edits)
     }
 

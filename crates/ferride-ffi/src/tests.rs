@@ -1093,3 +1093,16 @@ fn snippets_parse_and_expand_with_utf16_offsets() {
         Err(FerrideError::InvalidArgument { .. })
     ));
 }
+
+#[test]
+fn a_joined_replace_is_one_undo_step_with_the_edit_before_it() {
+    let doc = Document::new("name = name".into(), None);
+    doc.replace(0, 4, "value".into(), false).unwrap();
+    let o = doc.replace_joined(8, 12, "value".into()).unwrap();
+    assert_eq!(o.end, 13);
+    assert_eq!(doc.text(), "value = value");
+    doc.undo();
+    assert_eq!(doc.text(), "name = name");
+    doc.redo();
+    assert_eq!(doc.text(), "value = value");
+}

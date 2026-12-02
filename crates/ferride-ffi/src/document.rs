@@ -348,6 +348,29 @@ impl Drop for Document {
 }
 
 impl Document {
+    fn replace_kind(
+        &self,
+        start: i32,
+        end: i32,
+        text: String,
+        kind: EditKind,
+    ) -> Result<EditOutcome, FerrideError> {
+        let mut inner = self.lock();
+        let before = inner.buffer.version() as i64;
+        let (a, b) = (inner.utf16(start.min(end)), inner.utf16(start.max(end)));
+        let range = inner.buffer.widen_crlf(a..b);
+        let text = inner.buffer.normalize_eol(&text);
+        let new_end = range.start + text.chars().count();
+        let edits = inner
+            .buffer
+            .apply(vec![Edit::new(range, text)], kind)
+            .map_err(|e| FerrideError::InvalidArgument { msg: e.to_string() })?;
+        inner.after_edit(&edits, &self.state);
+        let mut out = inner.outcome(before);
+        out.end = inner.buffer.char_to_utf16(new_end) as i32;
+        Ok(out)
+    }
+
     /// Locks the document. If a previous call panicked while holding the lock
     /// (say, inside a grammar during `Syntax::update`), the syntax tree may be
     /// half-updated: drop it and reparse from the rope, which is always
@@ -674,21 +697,19 @@ impl Document {
         text: String,
         typing: bool,
     ) -> Result<EditOutcome, FerrideError> {
-        let mut inner = self.lock();
-        let before = inner.buffer.version() as i64;
-        let (a, b) = (inner.utf16(start.min(end)), inner.utf16(start.max(end)));
-        let range = inner.buffer.widen_crlf(a..b);
-        let text = inner.buffer.normalize_eol(&text);
-        let new_end = range.start + text.chars().count();
-        let kind = if typing { EditKind::Typing } else { EditKind::Other };
-        let edits = inner
-            .buffer
-            .apply(vec![Edit::new(range, text)], kind)
-            .map_err(|e| FerrideError::InvalidArgument { msg: e.to_string() })?;
-        inner.after_edit(&edits, &self.state);
-        let mut out = inner.outcome(before);
-        out.end = inner.buffer.char_to_utf16(new_end) as i32;
-        Ok(out)
+        self.replace_kind(
+            start,
+            end,
+            text,
+            if typing { EditKind::Typing } else { EditKind::Other },
+        )
+    }
+
+    /// Replaces `start..end` (UTF-16) with `text` as a follow-up of the edit just
+    /// made: it is folded into that edit's undo step, so one undo reverts both
+    /// (a snippet's mirrored copies of the text being edited).
+    pub fn replace_joined(&self, start: i32, end: i32, text: String) -> Result<EditOutcome, FerrideError> {
+        self.replace_kind(start, end, text, EditKind::Joined)
     }
 
     /// Types/pastes `text` at every selection.

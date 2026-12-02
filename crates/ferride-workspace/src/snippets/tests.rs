@@ -154,11 +154,53 @@ fn a_second_placeholder_of_the_same_index_mirrors_the_first() {
 }
 
 #[test]
-fn a_mirror_of_a_nested_placeholder_shows_its_text_without_new_stops() {
+fn a_mirror_of_a_nested_placeholder_keeps_the_nested_stop() {
     let e = plain("${1:x ${2:y}} $1");
     assert_eq!(e.text, "x y x y");
     assert_eq!(stop(&e, 1).ranges, [0..3, 4..7]);
-    assert_eq!(stop(&e, 2).ranges, [2..3], "the mirror of 1 does not repeat 2");
+    assert_eq!(
+        stop(&e, 2).ranges,
+        [2..3, 6..7],
+        "each copy of the default has its own stop 2"
+    );
+}
+
+#[test]
+fn every_copy_of_a_nested_stop_shows_the_same_text() {
+    let e = plain("${1:a${2:b}c} = $1$0");
+    assert_eq!(e.text, "abc = abc");
+    assert_eq!(stop(&e, 1).ranges, [0..3, 6..9]);
+    assert_eq!(stop(&e, 2).ranges, [1..2, 7..8]);
+    // A mirror written before the definition: the definition's range still comes first.
+    let e = plain("$1 ${1:a${2:b}c}");
+    assert_eq!(e.text, "abc abc");
+    assert_eq!(stop(&e, 1).ranges, [4..7, 0..3]);
+    assert_eq!(stop(&e, 2).ranges, [5..6, 1..2]);
+    // A bare nested tab stop and a nested choice are kept too.
+    let e = plain("${1:a$2|${3|x,y|}} $1");
+    assert_eq!(e.text, "a|x a|x");
+    assert_eq!(stop(&e, 2).ranges, [1..1, 5..5]);
+    assert_eq!(stop(&e, 3).ranges, [2..3, 6..7]);
+    assert_eq!(stop(&e, 3).choices, ["x", "y"]);
+}
+
+#[test]
+fn an_empty_placeholder_does_not_hide_a_later_default() {
+    let e = plain("${1:} / ${1:default}$0");
+    assert_eq!(e.text, "default / default");
+    assert_eq!(
+        stop(&e, 1).ranges,
+        [10..17, 0..7],
+        "the placeholder with the default is the one Tab selects; the empty one mirrors it"
+    );
+    // Nothing defines a default: the first empty placeholder stays the stop.
+    let e = plain("${1:}-${1:}$0");
+    assert_eq!(e.text, "-");
+    assert_eq!(stop(&e, 1).ranges, [0..0, 1..1]);
+    // A default before the empty one is mirrored as before.
+    let e = plain("${1:abc}-${1:}$0");
+    assert_eq!(e.text, "abc-abc");
+    assert_eq!(stop(&e, 1).ranges, [0..3, 4..7]);
 }
 
 #[test]
@@ -227,6 +269,35 @@ fn a_known_variable_without_a_value_uses_its_default_or_nothing() {
         [0],
         "no stop for a known variable"
     );
+}
+
+#[test]
+fn selection_is_a_known_variable_with_or_without_a_selection() {
+    let none = expand("BEGIN $SELECTION END$0", ExpandOptions::default(), &|_| None);
+    assert_eq!(
+        none.text, "BEGIN  END",
+        "no selection: nothing, not the word SELECTION"
+    );
+    assert_eq!(
+        none.stops.iter().map(|s| s.index).collect::<Vec<_>>(),
+        [0],
+        "and no synthetic stop"
+    );
+    let fallback = expand("${SELECTION:none}", ExpandOptions::default(), &|_| None);
+    assert_eq!(fallback.text, "none");
+    let some = expand("BEGIN ${SELECTION} END", ExpandOptions::default(), &|name| {
+        (name == "SELECTION").then(|| "picked".to_owned())
+    });
+    assert_eq!(some.text, "BEGIN picked END");
+}
+
+#[test]
+fn the_current_word_is_a_known_variable() {
+    let word = |name: &str| (name == "TM_CURRENT_WORD").then(|| "total".to_owned());
+    let e = expand("${TM_CURRENT_WORD:missing}", ExpandOptions::default(), &word);
+    assert_eq!(e.text, "total");
+    let e = expand("${TM_CURRENT_WORD:missing}", ExpandOptions::default(), &|_| None);
+    assert_eq!(e.text, "missing");
 }
 
 #[test]
@@ -323,6 +394,49 @@ fn a_variable_transform_is_reduced_to_the_variable() {
     let e = plain("a${1/x/y/g}b");
     assert_eq!(e.text, "ab");
     assert_eq!(stop(&e, 1).ranges, [1..1]);
+}
+
+#[test]
+fn a_transform_with_nested_format_braces_is_consumed_whole() {
+    // The documented upcase form: the `}` of `${1:/upcase}` is not the end of the transform.
+    let e = expand(
+        "${TM_FILENAME/(.*)/${1:/upcase}/}.bak",
+        ExpandOptions::default(),
+        &vars,
+    );
+    assert_eq!(e.text, "main.rs.bak");
+    let e = expand(
+        "<${TM_FILENAME/(.*)\\.rs/${1:+is rust:-other}${2:/capitalize}/g}>",
+        ExpandOptions::default(),
+        &vars,
+    );
+    assert_eq!(e.text, "<main.rs>");
+    let e = plain("a${1/(.*)/${1:/upcase}/}b$0");
+    assert_eq!(e.text, "ab");
+    assert_eq!(stop(&e, 1).ranges, [1..1]);
+}
+
+#[test]
+fn a_transform_with_escaped_delimiters_is_consumed_whole() {
+    let e = expand(
+        "${TM_FILENAME/a\\/b/x\\/y\\}z/g}!",
+        ExpandOptions::default(),
+        &vars,
+    );
+    assert_eq!(e.text, "main.rs!");
+    // A `$` in the format that opens no `${` leaves the braces balanced.
+    let e = expand("${TM_FILENAME/(.*)/$1-$0/}!", ExpandOptions::default(), &vars);
+    assert_eq!(e.text, "main.rs!");
+}
+
+#[test]
+fn a_transform_in_a_default_does_not_end_the_default_early() {
+    let e = expand(
+        "${CLIPBOARD:${TM_FILENAME/(.*)/${1:/upcase}/}}!",
+        ExpandOptions::default(),
+        &vars,
+    );
+    assert_eq!(e.text, "main.rs!");
 }
 
 // ----- escaping --------------------------------------------------------------------------------
