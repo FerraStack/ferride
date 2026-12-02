@@ -2,6 +2,8 @@ package dev.ferride.editor
 
 import android.app.Activity
 import android.os.Looper
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -96,15 +98,21 @@ class SnippetsTest {
         }
     }
 
-    private fun editor(text: String = "\n", file: String = "a.rs"): Pair<CodeEditorView, FakeEditorModel> {
+    private fun editor(text: String = "\n", file: String = "a.rs"): Pair<CodeEditorView, FakeEditorModel> =
+        editorOver(FakeEditorModel(text, file))
+
+    /** A view over [model] (the Rust-backed one for undo, the fake for the rest). */
+    private fun <M : EditorModel> editorOver(model: M): Pair<CodeEditorView, M> {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val view = CodeEditorView(activity).apply { magnifierEnabled = false }
-        val model = FakeEditorModel(text, file)
         view.setModel(model)
         activity.setContentView(view)
         shadowOf(Looper.getMainLooper()).idle()
         return view to model
     }
+
+    /** The keyboard's connection: what the user types reaches the model through the view, as on a device. */
+    private fun CodeEditorView.keyboard(): InputConnection = onCreateInputConnection(EditorInfo())!!
 
     @Test
     fun tabMovesThroughTheStops() {
@@ -112,7 +120,7 @@ class SnippetsTest {
         view.insertSnippet(Snippets.expand("fn \${1:name}(\${2:args}) {\n\t\$0\n}", tab = "    "))
         assertEquals("fn name(args) {\n    \n}\n", model.text())
         assertEquals(Sel(3, 7), model.selection)
-        model.insert("run_all", true) // typing replaces the placeholder
+        view.keyboard().commitText("run_all", 1) // typing replaces the placeholder
         view.indent() // Tab → next stop, shifted by what was typed
         assertEquals("args", model.textRange(model.selection.start, model.selection.end))
         view.indent() // Tab → $0
@@ -127,10 +135,95 @@ class SnippetsTest {
         view.insertSnippet(Snippets.expand("fn f() \${1:-> \${2:()} }{\$3}\$0"))
         assertEquals("fn f() -> () {}\n", model.text())
         assertEquals("-> () ", model.textRange(model.selection.start, model.selection.end))
-        model.insert("-> u8", true) // replaces the whole placeholder, including stop 2
+        view.keyboard().commitText("-> u8", 1) // replaces the whole placeholder, including stop 2
         view.indent()
         assertEquals("the empty stop between the braces", model.text().indexOf('{') + 1, model.selection.head)
         assertTrue(model.selection.isEmpty)
+    }
+
+    @Test
+    fun aMirrorBeforeTheStopFollowsAComposingKeyboardWithoutDamagingTheTextAround() {
+        val (view, model) = editor("unsnipped trailing text")
+        val ic = view.keyboard()
+        view.insertSnippet(Snippets.expand("\$1 = \${1:name}\$0"))
+        assertEquals("name = nameunsnipped trailing text", model.text())
+        ic.setComposingText("x", 1) // the first letter replaces the selected placeholder…
+        assertEquals("x = xunsnipped trailing text", model.text())
+        assertEquals("the composition moved with the shortened mirror", 4 to 5, view.composingRange())
+        ic.commitText("xy", 1) // …and the keyboard then commits the word it composed
+        assertEquals("xy = xyunsnipped trailing text", model.text())
+        assertEquals(null, view.composingRange())
+        ic.setComposingText("z", 1) // the next word replaces nothing it shouldn't
+        ic.setComposingText("zw", 1)
+        assertEquals("xyzw = xyzwunsnipped trailing text", model.text())
+    }
+
+    @Test
+    fun aMirrorAfterTheStopNeedsNoRemapping() {
+        val (view, model) = editor("tail")
+        val ic = view.keyboard()
+        view.insertSnippet(Snippets.expand("\${1:name} = \$1;"))
+        ic.setComposingText("a", 1)
+        ic.setComposingText("ab", 1)
+        ic.commitText("abc", 1)
+        assertEquals("abc = abc;tail", model.text())
+        assertEquals(null, view.composingRange())
+    }
+
+    @Test
+    fun oneUndoRestoresTheStopAndItsMirrorsTogether() {
+        val (view, model) = editorOver(RustEditorModel.create("\n", "a.rs"))
+        view.insertSnippet(Snippets.expand("\${1:name} = \$1\$0"))
+        assertEquals("name = name\n", model.text())
+        view.insertText("value") // a paste: not a typing edit, so it never merges with the mirror's write
+        assertEquals("value = value\n", model.text())
+        view.undo()
+        assertEquals("one Undo reverts the paste in both copies", "name = name\n", model.text())
+        view.redo()
+        assertEquals("one Redo restores both", "value = value\n", model.text())
+        view.undo()
+        assertEquals("name = name\n", model.text())
+    }
+
+    @Test
+    fun typedTextInAStopNeverUndoesWithoutItsMirror() {
+        val (view, model) = editorOver(RustEditorModel.create("\n", "a.rs"))
+        view.insertSnippet(Snippets.expand("\${1:name} = \$1\$0"))
+        val ic = view.keyboard()
+        ic.setComposingText("v", 1)
+        ic.setComposingText("va", 1)
+        ic.commitText("val", 1)
+        assertEquals("val = val\n", model.text())
+        var steps = 0
+        while (model.text() != "name = name\n") {
+            assertTrue("Undo reached the snippet as it was inserted", ++steps < 10)
+            view.undo()
+            val (first, mirror) = model.text().trimEnd().split(" = ")
+            assertEquals("the copies agree after every Undo", first, mirror)
+        }
+    }
+
+    @Test
+    fun everyCopyOfANestedStopFollowsItsEdits() {
+        val (view, model) = editor()
+        view.insertSnippet(Snippets.expand("\${1:a\${2:b}c} = \$1\$0"))
+        assertEquals("abc = abc\n", model.text())
+        view.indent() // Tab → stop 2
+        assertEquals("b", model.textRange(model.selection.start, model.selection.end))
+        view.keyboard().commitText("Y", 1)
+        assertEquals("both copies of stop 2 changed", "aYc = aYc\n", model.text())
+        view.indent() // $0
+        assertEquals("aYc = aYc".length, model.selection.head)
+    }
+
+    @Test
+    fun replacingTheParentOfANestedStopUpdatesTheParentsMirrorWhole() {
+        val (view, model) = editor()
+        view.insertSnippet(Snippets.expand("\${1:a\${2:b}c} = \$1\$0"))
+        view.keyboard().commitText("Z", 1) // replaces stop 1 and the stop nested in it
+        assertEquals("Z = Z\n", model.text())
+        view.indent() // stop 2 is gone: straight to $0
+        assertEquals("Z = Z".length, model.selection.head)
     }
 
     @Test

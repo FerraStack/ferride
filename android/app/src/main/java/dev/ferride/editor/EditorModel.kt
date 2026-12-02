@@ -79,6 +79,11 @@ interface EditorModel {
      * line endings are normalized to the file's and CRLF pairs are never split).
      */
     fun replace(start: Int, end: Int, text: String, typing: Boolean): Int
+    /**
+     * Like [replace], as a follow-up of the edit just made: it joins that edit's
+     * undo step, so one Undo (and one Redo) covers both (a snippet's mirrored copies).
+     */
+    fun replaceJoined(start: Int, end: Int, text: String): Int
     /** Types at every selection (multi-cursor ready). */
     fun insert(text: String, typing: Boolean)
     /** Newline with auto-indent. */
@@ -166,6 +171,9 @@ class RustEditorModel(private val doc: Document, override val fileName: String) 
 
     override fun replace(start: Int, end: Int, text: String, typing: Boolean): Int =
         doc.replace(start, end, text, typing).end
+
+    override fun replaceJoined(start: Int, end: Int, text: String): Int =
+        doc.replaceJoined(start, end, text).end
 
     override fun insert(text: String, typing: Boolean) {
         doc.insert(text, typing)

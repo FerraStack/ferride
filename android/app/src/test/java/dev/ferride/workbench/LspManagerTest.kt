@@ -1,7 +1,10 @@
 package dev.ferride.workbench
 
+import android.app.Activity
+import android.os.Looper
 import android.view.KeyEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.ferride.editor.CodeEditorView
 import dev.ferride.core.FerruxStatus
 import dev.ferride.core.LspCompletion
 import dev.ferride.core.LspTextEdit
@@ -24,8 +27,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LspManagerTest {
     private data class SpawnCall(
         val argv: List<String>,
@@ -522,6 +529,173 @@ class LspManagerTest {
             pool.shutdownNow()
         }
     }
+
+    @Test
+    fun aCaretMoveKeepsTheServersRowsWhenNoSnippetRowIsShown() {
+        val pool = Executors.newCachedThreadPool()
+        val io = pool.asCoroutineDispatcher()
+        try {
+            val launcher = FakeLspLauncher { _, _ ->
+                FakeLspSession().apply { nextCompletions = listOf(LspCompletion("query", "fn", "query()")) }
+            }
+            // The language has snippets, but none starts with "qu": the popup holds only the server's row.
+            val state = rustStateWithServer(launcher, io)
+            val tab = state.activeTab!!
+            val model = tab.model!!
+            model.selection = Sel.caret(model.length)
+            model.insert("qu", true)
+            state.onEditorChanged(tab, contentChanged = true)
+            state.lsp.triggerCompletion()
+            waitUntil { state.lsp.completionPopup?.loading == false }
+            assertEquals(listOf("query"), state.lsp.completionPopup!!.filteredItems.map { it.label })
+
+            model.selection = Sel.caret(model.length - 1) // Left: still inside the word
+            state.onEditorChanged(tab, contentChanged = false)
+            assertEquals(listOf("query"), state.lsp.completionPopup!!.filteredItems.map { it.label })
+            assertTrue(state.lsp.acceptCompletion())
+            assertEquals("a server row replaces the word up to the caret", "fn main() {}\nquery()u", model.text())
+            state.closeLspNow()
+        } finally {
+            io.close()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun aCaretMoveDropsOnlyTheStaleSnippetRowsFromAMixedPopup() {
+        val pool = Executors.newCachedThreadPool()
+        val io = pool.asCoroutineDispatcher()
+        try {
+            val launcher = FakeLspLauncher { _, _ ->
+                FakeLspSession().apply {
+                    nextCompletions = listOf(
+                        LspCompletion("println!", "macro", "println!(\"\")"),
+                        LspCompletion("print!", "macro", "print!()"),
+                    )
+                }
+            }
+            val state = rustStateWithServer(launcher, io)
+            val tab = state.activeTab!!
+            val model = tab.model!!
+            model.selection = Sel.caret(model.length)
+            model.insert("pr", true)
+            state.onEditorChanged(tab, contentChanged = true)
+            state.lsp.triggerCompletion()
+            waitUntil { state.lsp.completionPopup?.loading == false }
+            assertEquals(listOf("println!", "print!", "println"), state.lsp.completionPopup!!.filteredItems.map { it.label })
+
+            model.selection = Sel.caret(model.length - 1)
+            state.onEditorChanged(tab, contentChanged = false)
+            val rows = state.lsp.completionPopup!!.filteredItems
+            assertEquals("the server's rows stay", listOf("println!", "print!"), rows.map { it.label })
+            assertTrue("the snippet row, which replaced text up to the old caret, is gone", rows.all { it.snippet == null })
+            state.closeLspNow()
+        } finally {
+            io.close()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun aPopupOfSnippetsAloneStillClosesWhenTheCaretMoves() {
+        val pool = Executors.newCachedThreadPool()
+        val io = pool.asCoroutineDispatcher()
+        try {
+            val state = rustStateWithServer(FakeLspLauncher { _, _ -> FakeLspSession() }, io)
+            val tab = state.activeTab!!
+            val model = tab.model!!
+            model.selection = Sel.caret(model.length)
+            model.insert("pr", true)
+            state.onEditorChanged(tab, contentChanged = true)
+            assertNotNull(state.lsp.completionPopup)
+            model.selection = Sel.caret(model.length - 1)
+            state.onEditorChanged(tab, contentChanged = false)
+            assertNull(state.lsp.completionPopup)
+            state.closeLspNow()
+        } finally {
+            io.close()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun tabAcceptsTheServersRowOutsideASnippet() {
+        val pool = Executors.newCachedThreadPool()
+        val io = pool.asCoroutineDispatcher()
+        try {
+            val launcher = FakeLspLauncher { _, _ ->
+                FakeLspSession().apply {
+                    nextCompletions = listOf(LspCompletion("profile", "fn", "profile_a()"))
+                }
+            }
+            val state = rustStateWithServer(launcher, io)
+            val tab = state.activeTab!!
+            val model = tab.model!!
+            model.selection = Sel.caret(model.length)
+            model.insert("pro", true)
+            state.onEditorChanged(tab, contentChanged = true)
+            state.lsp.triggerCompletion()
+            waitUntil { state.lsp.completionPopup?.loading == false }
+            assertTrue(state.onEditorKeyDown(KeyEvent.KEYCODE_TAB, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)))
+            assertEquals("fn main() {}\nprofile_a()", model.text())
+            state.closeLspNow()
+        } finally {
+            io.close()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun tabWalksTheSnippetWhenAServerRowArrivesWhileTypingInAStop() {
+        val pool = Executors.newCachedThreadPool()
+        val io = pool.asCoroutineDispatcher()
+        try {
+            val launcher = FakeLspLauncher { _, _ ->
+                FakeLspSession().apply { nextCompletions = listOf(LspCompletion("len", "fn", "len()")) }
+            }
+            val state = rustStateWithServer(launcher, io)
+            val view = viewFor(state)
+            val model = state.activeModel!!
+            model.selection = Sel.caret(model.length)
+            state.insertSnippet(twoStops)
+            assertEquals("value", view.selectedText())
+            view.insertText("thing.") // "." is the server's trigger character
+            // The server answers after the keystroke: its row is on screen when Tab is pressed.
+            waitUntil { state.lsp.completionPopup?.let { !it.loading && it.items.isNotEmpty() } == true }
+            assertTrue(view.snippetActive)
+
+            assertTrue(view.tab())
+            assertEquals("Tab went to the next stop", "next", view.selectedText())
+            assertNull("the stale row is gone", state.lsp.completionPopup)
+            assertEquals("fn main() {}\nthing. next", model.text())
+            state.closeLspNow()
+        } finally {
+            io.close()
+            pool.shutdownNow()
+        }
+    }
+
+    private val twoStops = Snippets.parse(
+        """{ "two": { "prefix": "two", "body": "${'$'}{1:value} ${'$'}{2:next}${'$'}0" } }""",
+    ).single()
+
+    private fun viewFor(state: WorkbenchState): CodeEditorView {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val tab = state.activeTab!!
+        val view = CodeEditorView(activity).apply { magnifierEnabled = false }
+        view.setModel(state.activeModel!!)
+        view.onChange = { changed -> state.onEditorChanged(tab, changed) }
+        view.onSnippetStop = { start, end, choices -> state.onSnippetStop(tab, start, end, choices) }
+        view.onInterceptKeyDown = { code, event -> state.onEditorKeyDown(code, event) }
+        activity.setContentView(view)
+        shadowOf(Looper.getMainLooper()).idle()
+        state.editor = view
+        return view
+    }
+
+    private fun CodeEditorView.tab() = onKeyDown(KeyEvent.KEYCODE_TAB, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB))
+
+    private fun CodeEditorView.selectedText(): String = model!!.let { it.textRange(it.selection.start, it.selection.end) }
 
     private fun waitUntil(timeoutMs: Long = 5000L, predicate: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs

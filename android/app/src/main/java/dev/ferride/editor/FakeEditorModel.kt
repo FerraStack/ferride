@@ -141,6 +141,17 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         return a + text.length
     }
 
+    override fun replaceJoined(start: Int, end: Int, text: String): Int {
+        live()
+        val a = minOf(start, end).coerceIn(0, sb.length)
+        val b = maxOf(start, end).coerceIn(0, sb.length)
+        // No snapshot of its own: Undo goes back to before the edit it follows.
+        sb.replace(a, b, text)
+        version++
+        selection = Sel.caret(a + text.length)
+        return a + text.length
+    }
+
     override fun insert(text: String, typing: Boolean) {
         replace(selection.start, selection.end, text, typing)
     }

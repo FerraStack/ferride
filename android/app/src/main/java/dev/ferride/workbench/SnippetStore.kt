@@ -41,7 +41,7 @@ class SnippetStore(
 
 /**
  * The values of the VS Code snippet variables for an insertion (`$TM_FILENAME`,
- * `${CURRENT_YEAR}`, …): the file, the workspace, the selection and the line
+ * `${CURRENT_YEAR}`, …): the file, the workspace, the selection, the word and the line
  * the snippet goes into, and the time [now].
  */
 fun snippetVariables(
@@ -53,6 +53,8 @@ fun snippetVariables(
     lineText: String,
     line: Int,
     now: Calendar,
+    /** The word the caret is in or touches (empty when there is none). */
+    currentWord: String = "",
 ): Map<String, String> {
     fun two(n: Int) = n.toString().padStart(2, '0')
     return mapOf(
@@ -64,6 +66,7 @@ fun snippetVariables(
         "TM_SELECTED_TEXT" to selected,
         "SELECTION" to selected,
         "TM_CURRENT_LINE" to lineText,
+        "TM_CURRENT_WORD" to currentWord,
         "TM_LINE_INDEX" to line.toString(),
         "TM_LINE_NUMBER" to (line + 1).toString(),
         "WORKSPACE_NAME" to workspaceName,

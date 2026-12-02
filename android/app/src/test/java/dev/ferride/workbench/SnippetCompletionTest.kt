@@ -583,6 +583,95 @@ class SnippetCompletionTest {
         assertNull("'xlink' is a word of its own, not 'x' then 'link'", s.lsp.completionPopup)
     }
 
+    // ----- punctuation prefixes ---------------------------------------------------------------
+
+    private val arrow = Snippets.parse(
+        """{ "arrow": { "prefix": "->", "body": "-> ${'$'}{1:Type}${'$'}0", "description": "Return type" } }""",
+    )
+
+    private fun arrowState(text: String = ""): WorkbenchState {
+        val s = state(text = text)
+        s.snippetLoader = { if (it == "rust") arrow else emptyList() }
+        return s
+    }
+
+    @Test
+    fun aPrefixOfPunctuationOpensAsItIsTypedAndIsReplacedWhole() {
+        val s = arrowState("fn f() ")
+        type(s, "-")
+        assertEquals(listOf("->"), labels(s))
+        type(s, ">")
+        assertEquals(listOf("->"), labels(s))
+        assertTrue(key(s, KeyEvent.KEYCODE_ENTER))
+        assertEquals("the typed prefix is gone, not left beside the body", "fn f() -> Type", s.activeModel!!.text())
+    }
+
+    @Test
+    fun punctuationThatStartsNoPrefixOpensNothing() {
+        val s = arrowState("fn f()")
+        for (ch in listOf("(", ";", ".", "}", " ")) {
+            type(s, ch)
+            assertNull("'$ch' starts no snippet prefix", s.lsp.completionPopup)
+        }
+        type(s, "-")
+        assertNotNull(s.lsp.completionPopup)
+        type(s, "x") // no longer a prefix of "->"
+        assertNull(s.lsp.completionPopup)
+    }
+
+    @Test
+    fun punctuationThatEndsAWordStillOffersAPrefixThatStartsWithIt() {
+        val s = arrowState("let x")
+        type(s, "-")
+        assertEquals(listOf("->"), labels(s))
+    }
+
+    // ----- variables that need the editor's context --------------------------------------------
+
+    private fun variableSnippet(body: String) =
+        Snippets.parse("""{ "v": { "prefix": "v", "body": ${org.json.JSONObject.quote(body)} } }""").single()
+
+    @Test
+    fun selectionIsAVariableWhetherOrNotTextIsSelected() {
+        val s = state(text = "pick")
+        val m = s.activeModel!!
+        val snippet = variableSnippet("BEGIN ${'$'}SELECTION END")
+        m.selection = Sel.caret(0)
+        s.insertSnippet(snippet)
+        assertEquals("nothing selected: nothing inserted, not the word SELECTION", "BEGIN  ENDpick", m.text())
+        m.undo()
+        m.selection = Sel(0, 4)
+        s.insertSnippet(snippet)
+        assertEquals("BEGIN pick END", m.text())
+    }
+
+    @Test
+    fun theCurrentWordIsTheWordAroundTheCaret() {
+        val s = state(text = "foobar baz")
+        val m = s.activeModel!!
+        val snippet = variableSnippet("[${'$'}{TM_CURRENT_WORD:missing}]")
+        m.selection = Sel.caret(3) // inside "foobar"
+        s.insertSnippet(snippet)
+        assertEquals("foo[foobar]bar baz", m.text())
+        m.undo()
+        m.selection = Sel.caret(6) // at the end of "foobar"
+        s.insertSnippet(snippet)
+        assertEquals("foobar[foobar] baz", m.text())
+        m.undo()
+        m.selection = Sel.caret("foobar ".length) // between the space and "baz": the next word
+        s.insertSnippet(snippet)
+        assertEquals("foobar [baz]baz", m.text())
+    }
+
+    @Test
+    fun withNoWordAtTheCaretTheDefaultIsUsed() {
+        val s = state(text = "a  b")
+        val m = s.activeModel!!
+        m.selection = Sel.caret(2) // between two spaces
+        s.insertSnippet(variableSnippet("[${'$'}{TM_CURRENT_WORD:missing}]"))
+        assertEquals("a [missing] b", m.text())
+    }
+
     // ----- Insert Snippet ---------------------------------------------------------------------
 
     @Test
@@ -681,6 +770,12 @@ class SnippetCompletionTest {
     }
 
     // ----- variables --------------------------------------------------------------------------
+
+    @Test
+    fun theCurrentWordIsOneOfTheVariables() {
+        val v = snippetVariables("a.rs", "/p/a.rs", "/p", "p", "", "let total = 1;", 0, GregorianCalendar(), currentWord = "total")
+        assertEquals("total", v["TM_CURRENT_WORD"])
+    }
 
     @Test
     fun theVariablesDescribeTheFileTheLineAndTheTime() {

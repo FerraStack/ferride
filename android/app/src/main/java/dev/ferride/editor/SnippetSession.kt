@@ -25,6 +25,12 @@ internal class SnippetSession private constructor(
 
     private var current = 0
 
+    /**
+     * A mirror's text was replaced (`[start, end)` by [inserted] characters): the
+     * view moves what it tracks in the document, such as an IME composition.
+     */
+    var onMirrorReplaced: ((start: Int, end: Int, inserted: Int) -> Unit)? = null
+
     /** The document as the last edit or selection change left it, to find out what the next edit did. */
     private var snapText = ""
     private var snapLength = 0
@@ -184,7 +190,9 @@ internal class SnippetSession private constructor(
             val s = mirror.start
             val e = mirror.end
             if (m.textRange(s, e) == text) continue
-            val inserted = m.replace(s, e, text, true) - s
+            // Joined to the edit that caused it: one Undo (and Redo) covers the stop and its mirrors.
+            val inserted = m.replaceJoined(s, e, text) - s
+            onMirrorReplaced?.invoke(s, e, inserted)
             val d = inserted - (e - s)
             apply(s, e - s, inserted) { it === mirror }
             regionEnd += d

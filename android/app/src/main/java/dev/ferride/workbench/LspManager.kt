@@ -402,9 +402,13 @@ class LspManager(
                         // The options belong to one selected stop.
                         if (sel.start != popup.anchorOffset || sel.end != popup.caretOffset) dismissCompletion()
                     } else if (popup.snippets.isNotEmpty() && (!sel.isEmpty || caret != popup.caretOffset)) {
-                        // A snippet row replaces the text from its prefix to the caret: a caret that
-                        // moved on its own leaves that text unknown.
-                        dismissCompletion()
+                        // A snippet row replaces the text from its prefix to the caret: a caret that moved on its
+                        // own leaves that text unknown, so the snippet rows go. The server's rows stay (they are
+                        // valid anywhere in the window above), and a popup without a snippet row is left as it is.
+                        if (popup.filteredItems.any { it.snippet != null }) {
+                            val rest = popup.copy(snippets = emptyList(), selectedIndex = 0)
+                            if (rest.filteredItems.isEmpty() && !rest.loading) dismissCompletion() else completionPopup = rest
+                        }
                     }
                 }
             }
@@ -471,9 +475,21 @@ class LspManager(
         // Typing into a snippet's placeholder is editing it, not starting a word: Tab must reach the next stop.
         if (state.editor?.snippetActive == true) return
         val caret = model.selection.head
-        if (caret == 0 || !isWordChar(model.textRange(caret - 1, caret).first())) return
+        if (caret == 0) return
+        val last = model.textRange(caret - 1, caret).first()
+        if (last.isWhitespace()) return
         val snippets = state.snippetsFor(tab)
         if (snippets.isEmpty()) return
+        val linePrefix = CompletionPopupState.linePrefixOf(model, caret)
+        if (!isWordChar(last)) {
+            // A prefix made of punctuation (`->`, `#!`): offered while what the line ends with starts one
+            // of them, from where that text starts. Punctuation that starts none of them opens nothing.
+            val probe = CompletionPopupState(tab.path, caret, caret, "", emptyList(), snippets = snippets, linePrefix = linePrefix)
+            val typed = probe.filteredItems.mapNotNull { it.typedLength }.maxOrNull() ?: return
+            val anchor = (caret - typed).coerceAtLeast(0)
+            completionPopup = probe.copy(anchorOffset = anchor, prefix = model.textRange(anchor, caret))
+            return
+        }
         val anchor = wordStartBefore(model, caret)
         val next = CompletionPopupState(
             path = tab.path,
@@ -482,7 +498,7 @@ class LspManager(
             prefix = model.textRange(anchor, caret),
             items = emptyList(),
             snippets = snippets,
-            linePrefix = CompletionPopupState.linePrefixOf(model, caret),
+            linePrefix = linePrefix,
         )
         if (next.hasPrefixMatch()) completionPopup = next
     }

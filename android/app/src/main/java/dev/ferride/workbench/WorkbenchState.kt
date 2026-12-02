@@ -1389,6 +1389,11 @@ class WorkbenchState(
                 KeyEvent.KEYCODE_TAB -> {
                     // On a choice stop Tab keeps the shown option and goes on to the next stop.
                     if (!event.isCtrlPressed && !popup.isChoice && popup.filteredItems.isNotEmpty()) {
+                        if (editor?.snippetActive == true) {
+                            // Tab walks the snippet's stops (Enter accepts a row): the stale rows go, the key goes on.
+                            lsp.dismissCompletion()
+                            return false
+                        }
                         lsp.acceptCompletion()
                         return true
                     }
@@ -1696,7 +1701,15 @@ class WorkbenchState(
         val indent = lineText.takeWhile { it == ' ' || it == '\t' }
         val tabText = if (settings.insertSpaces) " ".repeat(settings.tabSize) else "\t"
         val selected = if (replaceFrom != null) "" else model.textRange(start, end)
-        val variables = snippetVariables(tab.name, tab.path, backend.root, backend.name, selected, lineText, line, snippetClock())
+        val column = (start - model.lineStart(line)).coerceIn(0, lineText.length)
+        var wordStart = column
+        while (wordStart > 0 && CompletionPopupState.isWordChar(lineText[wordStart - 1])) wordStart--
+        var wordEnd = column
+        while (wordEnd < lineText.length && CompletionPopupState.isWordChar(lineText[wordEnd])) wordEnd++
+        val variables = snippetVariables(
+            tab.name, tab.path, backend.root, backend.name, selected, lineText, line, snippetClock(),
+            currentWord = lineText.substring(wordStart, wordEnd),
+        )
         val expanded = Snippets.expand(snippet.body, indent, tabText, variables)
         val editor = editor
         if (editor != null) {

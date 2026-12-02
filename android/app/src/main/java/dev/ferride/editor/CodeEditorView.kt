@@ -1636,12 +1636,31 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         val end = m.replace(sel.start, sel.end, expanded.text, false)
         m.sealUndoGroup()
         val session = SnippetSession.create(m, expanded, base, end - base)
+        session.onMirrorReplaced = ::remapComposing
         val stop = session.currentStop
         selectStop(m, stop.primary.start, stop.primary.end)
         session.snapshot(m)
         snippet = session.takeIf { it.hasStops }
         afterExternalEdit()
         announceStop(snippet?.currentStop)
+    }
+
+    /**
+     * A snippet mirror was rewritten from [start] to [end] (now [inserted] long): an IME composition
+     * after it moves with the text, so the keyboard's next update replaces the word it is composing
+     * and not text at its old place.
+     */
+    private fun remapComposing(start: Int, end: Int, inserted: Int) {
+        if (composingStart < 0) return
+        val d = inserted - (end - start)
+        when {
+            end <= composingStart -> {
+                composingStart += d
+                composingEnd += d
+            }
+            start >= composingEnd -> {}
+            else -> clearComposing()
+        }
     }
 
     private fun selectStop(m: EditorModel, start: Int, end: Int) {
