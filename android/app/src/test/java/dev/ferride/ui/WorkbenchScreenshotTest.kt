@@ -266,6 +266,54 @@ class WorkbenchScreenshotTest {
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
     fun tabletSearchSafLight() = shoot("tablet_search_saf", dark = false, backend = safBackend) { it.showView(SideView.Search) }
 
+    // ----- Split editor ---------------------------------------------------------------
+
+    /** main.rs on the left, app.ts opened next to a second view of main.rs on the right. */
+    private fun split(s: WorkbenchState) {
+        s.splitEditor()
+        s.openFile("${s.backend.root}/web/app.ts", preview = false)
+    }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletSplitDark() = shoot("tablet_split", dark = true, setup = ::split)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletSplitLight() = shoot("tablet_split", dark = false, setup = ::split)
+
+    /** A medium-width window (between phone and docked layouts) still shows two groups, with no docked Side Bar. */
+    @Test @Config(qualifiers = "w700dp-h900dp-xhdpi")
+    fun mediumSplitDark() = shoot("medium_split", dark = true, setup = ::split)
+
+    @Test @Config(qualifiers = "w700dp-h900dp-xhdpi")
+    fun mediumSplitLight() = shoot("medium_split", dark = false, setup = ::split)
+
+    /** A phone cannot hold two editors: the groups were merged into one when the window became compact. */
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneSplitCollapsedDark() = shoot("phone_split_collapsed", dark = true, setup = ::split)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneSplitCollapsedLight() = shoot("phone_split_collapsed", dark = false, setup = ::split)
+
+    /** NOTES.md on the left; Open Preview to the Side puts its rendered preview in the other group. */
+    private fun splitWithPreview(dark: Boolean) = shoot(
+        "tablet_split_markdown_preview",
+        dark = dark,
+        backend = markdownBackend,
+        awaitPreviewText = MARKDOWN_HEADING,
+        setup = { it.openFile("${it.backend.root}/NOTES.md", preview = false) },
+        afterContent = {
+            it.splitEditor()
+            it.focusGroup(0)
+            it.openMarkdownPreview(toSide = true)
+        },
+    )
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletSplitMarkdownPreviewDark() = splitWithPreview(dark = true)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletSplitMarkdownPreviewLight() = splitWithPreview(dark = false)
+
     // ----- Welcome ---------------------------------------------------------------------
 
     /** A host with a few recent folders (local, system picker, app projects). */
