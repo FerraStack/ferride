@@ -92,7 +92,7 @@ private fun MarkdownPane(state: WorkbenchState, sourcePath: String, modifier: Mo
     val source = state.previewSourceModel(sourcePath)
     // Re-parse when the text changes, not when only the caret moves: `revision` also counts
     // selection changes and syntax updates, `contentRevision` counts edits.
-    val contentRevision = state.tabs.firstOrNull { it.model === source && source != null }?.contentRevision ?: 0
+    val contentRevision = state.allTabs.firstOrNull { it.model === source && source != null }?.contentRevision ?: 0
     // Without an open editor the file is read from disk, which Source Control's restore rewrites.
     val diskRevision = if (source == null) state.diskRevision else 0
     // Keyed by the source path as well: two closed files both have (no model, revision 0),

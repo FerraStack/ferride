@@ -206,7 +206,15 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     fun setModel(newModel: EditorModel?) {
         if (newModel === model) return
-        model?.onSyntaxUpdated = null
+        model?.let { old ->
+            // Only the last view on a document clears its syntax callback (a split shows it twice).
+            val views = syncViews[old]
+            views?.remove(this)
+            if (views.isNullOrEmpty()) {
+                syncViews.remove(old)
+                old.onSyntaxUpdated = null
+            }
+        }
         liveModel?.let {
             // A position not yet applied (the view was never laid out) is still the saved one.
             (pendingAnchor ?: captureAnchor())?.let { a -> anchors[it] = a }
@@ -214,11 +222,18 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         }
         anchors.keys.removeAll { it.isClosed }
         model = newModel
-        newModel?.onSyntaxUpdated = {
-            if (liveModel === newModel) {
-                invalidateLines()
-                onSyntaxUpdated?.invoke()
-            }
+        ownSelection = null
+        // A document shown by another view too (split editor): keep its selection, start from it.
+        if (newModel != null && selectionOwners[newModel]?.get()?.let { it !== this && it.liveModel === newModel } == true) {
+            ownSelection = newModel.selection
+        } else if (newModel != null) {
+            selectionOwners[newModel] = java.lang.ref.WeakReference(this)
+        }
+        newModel?.let { m ->
+            val views = syncViews.getOrPut(m) { java.util.Collections.newSetFromMap(java.util.WeakHashMap<CodeEditorView, Boolean>()) }
+            views.add(this)
+            // One callback per document fans out to every view showing it (a split shows it twice).
+            m.onSyntaxUpdated = { syncViews[m]?.toList()?.forEach { it.syntaxUpdated(m) } }
         }
         hideSelectionControls()
         sx = 0f
@@ -241,6 +256,14 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         baseline = (lineHeight - (fm.descent - fm.ascent)) / 2f - fm.ascent
         charWidth = textPaint.measureText("M").coerceAtLeast(1f)
         requestLayout()
+    }
+
+    /** A background parse of [m] finished: repaint if this view still shows it. */
+    private fun syntaxUpdated(m: EditorModel) {
+        if (liveModel === m) {
+            invalidateLines()
+            onSyntaxUpdated?.invoke()
+        }
     }
 
     private fun invalidateLines() {
@@ -607,7 +630,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         val firstLine = lineOfRow(firstRow)
         val lastLine = lineOfRow(lastRow)
         val lines = lines(firstLine, lastLine - firstLine + 1)
-        val sel = m.selection
+        val sel = displayedSelection(m)
         val caretLine = m.lineOfOffset(sel.head)
 
         canvas.save()
@@ -940,6 +963,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         if (onStickyTouch(event)) return true
         if (onMinimapTouch(event)) return true
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            claimSelection()
             val handle = handleAt(event.x, event.y)
             if (handle != null && liveModel != null) {
                 startHandleDrag(handle, event)
@@ -1276,6 +1300,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        if (gainFocus) claimSelection()
         restartBlink()
         if (!gainFocus) {
             liveModel?.sealUndoGroup()
@@ -1313,6 +1338,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     override fun onCheckIsTextEditor(): Boolean = true
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
+        claimSelection()
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or
@@ -1652,6 +1678,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         if (inputInert) return true
         val m = liveModel ?: return super.onKeyDown(keyCode, event)
         if (onInterceptKeyDown?.invoke(keyCode, event) == true) return true
+        claimSelection()
         hideSelectionControls()
         val shift = event.isShiftPressed
         when (keyCode) {
@@ -1690,6 +1717,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     // ----- EditorActions ---------------------------------------------------------------------
 
     override fun insertText(text: String) {
+        claimSelection()
         val m = liveModel ?: return
         clearComposing()
         m.insert(text, false)
@@ -1697,6 +1725,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     override fun indent() {
+        claimSelection()
         val m = liveModel ?: return
         clearComposing()
         if (style.insertSpaces) {
@@ -1710,6 +1739,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     override fun moveCursor(direction: EditorActions.Direction, extend: Boolean) {
+        claimSelection()
         val m = liveModel ?: return
         clearComposing()
         hideSelectionControls()
@@ -1759,16 +1789,19 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     private fun stepForward(m: EditorModel, pos: Int): Int = if (pos >= m.length) m.length else m.graphemeAfter(pos)
 
     override fun undo() {
+        claimSelection()
         val m = liveModel ?: return
         if (m.undo()) afterExternalEdit()
     }
 
     override fun redo() {
+        claimSelection()
         val m = liveModel ?: return
         if (m.redo()) afterExternalEdit()
     }
 
     override fun selectAll() {
+        claimSelection()
         val m = liveModel ?: return
         clearComposing()
         m.selection = Sel(0, m.length)
@@ -1776,12 +1809,14 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     override fun selectedText(): String {
+        claimSelection()
         val m = liveModel ?: return ""
         val s = m.selection
         return m.textRange(s.start, s.end)
     }
 
     override fun escape() {
+        claimSelection()
         val m = liveModel ?: return
         hideSelectionControls()
         if (m.selection.isEmpty) return
@@ -1790,6 +1825,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     override fun select(start: Int, end: Int) {
+        claimSelection()
         val m = liveModel ?: return
         clearComposing()
         hideSelectionControls()
@@ -1799,6 +1835,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     override fun replaceRange(start: Int, end: Int, text: String) {
+        claimSelection()
         val m = liveModel ?: return
         clearComposing()
         m.sealUndoGroup()
@@ -1809,6 +1846,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     private val clipboard get() = context.getSystemService(ClipboardManager::class.java)
 
     override fun copy() {
+        claimSelection()
         val m = liveModel ?: return
         val s = m.selection
         // Like VS Code: copying with no selection copies the whole line.
@@ -1822,6 +1860,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     override fun cut() {
+        claimSelection()
         val m = liveModel ?: return
         val s = m.selection
         copy()
@@ -1836,6 +1875,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     override fun paste() {
+        claimSelection()
         val clip = clipboard?.primaryClip ?: return
         if (clip.itemCount == 0) return
         val text = clip.getItemAt(0).coerceToText(context).toString()
@@ -1883,6 +1923,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     private fun onStickyTouch(event: MotionEvent): Boolean = sticky.onTouch(event, lineHeight, ::goToLine)
 
     override fun goToLine(line: Int) {
+        claimSelection()
         val m = liveModel ?: return
         val l = line.coerceIn(0, m.lineCount - 1)
         hideSelectionControls()
@@ -2016,7 +2057,42 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         return true
     }
 
+    // ----- shared documents (split editor) -------------------------------------------------
+    // Two views can show one document (View: Split Editor). The document holds a
+    // single selection, so it belongs to the view that last acted on it; the
+    // other view remembers and draws its own, and takes the document's back when
+    // it is touched, focused or used.
+
+    /** This view's selection while another view owns the document's. */
+    private var ownSelection: Sel? = null
+
+    private fun clamp(sel: Sel, m: EditorModel) = Sel(sel.anchor.coerceIn(0, m.length), sel.head.coerceIn(0, m.length))
+
+    private fun displayedSelection(m: EditorModel): Sel {
+        val owner = selectionOwners[m]?.get()
+        val mine = ownSelection
+        return if (owner == null || owner === this || mine == null) m.selection else clamp(mine, m)
+    }
+
+    /** Makes this view's selection the document's (before any action from this view). */
+    internal fun claimSelection() {
+        val m = liveModel ?: return
+        val owner = selectionOwners[m]?.get()
+        if (owner === this) return
+        if (owner != null && owner.liveModel === m) {
+            owner.ownSelection = m.selection
+            owner.invalidate()
+        }
+        ownSelection?.let { m.selection = clamp(it, m) }
+        ownSelection = null
+        selectionOwners[m] = java.lang.ref.WeakReference(this)
+    }
+
     companion object {
+        /** Which view owns each shared document's selection (weak: models and views come and go). */
+        private val selectionOwners = java.util.WeakHashMap<EditorModel, java.lang.ref.WeakReference<CodeEditorView>>()
+        /** The views showing each document (weak both ways), for its one syntax-update callback. */
+        private val syncViews = java.util.WeakHashMap<EditorModel, MutableSet<CodeEditorView>>()
         private const val BLINK_MS = 530L
         /** VS Code's `editor.minimap.maxColumn`. */
         private const val MINIMAP_COLUMNS = 120

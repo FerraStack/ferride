@@ -557,7 +557,7 @@ private fun LanguagesView(state: WorkbenchState) {
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier
-                            .clickable(role = Role.Button) { state.lsp.restartLanguage(lang.id, state.tabs) }
+                            .clickable(role = Role.Button) { state.lsp.restartLanguage(lang.id, state.allTabs) }
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                     )
                 }

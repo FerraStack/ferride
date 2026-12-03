@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,6 +55,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -74,45 +76,66 @@ import dev.ferride.scm.GitCommandIds
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.workbench.CommandIds
 import dev.ferride.workbench.CompletionPopupState
+import dev.ferride.workbench.EditorGroup
 import dev.ferride.workbench.EditorTab
 import dev.ferride.workbench.HoverPopupState
 import dev.ferride.workbench.TabKind
 import dev.ferride.workbench.WorkbenchState
 import kotlin.math.roundToInt
 
-/** Tabs, breadcrumbs and the editor (or Settings / the welcome page). */
+/**
+ * The editor area: one or two editor groups side by side (View: Split
+ * Editor). Each group has its own tabs, breadcrumbs and editor. Compact
+ * windows show only the active group.
+ */
 @Composable
 fun EditorArea(state: WorkbenchState, modifier: Modifier = Modifier) {
     val c = LocalWorkbenchColors.current
-    Column(modifier.fillMaxWidth().background(c.editorBackground)) {
-        val tab = state.activeTab
-        if (state.tabs.isNotEmpty()) TabStrip(state)
+    val visible = if (state.compactWindow) listOf(state.activeGroup) else state.groups.toList()
+    Row(modifier.fillMaxWidth().background(c.editorBackground)) {
+        visible.forEachIndexed { i, group ->
+            if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(c.tabBorder))
+            key(group) {
+                // Two groups are told apart by name for screen readers.
+                val named = if (visible.size > 1) Modifier.semantics { paneTitle = "Editor group ${i + 1}" } else Modifier
+                EditorGroupView(state, group, Modifier.weight(1f).fillMaxHeight().then(named))
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorGroupView(state: WorkbenchState, group: EditorGroup, modifier: Modifier) {
+    Column(modifier) {
+        val tab = group.activeTab
+        if (group.tabs.isNotEmpty()) TabStrip(state, group)
         val model = tab?.model?.takeIf { !it.isClosed }
         when {
             tab == null -> {
                 Welcome(state, Modifier.weight(1f))
-                SideEffect { state.disposeRetired(null) }
+                SideEffect { state.disposeRetired(null, group) }
             }
             tab.kind == TabKind.Settings -> {
                 SettingsEditor(state, Modifier.weight(1f))
-                SideEffect { state.disposeRetired(null) }
+                SideEffect { state.disposeRetired(null, group) }
             }
             tab.kind == TabKind.Welcome -> {
                 WelcomePage(state, Modifier.weight(1f))
-                SideEffect { state.disposeRetired(null) }
+                SideEffect { state.disposeRetired(null, group) }
             }
             tab.kind == TabKind.MarkdownPreview -> {
                 MarkdownPreview(state, state.previewSourcePath(tab), Modifier.weight(1f))
-                SideEffect { state.disposeRetired(null) }
+                SideEffect { state.disposeRetired(null, group) }
             }
             model != null -> {
                 Breadcrumbs(state, tab)
                 // Open Preview to the Side: the rendered file next to its editor on wide windows.
                 // The editor stays at one call site in every layout, so opening or
                 // closing the preview keeps the same view (and its scroll position).
+                // With two editor groups the preview opens as a tab in the other group instead.
                 Row(Modifier.weight(1f)) {
-                    CodeEditor(state, tab, model, Modifier.weight(1f).fillMaxHeight())
-                    if (state.sideBarDocked && state.sidePreview == tab.path) {
+                    CodeEditor(state, group, tab, model, Modifier.weight(1f).fillMaxHeight())
+                    if (state.sideBarDocked && state.groups.size == 1 && state.sidePreview == tab.path) {
                         Box(Modifier.width(1.dp).fillMaxHeight().background(c.panelBorder))
                         Column(Modifier.weight(1f).fillMaxHeight()) {
                             SidePreviewHeader(state, tab)
@@ -149,10 +172,11 @@ private fun SidePreviewHeader(state: WorkbenchState, source: EditorTab) {
 }
 
 @Composable
-private fun CodeEditor(state: WorkbenchState, tab: EditorTab, model: EditorModel, modifier: Modifier) {
+private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab, model: EditorModel, modifier: Modifier) {
     val c = LocalWorkbenchColors.current
     tab.revision // re-read decorations after edits
-    val matches = state.findMatchesInActive()
+    val focusedGroup = group === state.activeGroup
+    val matches = if (focusedGroup) state.findMatchesInActive() else emptyList()
     val squiggles = state.diagnostics[tab.path].orEmpty().map { d ->
         Squiggle(model.offsetAt(d.line, d.startColumn), model.offsetAt(d.endLine, d.endColumn), d.severity)
     }
@@ -179,21 +203,26 @@ private fun CodeEditor(state: WorkbenchState, tab: EditorTab, model: EditorModel
                 view.style = style
                 // Switch to the new model first, then free closed ones (never the reverse).
                 view.setModel(model)
-                state.disposeRetired(model)
+                state.disposeRetired(model, group)
+                // Edits from the other group's view of the same file redraw this one too.
+                view.invalidate()
                 view.onChange = { changed -> state.onEditorChanged(tab, changed) }
                 view.onSyntaxUpdated = { tab.revision++ }
                 view.onInterceptKeyDown = { keyCode, event -> state.onEditorKeyDown(keyCode, event) }
-                view.onFocus = { focused -> state.editorFocused = focused }
+                view.onFocus = { focused ->
+                    state.editorFocused = focused
+                    if (focused) state.focusGroup(state.groups.indexOf(group))
+                }
                 // The Explorer context menu is modal: the focused native editor must not take keyboard input behind it.
                 view.inputInert = state.contextMenu != null
                 view.findMatches = matches
-                view.currentMatch = state.find.current
+                view.currentMatch = if (focusedGroup) state.find.current else -1
                 view.squiggles = squiggles
                 view.stickyScrollEnabled = state.settings.stickyScroll
                 view.stickyScopes = stickyScopes
                 view.accessibilityLabel = "${tab.name}, editor"
                 view.onSelectionUi = { selectionUi = it }
-                state.editor = view
+                group.editor = view
             },
             onRelease = { view ->
                 view.onSyntaxUpdated = null
@@ -201,13 +230,14 @@ private fun CodeEditor(state: WorkbenchState, tab: EditorTab, model: EditorModel
                 view.onSelectionUi = null
                 selectionUi = null
                 if (viewRef[0] === view) viewRef[0] = null
-                if (state.editor === view) state.editor = null
+                if (group.editor === view) group.editor = null
                 view.setModel(null)
-                state.disposeRetired(null)
-                state.editorFocused = false
+                state.disposeRetired(null, group)
+                // Only the focused group's view can have held the keyboard (the other group's may be released too).
+                if (group === state.activeGroup) state.editorFocused = false
             },
         )
-        if (state.find.visible) {
+        if (state.find.visible && focusedGroup) {
             FindWidget(state, matches.size, maxWidth, Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 14.dp))
             // Back closes the Find widget first (registered before the selection and popup handlers
             // below, which therefore still win); without it Back left the app with Find open.
@@ -251,36 +281,54 @@ private fun CodeEditor(state: WorkbenchState, tab: EditorTab, model: EditorModel
 }
 
 @Composable
-private fun TabStrip(state: WorkbenchState) {
+private fun TabStrip(state: WorkbenchState, group: EditorGroup) {
     val c = LocalWorkbenchColors.current
     val listState = rememberLazyListState()
-    LaunchedEffect(state.activeIndex) {
-        if (state.activeIndex >= 0) listState.animateScrollToItem(state.activeIndex)
+    LaunchedEffect(group.activeIndex) {
+        if (group.activeIndex >= 0) listState.animateScrollToItem(group.activeIndex)
     }
-    val tab = state.activeTab
+    val tab = group.activeTab
+    val focusedGroup = group === state.activeGroup
     Row(Modifier.fillMaxWidth().height(38.dp).background(c.editorGroupHeaderBackground)) {
         LazyRow(state = listState, modifier = Modifier.weight(1f).fillMaxHeight()) {
-            itemsIndexed(state.tabs, key = { _, t -> t.path }) { index, t ->
-                EditorTabItem(t, index == state.activeIndex, onSelect = { state.selectTab(index) }) {
-                    state.requestCloseTab(index)
+            itemsIndexed(group.tabs, key = { _, t -> t.path }) { index, t ->
+                EditorTabItem(
+                    t,
+                    active = index == group.activeIndex,
+                    focusedGroup = focusedGroup,
+                    onSelect = { state.selectTab(index, group) },
+                ) {
+                    state.requestCloseTab(index, group)
                 }
             }
         }
         // Editor title actions (VS Code shows these at the right of the tab bar).
         // Markdown files get VS Code's "Open Preview to the Side" title action.
         if (tab?.kind == TabKind.File && tab.model?.takeIf { !it.isClosed }?.language == "markdown") {
-            val label = if (state.sideBarDocked && state.sidePreview == tab.path) {
+            val label = if (state.sideBarDocked && state.groups.size == 1 && state.sidePreview == tab.path) {
                 "Close Preview to the Side"
             } else {
                 "Open Preview to the Side"
             }
             Box(
                 Modifier.size(38.dp).clickable(role = Role.Button, onClickLabel = label) {
+                    state.focusGroup(state.groups.indexOf(group))
                     state.commands.execute(CommandIds.MARKDOWN_PREVIEW_SIDE)
                 },
                 contentAlignment = Alignment.Center,
             ) {
                 CodiconIcon(Codicon.OPEN_PREVIEW, c.tabActiveForeground, description = label)
+            }
+        }
+        if (state.canSplit && tab != null) {
+            Box(
+                Modifier.size(38.dp).clickable(role = Role.Button, onClickLabel = "Split Editor Right") {
+                    state.focusGroup(state.groups.indexOf(group))
+                    state.commands.execute(CommandIds.SPLIT_EDITOR)
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                CodiconIcon(Codicon.SPLIT_HORIZONTAL, c.tabActiveForeground, description = "Split Editor Right")
             }
         }
         if (tab?.kind == TabKind.Settings) {
@@ -292,8 +340,10 @@ private fun TabStrip(state: WorkbenchState) {
 }
 
 @Composable
-private fun EditorTabItem(tab: EditorTab, active: Boolean, onSelect: () -> Unit, onClose: () -> Unit) {
+private fun EditorTabItem(tab: EditorTab, active: Boolean, focusedGroup: Boolean, onSelect: () -> Unit, onClose: () -> Unit) {
     val c = LocalWorkbenchColors.current
+    // The active tab of an unfocused group has no accent border. Its text is not dimmed
+    // (VS Code's tab.unfocused* alpha falls below the 4.5:1 text contrast floor on light themes).
     val fg = if (active) c.tabActiveForeground else c.tabInactiveForeground
     Box(
         Modifier
@@ -344,7 +394,7 @@ private fun EditorTabItem(tab: EditorTab, active: Boolean, onSelect: () -> Unit,
         }
         // Decoration follows the measured content. It must not make a short tab grow to the cap.
         Box(Modifier.matchParentSize().drawBehind {
-            if (active) drawRect(c.tabActiveBorderTop, size = Size(size.width, 1.5.dp.toPx()))
+            if (active && focusedGroup) drawRect(c.tabActiveBorderTop, size = Size(size.width, 1.5.dp.toPx()))
             val borderWidth = 1.dp.toPx()
             drawRect(
                 c.tabBorder,
