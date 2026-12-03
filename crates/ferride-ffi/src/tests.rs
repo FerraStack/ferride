@@ -1162,3 +1162,27 @@ fn a_joined_replace_is_one_undo_step_with_the_edit_before_it() {
     doc.redo();
     assert_eq!(doc.text(), "value = value");
 }
+
+#[test]
+fn markdown_blocks_cross_the_ffi() {
+    let b = crate::markdown_blocks("# Hi\n\n- [x] done\n".into());
+    assert_eq!(b[0].kind, crate::MdKind::Heading { level: 1 });
+    assert_eq!(
+        b[1].kind,
+        crate::MdKind::ListItem {
+            ordered: false,
+            number: 1,
+            checked: Some(true)
+        }
+    );
+    assert_eq!(b[1].line, 2);
+
+    let badge = crate::markdown_blocks("[![Build](badge.svg)](https://example.com)\n".into());
+    assert_eq!(
+        badge[0].kind,
+        crate::MdKind::Image {
+            source: "badge.svg".into(),
+            link: Some("https://example.com".into())
+        }
+    );
+}

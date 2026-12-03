@@ -18,9 +18,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +47,7 @@ import dev.ferride.workbench.FakeWorkspaceBackend
 import dev.ferride.workbench.InMemorySettingsStore
 import dev.ferride.workbench.PaletteMode
 import dev.ferride.workbench.PanelTab
+import dev.ferride.workbench.SampleProject
 import dev.ferride.workbench.SideView
 import dev.ferride.workbench.RecentFolder
 import dev.ferride.workbench.WorkbenchState
@@ -82,6 +91,8 @@ class WorkbenchScreenshotTest {
         /** Capture every window (dialogs), not just the Compose root. */
         wholeScreen: Boolean = false,
         host: WorkspaceHost? = null,
+        /** Text that must be rendered inside the Markdown preview pane before capturing (its parse is off-thread). */
+        awaitPreviewText: String? = null,
         setup: (WorkbenchState) -> Unit = {},
     ) {
         val state = WorkbenchState(
@@ -113,6 +124,12 @@ class WorkbenchScreenshotTest {
         compose.waitForIdle()
         compose.runOnIdle { afterContent(state) }
         compose.waitForIdle()
+        if (awaitPreviewText != null) {
+            // Fails with a timeout when the preview never renders, instead of capturing an empty pane.
+            val inPreview = hasText(awaitPreviewText) and hasAnyAncestor(hasTestTag(MARKDOWN_PREVIEW_TAG))
+            compose.waitUntil(10_000) { compose.onAllNodes(inPreview).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+        }
         interact()
         compose.waitForIdle()
         val suffix = when (dark) {
@@ -329,6 +346,162 @@ class WorkbenchScreenshotTest {
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
     fun tabletEncodingLight() = encodingPick(dark = false)
+    // ----- Markdown preview -------------------------------------------------------------
+
+    /** A rich README rendered by Markdown: Open Preview (headings, lists, tasks, code, table, quote). */
+    private val markdownBackend get() = FakeWorkspaceBackend(
+        initialFiles = SampleProject.files + ("NOTES.md" to MARKDOWN_SAMPLE),
+    )
+
+    private fun markdownPreview(s: WorkbenchState, toSide: Boolean = false) {
+        s.openFile("${s.backend.root}/NOTES.md", preview = false)
+        s.openMarkdownPreview(toSide)
+    }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneMarkdownPreviewDark() = shoot("phone_markdown_preview", dark = true, backend = markdownBackend, awaitPreviewText = MARKDOWN_HEADING, setup = ::markdownPreview)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneMarkdownPreviewLight() = shoot("phone_markdown_preview", dark = false, backend = markdownBackend, awaitPreviewText = MARKDOWN_HEADING, setup = ::markdownPreview)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletMarkdownPreviewDark() = shoot("tablet_markdown_preview", dark = true, backend = markdownBackend, awaitPreviewText = MARKDOWN_HEADING, setup = ::markdownPreview)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletMarkdownPreviewLight() = shoot("tablet_markdown_preview", dark = false, backend = markdownBackend, awaitPreviewText = MARKDOWN_HEADING, setup = ::markdownPreview)
+
+    /** Open Preview to the Side on a wide window: the editor and its rendered preview next to each other. */
+    private fun sideBySide(dark: Boolean) = shoot(
+        "tablet_markdown_preview_side",
+        dark = dark,
+        backend = markdownBackend,
+        awaitPreviewText = MARKDOWN_HEADING,
+        // The docked layout is decided by the window width; the first composition sets it.
+        afterContent = { it.openMarkdownPreview(toSide = true) },
+        setup = { it.openFile("${it.backend.root}/NOTES.md", preview = false) },
+    )
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletMarkdownPreviewSideDark() = sideBySide(dark = true)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletMarkdownPreviewSideLight() = sideBySide(dark = false)
+
+    // ----- the Markdown title action on narrow and intermediate windows ----------------------
+
+    private fun root() = compose.onRoot()
+
+    private fun awaitPreviewHeading() {
+        val inPreview = hasText(MARKDOWN_HEADING) and hasAnyAncestor(hasTestTag(MARKDOWN_PREVIEW_TAG))
+        compose.waitUntil(10_000) { compose.onAllNodes(inPreview).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+    }
+
+    /** A Markdown source on a window too narrow to dock: its title action is on screen, whole. */
+    private fun titleAction(name: String, dark: Boolean) = shoot(
+        name,
+        dark = dark,
+        backend = markdownBackend,
+        setup = { it.openFile("${it.backend.root}/NOTES.md", preview = false) },
+        interact = { compose.onNodeWithContentDescription("Open Preview to the Side").assertWhole(root(), text = false) },
+    )
+
+    /** The same window after a tap on the title action: it falls back to a preview tab, whose title is whole. */
+    private fun titleActionFallback(name: String, dark: Boolean) = shoot(
+        name,
+        dark = dark,
+        backend = markdownBackend,
+        setup = { it.openFile("${it.backend.root}/NOTES.md", preview = false) },
+        interact = {
+            compose.onNodeWithContentDescription("Open Preview to the Side").performClick()
+            compose.waitForIdle()
+            awaitPreviewHeading()
+            compose.onNodeWithText("Preview NOTES.md").assertWhole(root())
+        },
+    )
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneMarkdownTitleActionDark() = titleAction("phone_markdown_title_action", dark = true)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneMarkdownTitleActionLight() = titleAction("phone_markdown_title_action", dark = false)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneMarkdownPreviewFallbackDark() = titleActionFallback("phone_markdown_side_fallback", dark = true)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneMarkdownPreviewFallbackLight() = titleActionFallback("phone_markdown_side_fallback", dark = false)
+
+    // 720 dp: between the phone (411 dp) and the tablet (1280 dp), still below the 840 dp dock breakpoint.
+    @Test @Config(qualifiers = MID_WINDOW)
+    fun midMarkdownTitleActionDark() = titleAction("mid_markdown_title_action", dark = true)
+
+    @Test @Config(qualifiers = MID_WINDOW)
+    fun midMarkdownTitleActionLight() = titleAction("mid_markdown_title_action", dark = false)
+
+    @Test @Config(qualifiers = MID_WINDOW)
+    fun midMarkdownPreviewFallbackDark() = titleActionFallback("mid_markdown_side_fallback", dark = true)
+
+    @Test @Config(qualifiers = MID_WINDOW)
+    fun midMarkdownPreviewFallbackLight() = titleActionFallback("mid_markdown_side_fallback", dark = false)
+
+    /** 900 dp: just docked. The side pane's own title and its close action are whole beside the editor. */
+    private fun narrowDocked(dark: Boolean) = shoot(
+        "docked_markdown_preview_side",
+        dark = dark,
+        backend = markdownBackend,
+        awaitPreviewText = MARKDOWN_HEADING,
+        afterContent = { it.openMarkdownPreview(toSide = true) },
+        setup = { it.openFile("${it.backend.root}/NOTES.md", preview = false) },
+        interact = {
+            compose.onNodeWithText("Preview NOTES.md").assertWhole(root())
+            // The title action now reads "Close" too: it and the pane's own close button are both whole.
+            val closes = compose.onAllNodesWithContentDescription("Close Preview to the Side")
+            check(closes.fetchSemanticsNodes().size == 2) { "title action and pane close button" }
+            for (i in 0 until 2) closes[i].assertWhole(root(), text = false)
+        },
+    )
+
+    @Test @Config(qualifiers = DOCKED_WINDOW)
+    fun dockedMarkdownPreviewSideDark() = narrowDocked(dark = true)
+
+    @Test @Config(qualifiers = DOCKED_WINDOW)
+    fun dockedMarkdownPreviewSideLight() = narrowDocked(dark = false)
+
+    // ----- a 24-column table in the docked preview: its start, and scrolled to its last column ------
+
+    private fun wideTable(dark: Boolean, end: Boolean) = shoot(
+        if (end) "tablet_markdown_table_end" else "tablet_markdown_table_start",
+        dark = dark,
+        backend = FakeWorkspaceBackend(initialFiles = SampleProject.files + ("WIDE.md" to wideTableMarkdown())),
+        awaitPreviewText = "Wide table",
+        afterContent = { it.openMarkdownPreview(toSide = true) },
+        setup = { it.openFile("${it.backend.root}/WIDE.md", preview = false) },
+        interact = {
+            fun cell(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(hasTestTag(MARKDOWN_TABLE_TAG)))
+            if (end) {
+                // Scrolled sideways until the last header and value are whole.
+                cell("Col23").performScrollTo()
+                cell("Col23").assertWhole(root())
+                cell("value23").assertWhole(root())
+            } else {
+                cell("Col00").assertWhole(root())
+                cell("value00").assertWhole(root())
+            }
+        },
+    )
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletMarkdownTableStartDark() = wideTable(dark = true, end = false)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletMarkdownTableStartLight() = wideTable(dark = false, end = false)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletMarkdownTableEndDark() = wideTable(dark = true, end = true)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletMarkdownTableEndLight() = wideTable(dark = false, end = true)
 
     // ----- tablet, landscape: desktop-like layout -----------------------------------
 
@@ -422,3 +595,44 @@ internal fun FakeKeyboard(dark: Boolean) {
         }
     }
 }
+
+private const val MARKDOWN_HEADING = "Ferride notes"
+
+/** 720 dp wide: between the phone and the tablet, below the 840 dp width where the side bar docks. */
+private const val MID_WINDOW = "w720dp-h1000dp-normal-notround-any-port-xhdpi-finger-keyssoft-nokeys-navhidden-nonav"
+
+/** 900 dp wide: the narrowest docked layout (side bar and, for Markdown, a docked preview). */
+private const val DOCKED_WINDOW = "w900dp-h640dp-normal-notround-any-land-xhdpi-finger-keyssoft-nokeys-navhidden-nonav"
+
+private val MARKDOWN_SAMPLE = """
+# Ferride notes
+
+A **phone-first** editor with *VS Code* muscle memory. Run `cargo test` before pushing; see the [guide](https://example.com).
+
+[![Build status](badge.svg)](https://example.com/ci)
+
+## Todo
+
+- [x] Selection handles
+- [ ] Split editor
+- Plain item
+  1. nested step
+  2. another step
+
+> Quotes render with a bar on the left.
+
+```rust
+fn main() {
+    println!("hello");
+}
+```
+
+| Feature | Phone | Tablet |
+|:--|:-:|--:|
+| Minimap | off | on |
+| Split | no | yes |
+
+---
+
+Done.
+""".trimIndent()

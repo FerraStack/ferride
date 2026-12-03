@@ -11,6 +11,7 @@
 mod document;
 mod host;
 mod lsp;
+mod markdown;
 mod scm;
 mod snippets;
 mod theme;
@@ -24,6 +25,7 @@ pub use host::{
     BridgeSpawnSpec, EnvEntry, HostBridge, HostBridgeError, SpawnedFds, TerminalSession, register_host_bridge,
 };
 pub use lsp::{LspCancellation, LspCompletion, LspDiagnostic, LspListener, LspSession, LspTextEdit};
+pub use markdown::{MdAlign, MdBlock, MdKind, MdSpan, markdown_blocks};
 pub use scm::{
     GitError, ScmBranch, ScmCancel, ScmChange, ScmCommit, ScmCredential, ScmDiffLine, ScmFileDiff, ScmGroup,
     ScmHead, ScmHunk, ScmIdentity, ScmLineChange, ScmLineChangeKind, ScmNetworkListener, ScmRefKind,

@@ -12,15 +12,18 @@ import dev.ferride.core.EnvEntry
 import dev.ferride.core.FerruxStatus
 import dev.ferride.core.FileHit
 import dev.ferride.core.FileNode
+import dev.ferride.core.MdBlock
 import dev.ferride.core.SearchReport
 import dev.ferride.core.SymbolHit
 import dev.ferride.core.TerminalSession
 import dev.ferride.core.WorkspaceKind
+import dev.ferride.core.markdownBlocks
 import dev.ferride.editor.EditorActions
 import dev.ferride.editor.EditorModel
 import dev.ferride.editor.Sel
 import dev.ferride.editor.Snippet
 import dev.ferride.editor.Snippets
+import dev.ferride.editor.TopAnchor
 import dev.ferride.editor.readableMessage
 import dev.ferride.editor.snippetOffsets
 import dev.ferride.scm.CredentialStore
@@ -49,7 +52,7 @@ enum class SideView(val title: String) {
 
 enum class PanelTab(val title: String) { Problems("Problems"), Output("Output"), Terminal("Terminal") }
 
-enum class TabKind { File, Settings, SettingsJson, Welcome }
+enum class TabKind { File, Settings, SettingsJson, Welcome, MarkdownPreview }
 
 /** A folder on the Welcome page's Recent list (newest first). */
 data class RecentFolder(val kind: WorkspaceKind, val root: String, val name: String) {
@@ -70,6 +73,7 @@ class EditorTab(val path: String, val model: EditorModel?, val kind: TabKind = T
     val name: String = when (kind) {
         TabKind.Settings -> "Settings"
         TabKind.Welcome -> "Welcome"
+        TabKind.MarkdownPreview -> "Preview " + path.substringAfterLast('/')
         else -> path.substringAfterLast('/')
     }
     var preview by mutableStateOf(kind == TabKind.File)
@@ -79,6 +83,8 @@ class EditorTab(val path: String, val model: EditorModel?, val kind: TabKind = T
     var encodingLabel by mutableStateOf("UTF-8")
     /** Bumped on every edit/selection change so Compose re-reads model-derived state. */
     var revision by mutableIntStateOf(0)
+    /** Bumped only when the text changes (not for caret moves): what the Markdown preview re-parses on. */
+    var contentRevision by mutableIntStateOf(0)
 }
 
 /**
@@ -474,6 +480,7 @@ class WorkbenchState(
         tabs.forEach { retire(it.model) }
         tabs.clear()
         activeIndex = -1
+        sidePreview = null
         tree.clear()
         expanded.clear()
         searchResult = null
@@ -797,6 +804,8 @@ class WorkbenchState(
         }
     }
 
+    private fun isUnder(path: String, root: String) = path == root || path.startsWith("$root/")
+
     /** Open editors follow a renamed file or folder. */
     private fun retarget(from: String, to: String) {
         tabs.forEachIndexed { i, tab ->
@@ -809,8 +818,12 @@ class WorkbenchState(
                 moved.encodingLabel = tab.encodingLabel
                 tabs[i] = moved
                 lsp.onTabOpened(moved)
+            } else if (tab.kind == TabKind.MarkdownPreview && isUnder(previewSourcePath(tab), from)) {
+                tabs[i] = EditorTab(MARKDOWN_PREVIEW_PREFIX + to + previewSourcePath(tab).removePrefix(from), null, tab.kind)
+                    .also { it.preview = false }
             }
         }
+        sidePreview?.takeIf { isUnder(it, from) }?.let { sidePreview = to + it.removePrefix(from) }
         if (expanded.remove(from)) expanded += to
         tree.remove(from)
     }
@@ -825,16 +838,48 @@ class WorkbenchState(
         deleteRequest = null
         scope.launch {
             val r = withContext(io) { runCatching { backend.delete(node.path) } }
-            r.onFailure { message = it.message }.onSuccess {
-                for (i in tabs.indices.reversed()) {
-                    val t = tabs[i]
-                    if (t.kind == TabKind.File && (t.path == node.path || t.path.startsWith("${node.path}/"))) closeTab(i)
-                }
-                expanded.removeAll { it == node.path || it.startsWith("${node.path}/") }
-                tree.keys.filter { it == node.path || it.startsWith("${node.path}/") }.forEach { tree.remove(it) }
-                refreshDir(node.path.substringBeforeLast('/'))
+            r.onFailure { message = it.message }.onSuccess { pathRemoved(node.path) }
+        }
+    }
+
+    /**
+     * A file or folder was deleted from inside the app (Explorer delete, or Source
+     * Control's Delete File / Discard All on untracked files): closes its editors and
+     * previews (tab and docked side pane) and drops it from the Explorer. [path] is
+     * absolute. An editor with unsaved changes is never closed here: it stays open (and
+     * so does the preview of it), so Save can bring the file back.
+     */
+    fun pathRemoved(path: String) {
+        val unsaved = tabs.filter { it.kind == TabKind.File && it.dirty && isUnder(it.path, path) }.map { it.path }.toSet()
+        for (i in tabs.indices.reversed()) {
+            val t = tabs[i]
+            val source = if (t.kind == TabKind.MarkdownPreview) previewSourcePath(t) else t.path
+            if ((t.kind == TabKind.File || t.kind == TabKind.MarkdownPreview) && isUnder(source, path) && source !in unsaved) closeTab(i)
+        }
+        if (sidePreview?.let { isUnder(it, path) && it !in unsaved } == true) sidePreview = null
+        if (unsaved.isNotEmpty()) {
+            message = if (unsaved.size == 1) {
+                "${unsaved.first().substringAfterLast('/')} was deleted but has unsaved changes: its editor stays open"
+            } else {
+                "${unsaved.size} deleted files have unsaved changes: their editors stay open"
             }
         }
+        // The Explorer only shows the open folder; a path outside it (another workspace) is no concern.
+        if (!isUnder(path, backend.root)) return
+        expanded.removeAll { it == path || it.startsWith("$path/") }
+        tree.keys.filter { it == path || it.startsWith("$path/") }.forEach { tree.remove(it) }
+        refreshDir(path.substringBeforeLast('/'))
+    }
+
+    /**
+     * Bumped when the app rewrote files on disk (Source Control restored them): a Markdown
+     * preview of a file that has no open editor reads it again.
+     */
+    var diskRevision by mutableIntStateOf(0)
+        private set
+
+    fun filesRestored() {
+        diskRevision++
     }
 
     fun copyPath(node: FileNode, relative: Boolean) {
@@ -896,6 +941,55 @@ class WorkbenchState(
         contextMenu = ContextMenuRequest(x, y, items)
     }
 
+    // ----- markdown preview -------------------------------------------------------
+
+    /**
+     * Markdown: Open Preview (Ctrl+Shift+V) / Open Preview to the Side: a
+     * rendered view of the active Markdown file that follows its edits. Open
+     * Preview is a tab. To the Side shows the preview next to the editor when
+     * the window is wide enough to dock the side bar ([sideBarDocked]; see
+     * [sidePreview]), and falls back to a tab on narrower windows.
+     */
+    fun openMarkdownPreview(toSide: Boolean) {
+        val source = activeTab?.takeIf { it.kind == TabKind.File } ?: return
+        if (toSide && sideBarDocked) {
+            sidePreview = if (sidePreview == source.path) null else source.path
+            return
+        }
+        val path = MARKDOWN_PREVIEW_PREFIX + source.path
+        val i = tabs.indexOfFirst { it.path == path }
+        if (i >= 0) selectTab(i) else addTab(EditorTab(path, null, TabKind.MarkdownPreview).also { it.preview = false })
+    }
+
+    /** Parses a Markdown file for the preview (tests count the calls). */
+    internal var markdownParser: (String) -> List<MdBlock> = { markdownBlocks(it) }
+
+    /**
+     * Where each Markdown preview was scrolled (list item, offset px), by source path: a preview
+     * that leaves composition (the docked pane on a narrow window, a closed tab) resumes there.
+     */
+    internal val previewScroll = HashMap<String, Pair<Int, Int>>()
+
+    /**
+     * Where each editor was scrolled, as a source position (top line), by model: an editor view
+     * that is rebuilt (a preview tab took its place, the window rotated) resumes on the same line.
+     */
+    internal val scrollAnchors = HashMap<EditorModel, TopAnchor>()
+
+    /** Path of the Markdown file whose preview is docked beside its editor (wide windows only). */
+    var sidePreview by mutableStateOf<String?>(null)
+
+    /** The file a preview tab renders. */
+    fun previewSourcePath(preview: EditorTab): String = preview.path.removePrefix(MARKDOWN_PREVIEW_PREFIX)
+
+    /** The Markdown source a preview shows: the open editor's model if any. */
+    fun previewSourceModel(sourcePath: String): EditorModel? =
+        tabs.firstOrNull { it.path == sourcePath && it.kind == TabKind.File }?.model?.takeIf { !it.isClosed }
+
+    /** Reads a preview's source from disk, in the file's own encoding, when it isn't open (blocks). */
+    fun readPreviewSource(sourcePath: String): String =
+        runCatching { backend.openText(sourcePath).text }.getOrDefault("")
+
     // ----- editors ---------------------------------------------------------
 
     fun selectTab(index: Int) {
@@ -945,9 +1039,12 @@ class WorkbenchState(
         lsp.dismissHover()
         val previewIndex = tabs.indexOfFirst { it.preview && !it.dirty }
         if (tab.preview && previewIndex >= 0) {
-            lsp.onTabClosed(tabs[previewIndex])
-            retire(tabs[previewIndex].model)
+            val replaced = tabs[previewIndex]
+            lsp.onTabClosed(replaced)
+            retire(replaced.model)
             tabs[previewIndex] = tab
+            // The replaced editor's docked preview goes with it, as in closeTab.
+            if (replaced.kind == TabKind.File && sidePreview == replaced.path) sidePreview = null
             activeIndex = previewIndex
         } else {
             tabs += tab
@@ -1019,6 +1116,7 @@ class WorkbenchState(
         lsp.onTabClosed(tab)
         retire(tab.model)
         tabs.removeAt(index)
+        if (tab.kind == TabKind.File && sidePreview == tab.path) sidePreview = null
         activeIndex = when {
             tabs.isEmpty() -> -1
             activeIndex >= tabs.size -> tabs.lastIndex
@@ -1029,7 +1127,10 @@ class WorkbenchState(
 
     /** Called by the editor view after each edit or cursor move. */
     fun onEditorChanged(tab: EditorTab, contentChanged: Boolean) {
-        if (contentChanged) tab.preview = false
+        if (contentChanged) {
+            tab.preview = false
+            tab.contentRevision++
+        }
         tab.dirty = tab.model?.isDirty == true
         tab.revision++
         lsp.onEditorChanged(tab, contentChanged)
@@ -1520,6 +1621,13 @@ class WorkbenchState(
             "Snippets",
             enabled = { pickSnippetsFile != null && snippetInstaller != null },
         ) { pickSnippetsFile?.invoke() }
+        val isMarkdown = { activeTab?.kind == TabKind.File && activeModel?.language == "markdown" }
+        cmd(CommandIds.MARKDOWN_PREVIEW, "Open Preview", "Markdown", KeyChord.ctrl(KeyEvent.KEYCODE_V, shift = true), isMarkdown) {
+            openMarkdownPreview(toSide = false)
+        }
+        cmd(CommandIds.MARKDOWN_PREVIEW_SIDE, "Open Preview to the Side", "Markdown", enabled = isMarkdown) {
+            openMarkdownPreview(toSide = true)
+        }
         cmd(CommandIds.CHANGE_LANGUAGE_MODE, "Change Language Mode", null, enabled = hasEditor) {
             showQuickPick(languagePick())
         }
@@ -1860,6 +1968,7 @@ class WorkbenchState(
         const val SETTINGS_JSON_PATH = "ferride:settings.json"
         const val WELCOME_PATH = "ferride:welcome"
         private const val MAX_RECENT_FOLDERS = 10
+        const val MARKDOWN_PREVIEW_PREFIX = "ferride:preview:"
         private const val MAX_RECENT = 5
         private const val DEFAULT_TERMINAL_ROWS = 24
         private const val DEFAULT_TERMINAL_COLS = 80
