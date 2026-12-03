@@ -6,6 +6,7 @@ import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
@@ -1030,6 +1031,43 @@ class UiAuditTest {
 
     @Test
     fun replaceFieldKeepsFocusAndSelectionAcrossTheWideBreakpoint() = findKeepsFocusAcrossTheBreakpoint("Replace")
+
+    /**
+     * Rotating from the docked layout (a wide window, where the Side Bar always shows) back to a narrow one must not open
+     * the Side Bar as a drawer over the editor. It did: the docked state left "visible" behind, so the drawer and its
+     * scrim covered the editor and an open Find after every landscape-to-portrait rotation (seen on the emulator).
+     */
+    @Test
+    @Config(qualifiers = "w1000dp-h700dp-land-xhdpi")
+    fun leavingTheDockedLayoutDoesNotOpenTheDrawerOverTheEditor() {
+        val state = workbench()
+        state.start("src/main.rs")
+        state.openFind(replace = true)
+        var width by mutableStateOf(1000.dp)
+        compose.setContent {
+            FerrideWorkbench(state, Modifier.width(width), imeVisible = false, hardwareKeyboard = false)
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertTrue("the Side Bar is docked and showing at 1000 dp", state.sideBarDocked && state.sideBarVisible)
+        }
+        compose.onAllNodes(closeSideBarScrim).assertCountEquals(0)
+
+        compose.runOnIdle { width = 400.dp }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertFalse("narrow again: no longer docked", state.sideBarDocked)
+            assertFalse("the Side Bar does not open as a drawer by itself", state.sideBarVisible)
+            assertTrue("Find stays open", state.find.visible)
+        }
+        compose.onAllNodes(closeSideBarScrim).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Find").assertIsDisplayed()
+
+        // Wide again: docked and showing, as before. A drawer the user opened on the narrow window is not closed by staying narrow.
+        compose.runOnIdle { width = 1000.dp }
+        compose.waitForIdle()
+        compose.runOnIdle { assertTrue(state.sideBarDocked && state.sideBarVisible) }
+    }
 
     // ----- UI-0xx: the sign-in dialog's "Remember on this device" control ------------------------------------
 

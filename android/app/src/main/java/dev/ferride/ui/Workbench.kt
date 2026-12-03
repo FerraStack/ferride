@@ -117,9 +117,16 @@ fun FerrideWorkbench(
                 repeat(scrimCount) { barSurface = Color.Black.copy(alpha = SCRIM_ALPHA).compositeOver(barSurface) }
                 SystemBarAppearance(status = barSurface, navigation = barSurface)
                 LaunchedEffect(widthClass) {
+                    val wasDocked = state.sideBarDocked
                     state.compactWindow = widthClass == WidthClass.Compact
                     state.sideBarDocked = widthClass == WidthClass.Expanded
-                    if (state.sideBarDocked) state.sideBarVisible = true
+                    if (state.sideBarDocked) {
+                        state.sideBarVisible = true
+                    } else if (wasDocked) {
+                        // Leaving the docked layout (a rotation back to portrait): the Side Bar was always showing there, so
+                        // without this it would reappear as a drawer over the editor, and over an open Find.
+                        state.sideBarVisible = false
+                    }
                 }
                 val panelHeight = if (widthClass == WidthClass.Expanded) 220.dp else maxHeight * 0.38f
                 // Measured here: the inner Box below is a different layout scope and cannot read this one's maxWidth.
