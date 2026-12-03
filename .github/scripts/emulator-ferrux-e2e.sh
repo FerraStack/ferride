@@ -267,6 +267,18 @@ sleep 1
 run_palette_command "Open%sFerrux%sHome"
 sleep 3
 run_palette_command "Show%sExplorer"
+# The Ferrux home is listed over a binder call that can answer after the Explorer is already on screen (an empty
+# "FERRUX HOME" tree). Give it a moment, then ask the Explorer's own Refresh button a few times before giving up.
+for refresh in 1 2 3; do
+  for _ in $(seq 1 8); do
+    if ui_dump | grep -Fq "e2e_pty_verified.txt"; then break 2; fi
+    sleep 1
+  done
+  if read -r rx ry < <(ui_dump | center_of_desc "Refresh Explorer") && [ -n "${rx:-}" ]; then
+    log "Ferrux home not listed yet, refreshing the Explorer ($refresh)"
+    adb shell input tap "$rx" "$ry"
+  fi
+done
 expect_text "e2e_pty_verified.txt" "Ferrux Home explorer lists file created in Terminal PTY"
 adb exec-out screencap -p > "$OUT/e2e_ferrux_home.png"
 log "ok: Open Ferrux Home connected and listed PTY-created file"
