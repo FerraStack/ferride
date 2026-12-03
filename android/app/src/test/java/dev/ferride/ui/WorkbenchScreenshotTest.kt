@@ -22,6 +22,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -454,7 +455,10 @@ class WorkbenchScreenshotTest {
         setup = { it.openFile("${it.backend.root}/NOTES.md", preview = false) },
         interact = {
             compose.onNodeWithText("Preview NOTES.md").assertWhole(root())
-            compose.onNodeWithContentDescription("Close Preview to the Side").assertWhole(root(), text = false)
+            // The title action now reads "Close" too: it and the pane's own close button are both whole.
+            val closes = compose.onAllNodesWithContentDescription("Close Preview to the Side")
+            check(closes.fetchSemanticsNodes().size == 2) { "title action and pane close button" }
+            for (i in 0 until 2) closes[i].assertWhole(root(), text = false)
         },
     )
 

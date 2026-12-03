@@ -254,6 +254,9 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         super.onSizeChanged(w, h, oldw, oldh)
         // A view that was just given a saved position keeps it: the caret may be far from there.
         var resumed = false
+        // Resizing keeps the caret in view when it was in view (the keyboard opening); a view the user
+        // had scrolled away from the caret stays where it is (a rotation, a pane opening).
+        val caretWasVisible = caretWasVisible(oldh)
         if (w != oldw) {
             // A width change re-wraps every line: keep the same source position on top
             // instead of the old pixel offset, which would now mean a different row.
@@ -268,13 +271,25 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             wrap = null
             anchor?.let { restoreTopAnchor(it) }
         }
-        if (h != oldh && !resumed) post { ensureCaretVisible() }
+        if (h != oldh && !resumed && caretWasVisible) post { ensureCaretVisible() }
         if (w != oldw || h != oldh) {
             post {
                 publishSelectionUi()
                 if (cursorAnchorMonitor) publishCursorAnchorInfo()
             }
         }
+    }
+
+    /** Whether the caret was inside the viewport before a resize (under the wrap and scroll of that time). */
+    private fun caretWasVisible(oldHeight: Int): Boolean {
+        val m = liveModel ?: return true
+        if (oldHeight <= 0) return true
+        val head = m.selection.head
+        val line = m.lineOfOffset(head)
+        val old = wrap?.takeIf { wrapping && it.version == m.version }
+        val row = if (old != null) old.rowStart[line] + rowIn(old.breaks[line], head - m.lineStart(line)) else line
+        val y = row * lineHeight
+        return y + lineHeight > sy && y < sy + oldHeight
     }
 
     // ----- layout: tabs and wrapping -----------------------------------------------

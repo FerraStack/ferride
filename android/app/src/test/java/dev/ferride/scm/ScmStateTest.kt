@@ -249,20 +249,28 @@ class ScmStateTest {
         lateinit var survivor: EditorTab
         // The git operation is running when the user opens another folder; its file has the same
         // relative name and an unsaved edit.
+        var failure: Throwable? = null
         n.repo.onDiscard = {
-            n.provider.repo = FakeScmRepo("/other", emptyList())
-            val other = FakeWorkspaceBackend(
-                initialFiles = mapOf("notes.md" to "# B\n", "docs/notes.md" to "# B2\n"),
-                name = "other",
-                root = "/other",
-            )
-            assertTrue(n.s.openWorkspace(other))
-            survivor = openUnsaved(n.s, "/other/docs/notes.md")
-            openUnsaved(n.s, "/other/notes.md")
+            try {
+                n.provider.repo = FakeScmRepo("/other", emptyList())
+                val other = FakeWorkspaceBackend(
+                    initialFiles = mapOf("notes.md" to "# B\n", "docs/notes.md" to "# B2\n"),
+                    name = "other",
+                    root = "/other",
+                )
+                assertTrue(n.s.openWorkspace(other))
+                survivor = openUnsaved(n.s, "/other/docs/notes.md")
+                openUnsaved(n.s, "/other/notes.md")
+            } catch (t: Throwable) {
+                failure = t
+            }
         }
 
         n.s.scm.discard(n.deleted)
         confirmDelete(n.s)
+
+        // The git operation swallows what its callback throws; look at it first.
+        assertNull(failure?.stackTraceToString(), failure)
 
         assertTrue(n.s.hasEditor("/other/notes.md"))
         assertTrue(n.s.hasEditor("/other/docs/notes.md"))

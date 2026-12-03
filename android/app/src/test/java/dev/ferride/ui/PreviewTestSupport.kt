@@ -26,7 +26,11 @@ internal fun SemanticsNodeInteraction.assertWhole(root: SemanticsNodeInteraction
     }
     if (text) {
         val layout = textLayout()
-        check(!layout.didOverflowWidth && !layout.didOverflowHeight) { "text is cut: ${layout.layoutInput.text}" }
+        check(!layout.didOverflowWidth && !layout.didOverflowHeight) {
+            "text is cut: ${layout.layoutInput.text} (size ${layout.size}, lines ${layout.lineCount}, " +
+                "overflow width ${layout.didOverflowWidth} height ${layout.didOverflowHeight}, " +
+                "natural width ${layout.multiParagraph.maxIntrinsicWidth}, bounds $b)"
+        }
         check((0 until layout.lineCount).none { layout.isLineEllipsized(it) }) { "text is ellipsized: ${layout.layoutInput.text}" }
     }
 }
