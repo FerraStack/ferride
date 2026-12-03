@@ -270,7 +270,7 @@ class UiAuditScreenshotTest {
         val tab = state.activeTab!!
         val original = tab.model!!.text()
         compose.runOnIdle {
-            val model = tab.model!!
+            val model = tab.model
             model.selection = Sel.caret(0)
             model.insert("// unsaved edit\n", true)
             state.onEditorChanged(tab, contentChanged = true)
@@ -293,8 +293,8 @@ class UiAuditScreenshotTest {
             state.openFile(tab.path, preview = false)
             val reopened = state.activeTab!!
             assertEquals(original, reopened.model!!.text())
-            reopened.model!!.selection = Sel.caret(0)
-            reopened.model!!.insert("// save this edit\n", true)
+            reopened.model.selection = Sel.caret(0)
+            reopened.model.insert("// save this edit\n", true)
             state.onEditorChanged(reopened, contentChanged = true)
             state.requestCloseTab(state.activeIndex)
         }
