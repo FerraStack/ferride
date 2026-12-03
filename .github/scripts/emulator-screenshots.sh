@@ -512,6 +512,11 @@ audit_find_focus_across_rotation() {
       if [ "$keyboard" = dismissed ]; then
         adb shell input keyevent 4 # the first Back hides the keyboard and keeps Find open
         wait_for_ime false
+        # The emulator has a hardware keyboard, and this run turned "show the IME with a hardware keyboard" on for the taps
+        # above: a key injected into a focused field would then raise the keyboard again (the platform does that, not the app).
+        # Turn it off for the dismissed phase so the keys typed below cannot, and what is asserted is what the app does: a
+        # keyboard dismissed with Back stays dismissed through both rotations.
+        adb shell settings put secure show_ime_with_hard_keyboard 0
       fi
       carried=0
       for rotation in 1 0; do
@@ -547,6 +552,7 @@ audit_find_focus_across_rotation() {
     done
     adb shell input keyevent 4 # with the keyboard already dismissed, Back closes Find
     expect_no_text "content-desc=\"$field\"" "Back closes Find after the rotation checks for $field"
+    adb shell settings put secure show_ime_with_hard_keyboard 1 # back to what the taps of the next field need
     alive "Find focus across rotation ($field)"
   done
 }
