@@ -609,7 +609,7 @@ class UiAuditTest {
         val state = WorkbenchState(backend, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
         state.start("src/main.rs")
         state.showView(SideView.Languages)
-        val language = state.activeTab!!.model!!.language
+        val language = state.activeTab!!.model!!.language!!
         assertEquals("rust", language)
         val spec = state.lsp.serverSpecFor(language)!!
         state.lsp.statuses[spec.key] = status
