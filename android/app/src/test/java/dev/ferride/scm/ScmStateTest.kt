@@ -4,7 +4,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ferride.core.ScmGroup
 import dev.ferride.workbench.FakeWorkspaceBackend
 import dev.ferride.workbench.InMemorySettingsStore
+import dev.ferride.workbench.SampleProject
 import dev.ferride.workbench.Settings
+import dev.ferride.workbench.TabKind
 import dev.ferride.workbench.WorkbenchState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +64,52 @@ class ScmStateTest {
 
         scm.discardAll()
         assertEquals("Discard All 3 Files", scm.confirm?.buttons?.single()?.first)
+    }
+
+    /** A workspace whose untracked `notes/todo.md` is open with its tab preview and docked preview. */
+    private fun withOpenUntrackedMarkdown(): WorkbenchState {
+        val s = WorkbenchState(
+            FakeWorkspaceBackend(SampleProject.files + mapOf("notes/todo.md" to "# Todo\n")),
+            CoroutineScope(Dispatchers.Unconfined),
+            Dispatchers.Unconfined,
+            settingsStore = settings,
+            scmProvider = FakeScmProvider(FakeScmRepo("/sample/sample")),
+        )
+        s.start(openFirst = null)
+        s.sideBarDocked = true
+        s.openFile("/sample/sample/notes/todo.md", preview = false)
+        s.openMarkdownPreview(toSide = true)
+        s.openMarkdownPreview(toSide = false)
+        assertEquals("/sample/sample/notes/todo.md", s.sidePreview)
+        assertTrue(s.tabs.any { it.kind == TabKind.MarkdownPreview })
+        return s
+    }
+
+    @Test
+    fun deletingAnUntrackedMarkdownSourceFromSourceControlClosesItsPreviews() {
+        val s = withOpenUntrackedMarkdown()
+        s.scm.discard(s.scm.unstaged.first { it.letter == "U" })
+        s.scm.confirm!!.buttons.single().second()
+        assertTrue("editor and preview tab are gone", s.tabs.none { it.path.endsWith("todo.md") })
+        assertNull("the docked preview is gone", s.sidePreview)
+    }
+
+    @Test
+    fun discardingAllChangesClosesThePreviewsOfTheDeletedUntrackedFiles() {
+        val s = withOpenUntrackedMarkdown()
+        s.scm.discardAll()
+        s.scm.confirm!!.buttons.single().second()
+        assertTrue(s.tabs.none { it.path.endsWith("todo.md") })
+        assertNull(s.sidePreview)
+    }
+
+    @Test
+    fun discardingTrackedChangesKeepsTheOpenPreview() {
+        val s = withOpenUntrackedMarkdown()
+        s.scm.discard(s.scm.unstaged.first { it.path == "README.md" })
+        s.scm.confirm!!.buttons.single().second()
+        assertEquals("/sample/sample/notes/todo.md", s.sidePreview)
+        assertTrue(s.tabs.any { it.path.endsWith("todo.md") })
     }
 
     @Test

@@ -296,13 +296,12 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
                             // Text after the image continues as a plain paragraph.
                             current = Some((BlockKind::Paragraph, line));
                         }
-                        Some((source, _, alt_start)) => {
-                            // Inert inline placeholder: the alt text, or the source when empty.
-                            if spans.len() <= alt_start {
-                                push_text(&mut spans, &style, &source, false);
-                            }
+                        // Inert inline placeholder: the source when the alt text is empty.
+                        Some((source, _, alt_start)) if spans.len() <= alt_start => {
+                            push_text(&mut spans, &style, &source, false);
                         }
-                        None => {}
+                        // Non-empty alt text already sits in `spans` as the placeholder.
+                        Some(_) | None => {}
                     }
                 }
                 _ => {}

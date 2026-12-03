@@ -108,6 +108,53 @@ class MarkdownPreviewTest {
     }
 
     @Test
+    fun replacingTheSourceEditorClosesTheDockedPreview() {
+        val s = state()
+        s.sideBarDocked = true
+        s.tabs[0].preview = true
+        s.commands.execute(CommandIds.MARKDOWN_PREVIEW_SIDE)
+        assertEquals(s.readme, s.sidePreview)
+        // A preview (italic) tab is replaced by the next file, without closeTab.
+        s.openFile("${s.backend.root}/src/main.rs", preview = true)
+        assertTrue("README's editor is gone", s.tabs.none { it.path == s.readme })
+        assertNull("its docked preview goes with it", s.sidePreview)
+    }
+
+    @Test
+    fun deselectingTheSourceTabKeepsTheDockedPreview() {
+        val s = state()
+        s.sideBarDocked = true
+        s.tabs[0].preview = false
+        s.commands.execute(CommandIds.MARKDOWN_PREVIEW_SIDE)
+        s.openFile("${s.backend.root}/src/main.rs", preview = false)
+        assertEquals("main.rs is active", "main.rs", s.activeTab!!.name)
+        assertEquals(s.readme, s.sidePreview)
+        s.selectTab(0)
+        assertEquals(s.readme, s.sidePreview)
+    }
+
+    @Test
+    fun openingAnotherWorkspaceClosesTheDockedPreview() {
+        val s = state()
+        s.sideBarDocked = true
+        s.commands.execute(CommandIds.MARKDOWN_PREVIEW_SIDE)
+        assertEquals(s.readme, s.sidePreview)
+        assertTrue(s.openWorkspace(FakeWorkspaceBackend()))
+        assertTrue(s.tabs.none { it.kind == TabKind.File && it.path == s.readme })
+        assertNull("no preview of the previous workspace's file", s.sidePreview)
+    }
+
+    @Test
+    fun deletingTheSourceFromTheExplorerClosesTheDockedPreview() {
+        val s = state()
+        s.sideBarDocked = true
+        s.commands.execute(CommandIds.MARKDOWN_PREVIEW_SIDE)
+        s.requestDelete(s.tree[s.backend.root]!!.first { it.path == s.readme })
+        s.confirmDelete()
+        assertNull(s.sidePreview)
+    }
+
+    @Test
     fun deletingTheSourceClosesItsPreviewTab() {
         val s = state()
         s.commands.execute(CommandIds.MARKDOWN_PREVIEW)

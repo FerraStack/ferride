@@ -470,6 +470,7 @@ class WorkbenchState(
         tabs.forEach { retire(it.model) }
         tabs.clear()
         activeIndex = -1
+        sidePreview = null
         tree.clear()
         expanded.clear()
         searchResult = null
@@ -824,18 +825,25 @@ class WorkbenchState(
         deleteRequest = null
         scope.launch {
             val r = withContext(io) { runCatching { backend.delete(node.path) } }
-            r.onFailure { message = it.message }.onSuccess {
-                for (i in tabs.indices.reversed()) {
-                    val t = tabs[i]
-                    val source = if (t.kind == TabKind.MarkdownPreview) previewSourcePath(t) else t.path
-                    if ((t.kind == TabKind.File || t.kind == TabKind.MarkdownPreview) && isUnder(source, node.path)) closeTab(i)
-                }
-                if (sidePreview?.let { isUnder(it, node.path) } == true) sidePreview = null
-                expanded.removeAll { it == node.path || it.startsWith("${node.path}/") }
-                tree.keys.filter { it == node.path || it.startsWith("${node.path}/") }.forEach { tree.remove(it) }
-                refreshDir(node.path.substringBeforeLast('/'))
-            }
+            r.onFailure { message = it.message }.onSuccess { pathRemoved(node.path) }
         }
+    }
+
+    /**
+     * A file or folder was deleted from inside the app (Explorer delete, or Source
+     * Control's Delete File / Discard All on untracked files): closes its editors and
+     * previews (tab and docked side pane) and drops it from the Explorer.
+     */
+    fun pathRemoved(path: String) {
+        for (i in tabs.indices.reversed()) {
+            val t = tabs[i]
+            val source = if (t.kind == TabKind.MarkdownPreview) previewSourcePath(t) else t.path
+            if ((t.kind == TabKind.File || t.kind == TabKind.MarkdownPreview) && isUnder(source, path)) closeTab(i)
+        }
+        if (sidePreview?.let { isUnder(it, path) } == true) sidePreview = null
+        expanded.removeAll { it == path || it.startsWith("$path/") }
+        tree.keys.filter { it == path || it.startsWith("$path/") }.forEach { tree.remove(it) }
+        refreshDir(path.substringBeforeLast('/'))
     }
 
     fun copyPath(node: FileNode, relative: Boolean) {
@@ -980,9 +988,12 @@ class WorkbenchState(
         lsp.dismissHover()
         val previewIndex = tabs.indexOfFirst { it.preview && !it.dirty }
         if (tab.preview && previewIndex >= 0) {
-            lsp.onTabClosed(tabs[previewIndex])
-            retire(tabs[previewIndex].model)
+            val replaced = tabs[previewIndex]
+            lsp.onTabClosed(replaced)
+            retire(replaced.model)
             tabs[previewIndex] = tab
+            // The replaced editor's docked preview goes with it, as in closeTab.
+            if (replaced.kind == TabKind.File && sidePreview == replaced.path) sidePreview = null
             activeIndex = previewIndex
         } else {
             tabs += tab

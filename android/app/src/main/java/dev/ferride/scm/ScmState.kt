@@ -196,11 +196,11 @@ class ScmState(
     }
 
     /** Runs [work] on the IO dispatcher, then refreshes; errors become messages. */
-    private fun gitOp(work: (ScmRepo) -> Unit) {
+    private fun gitOp(afterSuccess: () -> Unit = {}, work: (ScmRepo) -> Unit) {
         val r = repo ?: return
         scope.launch {
             val result = withContext(io) { runCatching { work(r) } }
-            result.onFailure { handleError(it) }
+            result.onFailure { handleError(it) }.onSuccess { afterSuccess() }
             refresh()
         }
     }
@@ -241,7 +241,11 @@ class ScmState(
             Confirm(
                 "Are you sure you want to DELETE $name?",
                 "This is IRREVERSIBLE!\nThis file will be FOREVER LOST if you proceed.",
-                listOf("Delete File" to { gitOp { it.discard(listOf(change.path)) } }),
+                listOf(
+                    "Delete File" to {
+                        gitOp(afterSuccess = { wb.pathRemoved("$root/${change.path}") }) { it.discard(listOf(change.path)) }
+                    },
+                ),
             )
         } else {
             Confirm(
@@ -255,10 +259,16 @@ class ScmState(
     fun discardAll() {
         val n = unstaged.size
         if (n == 0) return
+        // Discarding everything also deletes the untracked files; their editors and previews close.
+        val untracked = unstaged.filter { it.letter == "U" }.map { it.path }
         confirm = Confirm(
             "Are you sure you want to discard ALL changes in $n ${if (n == 1) "file" else "files"}?",
             "This is IRREVERSIBLE!\nYour current working set will be FOREVER LOST if you proceed.",
-            listOf("Discard All $n ${if (n == 1) "File" else "Files"}" to { gitOp { it.discardAll() } }),
+            listOf(
+                "Discard All $n ${if (n == 1) "File" else "Files"}" to {
+                    gitOp(afterSuccess = { untracked.forEach { wb.pathRemoved("$root/$it") } }) { it.discardAll() }
+                },
+            ),
         )
     }
 

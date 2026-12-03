@@ -13,6 +13,7 @@ import dev.ferride.workbench.InMemorySettingsStore
 import dev.ferride.workbench.SampleProject
 import dev.ferride.workbench.TabKind
 import dev.ferride.workbench.WorkbenchState
+import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -24,6 +25,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 
 /** Markdown preview composition: which document a preview tab shows, and the docked layout. */
 @RunWith(AndroidJUnit4::class)
@@ -164,5 +166,50 @@ class MarkdownPreviewUiTest {
         compose.waitForIdle()
         assertEquals(fullRows, view.visualRowCount)
         assertEquals("closing the side pane keeps the top source line", top, view.topVisibleLine)
+    }
+
+    @Test
+    fun togglingTheSidePreviewDuringAFlingKeepsTheTopSourceLineOnTheNextFrame() {
+        val long = (0 until 300).joinToString("\n") { "Line %03d ".format(it) + "word ".repeat(14).trim() }
+        val state = WorkbenchState(
+            FakeWorkspaceBackend(initialFiles = SampleProject.files + mapOf("W.md" to long)),
+            CoroutineScope(Dispatchers.Unconfined),
+            Dispatchers.Unconfined,
+            settingsStore = InMemorySettingsStore("""{ "editor.wordWrap": "on" }"""),
+        ).also { it.start("W.md") }
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.waitForIdle()
+        val view = state.editor as CodeEditorView
+        view.goToLine(100)
+        compose.waitForIdle()
+
+        // A fast downward fling, one animation frame in: still running at full-width pixels.
+        val start = view.topVisibleLine
+        view.startFling(0f, -9000f)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(32))
+        view.computeScroll()
+        assertTrue("the fling is running", view.isFlinging)
+        val top = view.topVisibleLine
+        assertTrue("the fling moved the view (top line $top from $start)", top > start)
+
+        state.openMarkdownPreview(toSide = true)
+        compose.waitForIdle()
+        assertEquals("opening the side pane keeps the top source line", top, view.topVisibleLine)
+
+        // The next frame must not write the fling's old-width pixel Y back.
+        ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+        view.computeScroll()
+        assertEquals("the next frame keeps the top source line (opened)", top, view.topVisibleLine)
+
+        view.startFling(0f, -9000f)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(32))
+        view.computeScroll()
+        val splitTop = view.topVisibleLine
+        state.openMarkdownPreview(toSide = true)
+        compose.waitForIdle()
+        assertEquals("closing the side pane keeps the top source line", splitTop, view.topVisibleLine)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+        view.computeScroll()
+        assertEquals("the next frame keeps the top source line (closed)", splitTop, view.topVisibleLine)
     }
 }

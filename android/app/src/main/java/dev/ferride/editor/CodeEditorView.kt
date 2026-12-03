@@ -229,6 +229,9 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             // A width change re-wraps every line: keep the same source position on top
             // instead of the old pixel offset, which would now mean a different row.
             val anchor = topAnchor()
+            // A fling in flight runs in the old width's pixels: its next frame would write
+            // that Y back over the restored anchor, so stop it where it is first.
+            if (anchor != null) scroller.forceFinished(true)
             wrap = null
             anchor?.let { restoreTopAnchor(it) }
         }
@@ -836,17 +839,25 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         }
 
         override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
-            val horizontal = abs(vx) > abs(vy) * 1.5f
-            val vertical = abs(vy) > abs(vx) * 1.5f
-            scroller.fling(
-                sx.roundToInt(), sy.roundToInt(),
-                if (vertical) 0 else -vx.roundToInt(), if (horizontal) 0 else -vy.roundToInt(),
-                0, maxScrollX.roundToInt(), 0, maxScrollY.roundToInt(),
-            )
-            postInvalidateOnAnimation()
+            startFling(vx, vy)
             return true
         }
     })
+
+    /** Starts a fling with the finger velocity [vx], [vy] (px/s), as the gesture detector does. */
+    internal fun startFling(vx: Float, vy: Float) {
+        val horizontal = abs(vx) > abs(vy) * 1.5f
+        val vertical = abs(vy) > abs(vx) * 1.5f
+        scroller.fling(
+            sx.roundToInt(), sy.roundToInt(),
+            if (vertical) 0 else -vx.roundToInt(), if (horizontal) 0 else -vy.roundToInt(),
+            0, maxScrollX.roundToInt(), 0, maxScrollY.roundToInt(),
+        )
+        postInvalidateOnAnimation()
+    }
+
+    /** Whether a fling is still running (tests). */
+    internal val isFlinging: Boolean get() = !scroller.isFinished
 
     private fun selectWordAt(e: MotionEvent) {
         val m = liveModel ?: return
