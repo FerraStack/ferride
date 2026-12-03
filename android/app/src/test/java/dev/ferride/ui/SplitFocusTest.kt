@@ -54,6 +54,11 @@ class SplitFocusTest {
         compose.waitForIdle()
     }
 
+    /** Where the keyboard and the focus request stand, for assertion messages. */
+    private fun focusState() = "active=${state.activeGroupIndex} editorFocused=${state.editorFocused} " +
+        "pending=${state.editorFocusPending} focus0=${editorOf(0).hasFocus()} focus1=${editorOf(1).hasFocus()} " +
+        "shown0=${editorOf(0).isShown} attached0=${editorOf(0).isAttachedToWindow}"
+
     private fun textOf(name: String) =
         state.allTabs.first { it.name == name }.model!!.text()
 
@@ -74,8 +79,8 @@ class SplitFocusTest {
         // Ctrl+1: the first group (README.md) takes the keyboard.
         assertTrue(state.commands.execute(CommandIds.FOCUS_FIRST_GROUP))
         compose.waitForIdle()
-        assertTrue(editorOf(0).hasFocus())
-        assertFalse(editorOf(1).hasFocus())
+        assertTrue(focusState(), editorOf(0).hasFocus())
+        assertFalse(focusState(), editorOf(1).hasFocus())
         type("Z")
         assertEquals("Z$readme", textOf("README.md"))
         assertEquals("the other group's file is untouched", app, textOf("app.ts"))
@@ -84,7 +89,7 @@ class SplitFocusTest {
         // Ctrl+2: the second group (app.ts).
         assertTrue(state.commands.execute(CommandIds.FOCUS_SECOND_GROUP))
         compose.waitForIdle()
-        assertTrue(editorOf(1).hasFocus())
+        assertTrue(focusState(), editorOf(1).hasFocus())
         type("Q")
         assertEquals("Q$app", textOf("app.ts"))
         assertEquals("Z$readme", textOf("README.md"))
@@ -93,8 +98,8 @@ class SplitFocusTest {
         state.selectTab(state.groups[0].tabs.indexOfFirst { it.name == "main.rs" }, state.groups[0])
         compose.waitForIdle()
         assertEquals(0, state.activeGroupIndex)
-        assertTrue(editorOf(0).hasFocus())
-        assertFalse(editorOf(1).hasFocus())
+        assertTrue(focusState(), editorOf(0).hasFocus())
+        assertFalse(focusState(), editorOf(1).hasFocus())
         type("T")
         assertEquals("T$main", textOf("main.rs"))
         assertEquals("Q$app", textOf("app.ts"))

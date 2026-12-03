@@ -118,7 +118,7 @@ class SplitViewsTest {
         val ic = left.onCreateInputConnection(EditorInfo())
         // One character before the left caret goes ("li|ne 2" loses the "i").
         assertTrue(ic.deleteSurroundingText(1, 0))
-        assertEquals("lne 2 of the shared document", model.text().substring(lineTwo - 1).lineSequence().first())
+        assertEquals("lne 2 of the shared document", model.text().substring(lineTwo - 2).lineSequence().first())
         // The right view takes the selection back through its own connection.
         tap(right, lineSix - 1)
         val icRight = right.onCreateInputConnection(EditorInfo())
