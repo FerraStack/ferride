@@ -40,6 +40,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -132,7 +135,10 @@ fun SourceControlView(state: WorkbenchState) {
     val c = LocalWorkbenchColors.current
     Column(Modifier.fillMaxSize()) {
         val op = scm.operation
-        if (op != null) {
+        if (op == null && scm.mode == ScmMode.Loading) {
+            // Opening the repository: show activity instead of an empty side bar.
+            LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = c.focusBorder, trackColor = Color.Transparent)
+        } else if (op != null) {
             val total = op.total
             if (total != null && total > 0) {
                 LinearProgressIndicator(
@@ -331,7 +337,12 @@ private fun LazyListScope.group(
     item(key = "h:$key") {
         val c = LocalWorkbenchColors.current
         Row(
-            Modifier.fillMaxWidth().height(30.dp).clickable(onClickLabel = title, onClick = toggle).padding(start = 4.dp, end = 6.dp),
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 30.dp)
+                .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
+                .clickable(onClickLabel = title, onClick = toggle)
+                .padding(start = 4.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -365,11 +376,11 @@ private fun ChangeRow(change: ScmChange, actions: @Composable (ScmChange) -> Uni
     val dir = change.path.substringBeforeLast('/', "")
     val color = c.gitDecoration(change)
     Row(
-        Modifier.fillMaxWidth().height(30.dp).clickable(onClickLabel = "Open ${change.path}") { onRow(change) }
+        Modifier.fillMaxWidth().heightIn(min = 30.dp).clickable(onClickLabel = "Open ${change.path}") { onRow(change) }
             .padding(start = 22.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FileIcon(name)
+        FileIcon(name, background = c.sideBarSurface())
         Spacer(Modifier.width(4.dp))
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -392,7 +403,23 @@ private fun ChangeRow(change: ScmChange, actions: @Composable (ScmChange) -> Uni
             color = color,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.width(18.dp).padding(start = 6.dp),
+            modifier = Modifier
+                .width(18.dp)
+                .padding(start = 6.dp)
+                // The colour and a bare letter are the only status cue: spell it out.
+                .semantics { contentDescription = changeStatusName(change.letter) },
         )
     }
+}
+
+/** The word for the one-letter git status shown on a change row. */
+internal fun changeStatusName(letter: String): String = when (letter) {
+    "M" -> "Modified"
+    "A" -> "Added"
+    "D" -> "Deleted"
+    "U" -> "Untracked"
+    "R" -> "Renamed"
+    "C" -> "Copied"
+    "!" -> "Conflict"
+    else -> letter
 }

@@ -1178,7 +1178,11 @@ class WorkbenchState(
             r.onSuccess {
                 searchResult = it
                 searchError = null
-            }.onFailure { searchError = it.message }
+            }.onFailure {
+                // A rejected query (a bad regex) must not leave the previous query's matches under its error.
+                searchResult = null
+                searchError = it.message ?: "Search failed"
+            }
         }
     }
 
@@ -1342,8 +1346,41 @@ class WorkbenchState(
 
     // ----- keybindings -------------------------------------------------------
 
+    /**
+     * Whether the activity hands [event] to [onKeyEvent] before the focused view sees it: chords (Ctrl/Alt,
+     * Escape, F-keys), and the completion list's keys while it is showing. An open context menu is modal and
+     * takes every key, including printable ones, so the editor behind it (which may hold native focus after a
+     * touch gesture) never sees them; only system keys such as Back and the volume keys pass through.
+     */
+    fun routesToKeybindings(event: KeyEvent): Boolean {
+        if (contextMenu != null) return !event.isSystem
+        val chord = event.isCtrlPressed || event.isAltPressed || event.keyCode == KeyEvent.KEYCODE_ESCAPE ||
+            event.keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12
+        val completionKey = !paletteOpen && lsp.completionPopup != null && event.keyCode in COMPLETION_KEYS
+        return chord || completionKey
+    }
+
+    /** The activity's whole key path: keybindings and the modal menu first, the focused view otherwise. */
+    fun dispatchKey(event: KeyEvent): Boolean = routesToKeybindings(event) && onKeyEvent(event)
+
     /** Global keybinding dispatch for hardware keyboards. */
     fun onKeyEvent(event: KeyEvent): Boolean {
+        // The context menu is modal: it owns the keyboard, and no key reaches the workbench behind it.
+        contextMenu?.let { menu ->
+            // Only the plain key does what the menu says (Shift+Tab is the one modified key, going backwards). A chord such
+            // as Ctrl+Enter or Alt+Tab is swallowed like any other key: it neither moves nor activates a row.
+            val modified = event.isCtrlPressed || event.isAltPressed || event.isMetaPressed
+            val plain = !modified && !event.isShiftPressed
+            if (event.action == KeyEvent.ACTION_DOWN && !modified) when (event.keyCode) {
+                KeyEvent.KEYCODE_ESCAPE -> contextMenu = null
+                KeyEvent.KEYCODE_TAB -> menu.move(if (event.isShiftPressed) -1 else 1)
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (plain) menu.move(1)
+                KeyEvent.KEYCODE_DPAD_UP -> if (plain) menu.move(-1)
+                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER ->
+                    if (plain && event.repeatCount == 0) menu.activeItem()?.let { contextMenu = null; it.onClick() }
+            }
+            return true
+        }
         if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && event.action == KeyEvent.ACTION_DOWN &&
             (paletteOpen || lsp.hoverPopup != null || lsp.completionPopup != null || find.visible || (sideBarVisible && !sideBarDocked))
         ) {
@@ -1667,6 +1704,13 @@ class WorkbenchState(
         private const val MAX_RECENT = 5
         private const val DEFAULT_TERMINAL_ROWS = 24
         private const val DEFAULT_TERMINAL_COLS = 80
+        private val COMPLETION_KEYS = intArrayOf(
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_TAB,
+        )
     }
 }
 

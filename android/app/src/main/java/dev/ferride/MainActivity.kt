@@ -3,6 +3,7 @@ package dev.ferride
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -10,6 +11,7 @@ import android.provider.DocumentsContract
 import android.provider.Settings as AndroidSettings
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,26 +24,29 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
 import dev.ferride.core.WorkspaceKind
 import dev.ferride.host.FerruxConnector
-import dev.ferride.storage.SafDocumentTree
-import dev.ferride.storage.StoragePaths
 import dev.ferride.scm.KeystoreCredentialStore
 import dev.ferride.scm.RustScmProvider
+import dev.ferride.storage.SafDocumentTree
+import dev.ferride.storage.StoragePaths
 import dev.ferride.theme.VsCodeTheme
 import dev.ferride.ui.FerrideWorkbench
+import dev.ferride.ui.paintColdStartWindow
+import dev.ferride.ui.workbenchChrome
+import dev.ferride.workbench.RecentFolder
 import dev.ferride.workbench.RustLspLauncher
 import dev.ferride.workbench.RustTerminalLauncher
 import dev.ferride.workbench.RustWorkspaceBackend
 import dev.ferride.workbench.SampleProject
-import dev.ferride.workbench.RecentFolder
 import dev.ferride.workbench.SettingsStore
+import dev.ferride.ui.routeKeyEvent
 import dev.ferride.workbench.WorkbenchState
 import dev.ferride.workbench.WorkspaceBackend
 import dev.ferride.workbench.WorkspaceHost
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import java.io.File
 
 class FerrideViewModel(app: Application) : AndroidViewModel(app) {
     // Load libferride_ffi via TerminalNative before any UniFFI/native object initializes.
@@ -206,8 +211,16 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
+        // Seed the saved theme before Compose instead of painting a default-theme frame first.
+        vm.state.systemDark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+            Configuration.UI_MODE_NIGHT_YES
+        val chrome = workbenchChrome(vm.state.colors.activityBarBackground)
+        paintColdStartWindow(window, chrome)
         lifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) = vm.onForeground(true)
@@ -242,22 +255,6 @@ class MainActivity : ComponentActivity() {
     }
 
     /** VS Code keybindings for hardware keyboards go through the command registry first. */
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val chord = event.isCtrlPressed || event.isAltPressed || event.keyCode == KeyEvent.KEYCODE_ESCAPE ||
-            event.keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12
-        val completionKey = !vm.state.paletteOpen && vm.state.lsp.completionPopup != null &&
-            event.keyCode in COMPLETION_KEYS
-        if ((chord || completionKey) && vm.state.onKeyEvent(event)) return true
-        return super.dispatchKeyEvent(event)
-    }
-
-    companion object {
-        private val COMPLETION_KEYS = intArrayOf(
-            KeyEvent.KEYCODE_DPAD_UP,
-            KeyEvent.KEYCODE_DPAD_DOWN,
-            KeyEvent.KEYCODE_ENTER,
-            KeyEvent.KEYCODE_NUMPAD_ENTER,
-            KeyEvent.KEYCODE_TAB,
-        )
-    }
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        routeKeyEvent(vm.state, event) { super.dispatchKeyEvent(event) }
 }

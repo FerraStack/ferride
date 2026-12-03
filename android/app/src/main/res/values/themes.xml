@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Android chooses the starting window before the app can read its saved workbench theme. -->
     <style name="Theme.Ferride" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#1F1F1F</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

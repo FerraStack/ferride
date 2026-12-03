@@ -37,7 +37,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -72,6 +78,9 @@ data class SettingDef(
     val control: SettingControl,
     val commonlyUsed: Boolean = false,
 )
+
+private const val SYSTEM_COLOR_THEME = "Automatic (System)"
+private const val NO_COLOR_THEME_OVERRIDE = "System Default (No Override)"
 
 fun settingDefs(themeNames: List<String>): List<SettingDef> = listOf(
     SettingDef(
@@ -136,7 +145,20 @@ fun settingDefs(themeNames: List<String>): List<SettingDef> = listOf(
     SettingDef(
         Settings.WORKBENCH_COLOR_THEME, SettingGroup.Workbench, "Workbench", "Color Theme",
         "Specifies the color theme used in the workbench when the system scheme isn't followed.",
-        SettingControl.Choice(themeNames, { it.colorTheme.ifEmpty { themeNames.first() } }, { s, v -> s.copy(colorTheme = v, autoDetectColorScheme = false) }),
+        SettingControl.Choice(
+            listOf(SYSTEM_COLOR_THEME) + themeNames,
+            {
+                when {
+                    it.autoDetectColorScheme -> SYSTEM_COLOR_THEME
+                    it.colorTheme in themeNames -> it.colorTheme
+                    else -> NO_COLOR_THEME_OVERRIDE
+                }
+            },
+            { s, v ->
+                if (v == SYSTEM_COLOR_THEME) s.copy(autoDetectColorScheme = true)
+                else s.copy(colorTheme = v, autoDetectColorScheme = false)
+            },
+        ),
         commonlyUsed = true,
     ),
     SettingDef(
@@ -200,7 +222,7 @@ fun SettingsEditor(state: WorkbenchState, modifier: Modifier = Modifier) {
                     singleLine = true,
                     textStyle = TextStyle(color = c.inputForeground, fontSize = 13.sp),
                     cursorBrush = SolidColor(c.editorCursor),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search settings" },
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -260,7 +282,13 @@ private fun SettingRow(state: WorkbenchState, def: SettingDef) {
         Spacer(Modifier.height(4.dp))
         when (val ctl = def.control) {
             is SettingControl.Bool -> Row(
-                Modifier.clickable { state.updateSettings { ctl.set(it, !ctl.get(it)) } }.padding(vertical = 2.dp),
+                // One toggleable row: TalkBack reads "checked / not checked" (the box used to speak only
+                // when ticked) and the whole description is the touch target.
+                Modifier.toggleable(
+                    value = ctl.get(s),
+                    role = Role.Checkbox,
+                    onValueChange = { state.updateSettings { cur -> ctl.set(cur, !ctl.get(cur)) } },
+                ).padding(vertical = 2.dp),
                 verticalAlignment = Alignment.Top,
             ) {
                 Checkbox(ctl.get(s))
@@ -270,7 +298,7 @@ private fun SettingRow(state: WorkbenchState, def: SettingDef) {
             is SettingControl.Number -> {
                 Text(def.description, color = c.descriptionForeground, fontSize = 13.sp)
                 Spacer(Modifier.height(4.dp))
-                NumberField(ctl.get(s)) { v -> state.updateSettings { ctl.set(it, v.coerceIn(ctl.range)) } }
+                NumberField(ctl.get(s), ctl.range, def.title) { v -> state.updateSettings { ctl.set(it, v) } }
             }
             is SettingControl.Choice -> {
                 Text(def.description, color = c.descriptionForeground, fontSize = 13.sp)
@@ -290,16 +318,21 @@ private fun Checkbox(checked: Boolean) {
             .border(1.dp, if (checked) c.buttonBackground else c.inputBorder, RoundedCornerShape(3.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        if (checked) Icon(Icons.Default.Check, "Checked", tint = c.buttonForeground, modifier = Modifier.size(14.dp))
+        if (checked) Icon(Icons.Default.Check, null, tint = c.buttonForeground, modifier = Modifier.size(14.dp))
     }
 }
 
+/**
+ * A number box. The setting is applied while typing, but only for values inside [range]: a half-typed
+ * "1" on the way to "14" is not a valid font size, and it used to be clamped to 6 at once, which reset
+ * the box and made it impossible to type a two-digit value. Leaving the box restores the saved value.
+ */
 @Composable
-private fun NumberField(value: Int, onChange: (Int) -> Unit) {
+private fun NumberField(value: Int, range: IntRange, label: String, onChange: (Int) -> Unit) {
     val c = LocalWorkbenchColors.current
     var text by remember(value) { mutableStateOf(value.toString()) }
     Box(
-        Modifier.width(72.dp).height(28.dp)
+        Modifier.width(72.dp).heightIn(min = 28.dp)
             .background(c.inputBackground, RoundedCornerShape(2.dp))
             .border(1.dp, c.inputBorder, RoundedCornerShape(2.dp))
             .padding(horizontal = 8.dp),
@@ -309,15 +342,21 @@ private fun NumberField(value: Int, onChange: (Int) -> Unit) {
             value = text,
             onValueChange = { t ->
                 text = t.filter(Char::isDigit).take(3)
-                text.toIntOrNull()?.let(onChange)
+                acceptedNumber(text, range)?.let(onChange)
             },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             textStyle = TextStyle(color = c.inputForeground, fontSize = 13.sp),
             cursorBrush = SolidColor(c.editorCursor),
+            modifier = Modifier
+                .semantics { contentDescription = label }
+                .onFocusChanged { if (!it.isFocused) text = value.toString() },
         )
     }
 }
+
+/** The number [text] stands for when it is a valid setting value in [range], else `null` (keep typing). */
+internal fun acceptedNumber(text: String, range: IntRange): Int? = text.toIntOrNull()?.takeIf { it in range }
 
 @Composable
 private fun Dropdown(value: String, options: List<String>, onSelect: (String) -> Unit) {
@@ -325,11 +364,12 @@ private fun Dropdown(value: String, options: List<String>, onSelect: (String) ->
     var open by remember { mutableStateOf(false) }
     Box {
         Row(
-            Modifier.widthIn(min = 160.dp).height(28.dp)
+            // Grows with its content: "System Default (No Override)" wraps at a narrow width or a large font.
+            Modifier.widthIn(min = 160.dp).heightIn(min = 28.dp)
                 .background(c.inputBackground, RoundedCornerShape(2.dp))
                 .border(1.dp, c.inputBorder, RoundedCornerShape(2.dp))
-                .clickable { open = true }
-                .padding(start = 8.dp, end = 4.dp),
+                .clickable(role = Role.DropdownList) { open = true }
+                .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(value, color = c.inputForeground, fontSize = 13.sp, modifier = Modifier.weight(1f, fill = false))
