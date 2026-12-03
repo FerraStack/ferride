@@ -1377,9 +1377,9 @@ class SnippetCompletionTest {
         val dir = temp.newFolder("snippets")
         val foreign = File(dir, "rust.json.tmp").apply { writeText("another import's bytes") }
         val names = ArrayList<String>()
-        val write = userSnippetWriter(dir) { d, language ->
+        val write = userSnippetWriter(dir, createTemp = { d, language ->
             File.createTempFile(".install-$language-", ".tmp", d).also { names += it.name }
-        }
+        })
         repeat(5) { write("rust", if (it % 2 == 0) helloFile else secondFile) }
         assertEquals("no two writes shared a name", names.size, names.toSet().size)
         assertEquals("the old fixed name is not used", "another import's bytes", foreign.readText())
