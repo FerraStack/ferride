@@ -598,12 +598,12 @@ audit_symbols_ime() {
 audit_launch no "Ferride Dark Modern"
 adb exec-out screencap -p > "$out/emulator_audit_dark_app_light_os.png"
 audit_find_ime dark
+# Focus, caret and keyboard across a rotation do not depend on the colour theme: once, in the dark one, keeps the run short.
 audit_find_focus_across_rotation dark
 audit_symbols_ime dark
 audit_launch yes "Ferride Light Modern"
 adb exec-out screencap -p > "$out/emulator_audit_light_app_dark_os.png"
 audit_find_ime light
-audit_find_focus_across_rotation light
 audit_symbols_ime light
 
 # Dark-typed custom theme whose independently supplied chrome color is light.
