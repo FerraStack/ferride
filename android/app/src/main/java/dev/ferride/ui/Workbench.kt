@@ -122,6 +122,8 @@ fun FerrideWorkbench(
                     if (state.sideBarDocked) state.sideBarVisible = true
                 }
                 val panelHeight = if (widthClass == WidthClass.Expanded) 220.dp else maxHeight * 0.38f
+                // Measured here: the inner Box below is a different layout scope and cannot read this one's maxWidth.
+                val drawerWidth = minOf(360.dp, maxWidth * 0.85f)
                 val showSymbols = state.settings.extraKeys && state.activeModel != null &&
                     widthClass != WidthClass.Expanded && (keyboardUp || !hasHardwareKeyboard)
 
@@ -161,7 +163,7 @@ fun FerrideWorkbench(
                         SideBar(
                             state,
                             // Opaque base: a translucent side bar must not show the dimmed editor through the drawer.
-                            Modifier.safeDrawingPadding().fillMaxHeight().width(minOf(360.dp, maxWidth * 0.85f)).background(chrome),
+                            Modifier.safeDrawingPadding().fillMaxHeight().width(drawerWidth).background(chrome),
                         )
                         BackHandler { state.sideBarVisible = false }
                     }
@@ -221,7 +223,9 @@ fun FerrideWorkbench(
                         delay(4000)
                         if (state.message == msg) state.message = null
                     }
-                    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 80.dp), contentAlignment = Alignment.BottomCenter) {
+                    // Not drawn while a context menu is open: the menu is modal, so the toast neither takes the outside
+                    // tap nor is announced behind it. The timer above keeps running.
+                    if (state.contextMenu == null) Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 80.dp), contentAlignment = Alignment.BottomCenter) {
                         Text(
                             msg,
                             color = colors.inputForeground,

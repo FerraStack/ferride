@@ -94,10 +94,11 @@ class WorkbenchTest {
 
     /**
      * With a completion list showing, Tab / arrows / Enter belong to the open menu, not to the list behind it: the
-     * activity must not route them to the keybinding guard (which swallows them) while a menu is open.
+     * menu takes every key (the activity routes them all to [WorkbenchState.onKeyEvent]), the list is untouched,
+     * and once the menu is gone the list owns its keys again.
      */
     @Test
-    fun contextMenuOwnsTheNavigationKeysOverAPendingCompletion() {
+    fun contextMenuOwnsEveryKeyOverAPendingCompletion() {
         val s = state()
         s.start("src/main.rs")
         val tabs = s.tabs.size
@@ -114,21 +115,77 @@ class WorkbenchTest {
 
         s.openExplorerMenu(FileNode(s.backend.name, s.backend.root, "", true, false), 40f, 40f)
         assertNotNull(s.contextMenu)
-        for (code in navigation) {
-            assertFalse("key $code reaches the menu's focused rows", s.routesToKeybindings(key(code, 0)))
+        for (code in listOf(KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) {
+            assertTrue("key $code is the menu's", s.dispatchKey(key(code, 0)))
         }
-        // Chords and Escape still stop at the menu: Ctrl+W leaves the tab open, Escape closes only the menu.
-        val ctrlW = key(KeyEvent.KEYCODE_W, KeyEvent.META_CTRL_ON)
-        assertTrue(s.routesToKeybindings(ctrlW))
-        assertTrue(s.onKeyEvent(ctrlW))
+        assertNotNull("navigation keeps the menu open", s.contextMenu)
+        assertEquals("the completion list was not driven by the menu's keys", 0, s.lsp.completionPopup!!.selectedIndex)
+        // Chords and Escape stop at the menu too: Ctrl+W leaves the tab open, Escape closes only the menu.
+        s.openExplorerMenu(FileNode(s.backend.name, s.backend.root, "", true, false), 40f, 40f)
+        assertTrue(s.dispatchKey(key(KeyEvent.KEYCODE_W, KeyEvent.META_CTRL_ON)))
         assertEquals(tabs, s.tabs.size)
-        assertTrue(s.routesToKeybindings(key(KeyEvent.KEYCODE_ESCAPE, 0)))
-        assertTrue(s.onKeyEvent(key(KeyEvent.KEYCODE_ESCAPE, 0)))
+        assertTrue(s.dispatchKey(key(KeyEvent.KEYCODE_ESCAPE, 0)))
         assertNull(s.contextMenu)
         assertNotNull("the completion list is untouched", s.lsp.completionPopup)
 
         // With the menu gone the list owns its keys again.
         for (code in navigation) assertTrue(s.routesToKeybindings(key(code, 0)))
+    }
+
+    /** UI-026 through the activity's own key path: nothing, printable keys included, reaches the editor behind a menu. */
+    @Test
+    fun contextMenuKeyboardMovesActivatesAndSwallowsEverythingElse() {
+        val s = state()
+        s.start("src/main.rs")
+        val text = s.activeModel!!.text()
+        val picked = mutableListOf<String>()
+        fun open() {
+            s.contextMenu = ContextMenuRequest(
+                0f, 0f,
+                listOf(
+                    ContextMenuItem("New File…") { picked += "New File…" },
+                    ContextMenuItem("Rename…", enabled = false) { picked += "Rename…" },
+                    ContextMenuItem("Delete") { picked += "Delete" },
+                ),
+            )
+        }
+        open()
+        val menu = s.contextMenu!!
+        assertEquals("the first enabled row is highlighted on open", 0, menu.active)
+        fun press(code: Int, meta: Int = 0) = assertTrue("key $code is consumed", s.dispatchKey(key(code, meta)))
+
+        press(KeyEvent.KEYCODE_TAB); assertEquals(2, menu.active)
+        press(KeyEvent.KEYCODE_TAB); assertEquals(0, menu.active)
+        press(KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON); assertEquals(2, menu.active)
+        press(KeyEvent.KEYCODE_DPAD_UP); assertEquals(0, menu.active)
+        press(KeyEvent.KEYCODE_DPAD_DOWN); assertEquals(2, menu.active)
+        // Left/Right and printable keys are swallowed without moving or editing anything.
+        press(KeyEvent.KEYCODE_DPAD_LEFT); press(KeyEvent.KEYCODE_DPAD_RIGHT); press(KeyEvent.KEYCODE_A); press(KeyEvent.KEYCODE_SPACE)
+        assertEquals(2, menu.active)
+        assertEquals("the editor behind the menu is untouched", text, s.activeModel!!.text())
+        // Key-up and auto-repeat do not activate.
+        assertTrue(s.dispatchKey(KeyEvent(0, 0, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0, 0)))
+        assertTrue(s.dispatchKey(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 1, 0)))
+        assertNotNull(s.contextMenu)
+        assertTrue(picked.isEmpty())
+        // System keys keep working (Back is the menu's own dismissal).
+        assertFalse(s.dispatchKey(key(KeyEvent.KEYCODE_BACK, 0)))
+        assertFalse(s.dispatchKey(key(KeyEvent.KEYCODE_VOLUME_UP, 0)))
+
+        press(KeyEvent.KEYCODE_ENTER)
+        assertEquals(listOf("Delete"), picked)
+        assertNull("activating a row closes the menu", s.contextMenu)
+
+        // A menu whose rows are all disabled swallows Enter without activating anything.
+        s.contextMenu = ContextMenuRequest(0f, 0f, listOf(ContextMenuItem("Rename…", enabled = false) { picked += "Rename…" }))
+        assertEquals(-1, s.contextMenu!!.active)
+        press(KeyEvent.KEYCODE_TAB); press(KeyEvent.KEYCODE_ENTER)
+        assertEquals(listOf("Delete"), picked)
+        assertNotNull(s.contextMenu)
+        // With the menu gone a printable key is the focused view's again.
+        press(KeyEvent.KEYCODE_ESCAPE)
+        assertNull(s.contextMenu)
+        assertFalse(s.dispatchKey(key(KeyEvent.KEYCODE_A, 0)))
     }
 
     @Test

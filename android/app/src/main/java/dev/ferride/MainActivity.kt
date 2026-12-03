@@ -255,7 +255,7 @@ class MainActivity : ComponentActivity() {
 
     /** VS Code keybindings for hardware keyboards go through the command registry first. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (vm.state.routesToKeybindings(event) && vm.state.onKeyEvent(event)) return true
+        if (vm.state.dispatchKey(event)) return true
         return super.dispatchKeyEvent(event)
     }
 }

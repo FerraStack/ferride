@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
@@ -71,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ferride.core.FerruxStatus
@@ -423,26 +425,28 @@ private fun SearchView(state: WorkbenchState) {
                         Row(Modifier.fillMaxWidth().height(26.dp), verticalAlignment = Alignment.CenterVertically) {
                             FileIcon(rel.substringAfterLast('/'), background = c.sideBarSurface())
                             Spacer(Modifier.width(4.dp))
-                            // The name and the folder path share the row (half each at most), so a long name can't squeeze the
-                            // path to nothing; both are ellipsized and the count badge keeps the end of the row.
-                            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            // The name and the folder path share the row: when both fit they keep their natural width, and
+                            // otherwise the shorter one keeps what it needs and the longer one gets the rest (never less than
+                            // half), so an empty or short folder gives its width back to the file name. Both are ellipsized
+                            // and the count badge keeps the end of the row.
+                            val folder = rel.substringBeforeLast('/', "")
+                            NameAndFolder(Modifier.weight(1f)) {
                                 Text(
                                     rel.substringAfterLast('/'),
                                     color = c.sideBarForeground,
                                     fontSize = 13.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
                                 )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    rel.substringBeforeLast('/', ""),
-                                    color = c.descriptionForeground,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
+                                if (folder.isNotEmpty()) {
+                                    Text(
+                                        folder,
+                                        color = c.descriptionForeground,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                             CountBadge(hits.size)
                         }
@@ -604,4 +608,39 @@ internal fun searchSummary(hits: Int, files: Int, truncated: Boolean): String {
     val results = if (hits == 1) "1 result" else "$hits results"
     val inFiles = if (files == 1) "1 file" else "$files files"
     return "$results in $inFiles" + if (truncated) " (truncated)" else ""
+}
+
+/**
+ * A file name followed by its (optional) folder on one line. Natural widths when both fit; otherwise the
+ * shorter keeps what it needs and the longer takes the rest, down to half of the line. A single child (no
+ * folder) may use the whole line.
+ */
+@Composable
+private fun NameAndFolder(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Layout(content = content, modifier = modifier) { measurables, constraints ->
+        val gap = 6.dp.roundToPx()
+        val name = measurables.first()
+        val folder = measurables.getOrNull(1)
+        val room = constraints.maxWidth
+        val nameWant = name.maxIntrinsicWidth(Int.MAX_VALUE)
+        val folderWant = folder?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0
+        val avail = if (folder != null) (room - gap).coerceAtLeast(0) else room
+        val half = avail / 2
+        val nameWidth = when {
+            folder == null -> minOf(nameWant, avail)
+            nameWant + folderWant <= avail -> nameWant
+            nameWant <= half -> nameWant
+            folderWant <= half -> avail - folderWant
+            else -> avail - half
+        }
+        val folderWidth = if (folder == null) 0 else minOf(folderWant, avail - nameWidth)
+        val namePlaceable = name.measure(Constraints(maxWidth = nameWidth))
+        val folderPlaceable = folder?.measure(Constraints(maxWidth = folderWidth))
+        val height = maxOf(namePlaceable.height, folderPlaceable?.height ?: 0)
+        val width = namePlaceable.width + (folderPlaceable?.let { gap + it.width } ?: 0)
+        layout(width, height) {
+            namePlaceable.placeRelative(0, (height - namePlaceable.height) / 2)
+            folderPlaceable?.placeRelative(namePlaceable.width + gap, (height - folderPlaceable.height) / 2)
+        }
+    }
 }

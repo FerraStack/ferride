@@ -504,6 +504,11 @@ class LspManager(
         completionPopup = popup
     }
 
+    /** Test seam: shows a hover card without a language server behind it. */
+    internal fun showHoverForTest(popup: HoverPopupState) {
+        hoverPopup = popup
+    }
+
     fun dismissCompletion() {
         completionGen++
         completionCancel?.cancel()

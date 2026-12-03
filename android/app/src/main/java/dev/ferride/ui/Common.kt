@@ -85,11 +85,14 @@ internal fun WorkbenchColors.editorSurface(): Color = editorBackground.composite
 internal fun WorkbenchColors.editorContentSurface(): Color = editorBackground.compositeOver(editorSurface())
 
 /**
- * The quick input (command palette) panel is painted on its own opaque base (the root chrome), so what the
- * badge sits on never depends on the surface under the overlay (a docked side bar, a tab strip): base, then the
- * panel coat, then each row's own coat. The scrim is drawn before the panel and does not reach it.
+ * The quick input (command palette) panel is painted on an opaque base, the editor surface, so what its text and
+ * badges sit on never depends on the surface under the overlay (a docked side bar, a tab strip) and an editor-matched
+ * ink stays readable under a translucent quick input colour. Base, then the panel coat, then each row's own coat.
+ * The scrim is drawn before the panel and does not reach it.
  */
-internal fun WorkbenchColors.palettePanelSurface(): Color = quickInputBackground.compositeOver(chromeSurface())
+internal fun WorkbenchColors.paletteBaseSurface(): Color = editorSurface()
+
+internal fun WorkbenchColors.palettePanelSurface(): Color = quickInputBackground.compositeOver(paletteBaseSurface())
 
 internal fun WorkbenchColors.paletteRowSurface(selected: Boolean): Color =
     (if (selected) listActiveSelectionBackground else quickInputBackground).compositeOver(palettePanelSurface())
@@ -98,11 +101,14 @@ internal fun WorkbenchColors.paletteRowSurface(selected: Boolean): Color =
 internal const val BADGE_MIN_CONTRAST = 4.5f
 
 /** Keep the file-type hue when it meets [BADGE_MIN_CONTRAST] on this (already composited) surface; otherwise move it toward black or white. */
-internal fun badgeColorOn(color: Color, background: Color): Color {
+internal fun badgeColorOn(color: Color, background: Color): Color = readableOn(color, background, BADGE_MIN_CONTRAST)
+
+/** [color] when it reaches [minContrast] on [background] (already composited), else the nearest step toward black or white that does. */
+internal fun readableOn(color: Color, background: Color, minContrast: Float = BADGE_MIN_CONTRAST): Color {
     val surface = background.compositeOver(Color.Black).luminance() + 0.05f
     fun passes(candidate: Color): Boolean {
-        val ink = candidate.luminance() + 0.05f
-        return maxOf(ink, surface) / minOf(ink, surface) >= BADGE_MIN_CONTRAST
+        val ink = candidate.compositeOver(background).compositeOver(Color.Black).luminance() + 0.05f
+        return maxOf(ink, surface) / minOf(ink, surface) >= minContrast
     }
     if (passes(color)) return color
     val endpoint = if (surface / 0.05f >= 1.05f / surface) Color.Black else Color.White

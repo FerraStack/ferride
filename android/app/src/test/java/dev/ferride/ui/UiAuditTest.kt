@@ -1,6 +1,7 @@
 package dev.ferride.ui
 
 import android.content.res.Configuration
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +24,9 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onRoot
@@ -67,6 +71,7 @@ import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.theme.LightModern
 import dev.ferride.theme.VsCodeTheme
 import dev.ferride.workbench.FakeWorkspaceBackend
+import dev.ferride.workbench.HoverPopupState
 import dev.ferride.workbench.CompletionPopupState
 import dev.ferride.workbench.ContextMenuItem
 import dev.ferride.workbench.ContextMenuRequest
@@ -448,6 +453,77 @@ class UiAuditTest {
         assertEquals(11, dismissed)
     }
 
+    private fun workbenchWithEditor(): WorkbenchState {
+        val state = workbench()
+        state.start("src/main.rs")
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.waitForIdle()
+        return state
+    }
+
+    private fun assertDismissButton(name: String) {
+        val density = compose.activity.resources.displayMetrics.density
+        val node = compose.onNode(hasContentDescription(name) and hasRole(Role.Button))
+        node.assertHasClickAction()
+        val bounds = node.fetchSemanticsNode().boundsInRoot
+        assertTrue("$name is ${bounds.width / density} x ${bounds.height / density} dp", bounds.width >= 32 * density - 1 && bounds.height >= 32 * density - 1)
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        assertTrue("$name $bounds stays inside the window $root", bounds.left >= root.left && bounds.right <= root.right && bounds.top >= root.top && bounds.bottom <= root.bottom)
+    }
+
+    /** The real completion popup, in its loading and its empty state: a named 32 dp button closes it and nothing else. */
+    private fun completionPopupClosesFromItsButton(loading: Boolean, message: String) {
+        val state = workbenchWithEditor()
+        val path = state.activeTab!!.path
+        val hover = HoverPopupState(path, 0, "fn main()")
+        compose.runOnIdle {
+            state.lsp.showHoverForTest(hover)
+            state.lsp.showCompletionForTest(
+                CompletionPopupState(path = path, anchorOffset = 0, caretOffset = 0, prefix = "", items = emptyList(), loading = loading),
+            )
+        }
+        compose.waitForIdle()
+        compose.onNode(hasText(message)).assertIsDisplayed()
+        // The hover card yields to the completion popup, so exactly one dismiss button is on screen.
+        compose.onAllNodes(hasContentDescription("Dismiss hover")).assertCountEquals(0)
+        assertDismissButton("Dismiss suggestions")
+        val tabs = state.tabs.size
+
+        compose.onNode(hasContentDescription("Dismiss suggestions") and hasRole(Role.Button)).performClick()
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertNull("the completion popup is closed", state.lsp.completionPopup)
+            assertEquals("the hover card state is untouched", hover, state.lsp.hoverPopup)
+            assertEquals(tabs, state.tabs.size)
+        }
+        compose.onAllNodes(hasText(message)).assertCountEquals(0)
+    }
+
+    @Test
+    fun loadingCompletionPopupClosesFromItsDismissButton() = completionPopupClosesFromItsButton(loading = true, message = "Loading suggestions…")
+
+    @Test
+    fun emptyCompletionPopupClosesFromItsDismissButton() = completionPopupClosesFromItsButton(loading = false, message = "No suggestions")
+
+    @Test
+    fun hoverCardClosesFromItsDismissButton() {
+        val state = workbenchWithEditor()
+        val path = state.activeTab!!.path
+        compose.runOnIdle { state.lsp.showHoverForTest(HoverPopupState(path, 0, "fn main()")) }
+        compose.waitForIdle()
+        compose.onNode(hasText("fn main()")).assertIsDisplayed()
+        assertDismissButton("Dismiss hover")
+        compose.onAllNodes(hasContentDescription("Dismiss suggestions")).assertCountEquals(0)
+
+        compose.onNode(hasContentDescription("Dismiss hover") and hasRole(Role.Button)).performClick()
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertNull("the hover card is closed", state.lsp.hoverPopup)
+            assertNull(state.lsp.completionPopup)
+        }
+        compose.onAllNodes(hasText("fn main()")).assertCountEquals(0)
+    }
+
     @Test
     fun searchTogglesAreSwitchesWithAStateAndAFullSizeTarget() {
         val state = workbench()
@@ -489,45 +565,80 @@ class UiAuditTest {
         start[0].assertHasClickAction()
     }
 
+    /** A running or starting server offers Stop and Restart, both real buttons with a click action. */
+    private fun languageServerActionsWhile(status: dev.ferride.workbench.LspServerStatus) {
+        val backend = FakeWorkspaceBackend(ferruxProvider = { dev.ferride.core.FerruxStatus.Ready("Ferrux (API v1)") })
+        val state = WorkbenchState(backend, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+        state.start("src/main.rs")
+        state.showView(SideView.Languages)
+        val language = state.activeTab!!.model!!.language
+        val spec = state.lsp.serverSpecFor(language)!!
+        state.lsp.statuses[spec.key] = status
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.waitForIdle()
+        for (label in listOf("Stop", "Restart")) {
+            val action = compose.onAllNodes(hasText(label) and hasRole(Role.Button))
+            assertTrue("a $status server offers a $label button", action.fetchSemanticsNodes().isNotEmpty())
+            action[0].assertHasClickAction()
+        }
+        compose.onAllNodes(hasText("Start") and hasRole(Role.Button)).assertCountEquals(0)
+    }
+
+    @Test
+    fun languageServerStopAndRestartAreButtonsWhileReady() =
+        languageServerActionsWhile(dev.ferride.workbench.LspServerStatus.Ready("rust-analyzer"))
+
+    @Test
+    fun languageServerStopAndRestartAreButtonsWhileStarting() =
+        languageServerActionsWhile(dev.ferride.workbench.LspServerStatus.Starting)
+
     // ----- UI-026: the Explorer context menu is modal for the keyboard --------------------------
 
-    private fun showMenu(items: List<ContextMenuItem>, onDismiss: () -> Unit) {
+    private fun showMenu(items: List<ContextMenuItem>, onDismiss: () -> Unit): ContextMenuRequest {
+        val request = ContextMenuRequest(300f, 80f, items)
         compose.setContent {
             CompositionLocalProvider(LocalWorkbenchColors provides DarkModern) {
                 Box(Modifier.fillMaxSize()) {
-                    ContextMenuOverlay(ContextMenuRequest(300f, 80f, items), onDismiss = onDismiss)
+                    ContextMenuOverlay(request, onDismiss = onDismiss)
                 }
             }
         }
         compose.waitForIdle()
+        return request
     }
 
     private fun menuRow(label: String) = compose.onNode(hasText(label) and hasRole(Role.Button))
 
+    private fun press(state: WorkbenchState, code: Int, meta: Int = 0): Boolean {
+        var consumed = false
+        compose.runOnIdle { consumed = state.dispatchKey(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, code, 0, meta)) }
+        compose.waitForIdle()
+        return consumed
+    }
+
     @Test
-    fun contextMenuTakesFocusAndTabCyclesThroughItsEnabledRowsOnly() {
+    fun contextMenuHighlightsTheKeyboardRowAndSkipsDisabledOnes() {
         var dismissed = 0
-        showMenu(
+        val request = showMenu(
             listOf(
                 ContextMenuItem("New File…") {},
                 ContextMenuItem("Rename…", enabled = false) {},
                 ContextMenuItem("Delete") {},
             ),
         ) { dismissed++ }
-        menuRow("New File…").assertIsFocused()
+        menuRow("New File…").assertIsSelected()
+        menuRow("Delete").assertIsNotSelected()
+        menuRow("Rename…").assertIsNotSelected()
 
-        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
-        menuRow("Delete").assertIsFocused()
-        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
-        menuRow("New File…").assertIsFocused()
-        compose.onRoot().performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) } }
-        menuRow("Delete").assertIsFocused()
-        compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
-        menuRow("New File…").assertIsFocused()
-        assertEquals("traversal never closes the menu", 0, dismissed)
-
-        compose.onRoot().performKeyInput { pressKey(Key.Escape) }
-        compose.runOnIdle { assertEquals(1, dismissed) }
+        compose.runOnIdle { request.move(1) }
+        menuRow("Delete").assertIsSelected()
+        menuRow("New File…").assertIsNotSelected()
+        compose.runOnIdle { request.move(1) }
+        menuRow("New File…").assertIsSelected()
+        compose.runOnIdle { request.move(-1) }
+        menuRow("Delete").assertIsSelected()
+        menuRow("Rename…").assertIsNotSelected()
+        assertEquals("highlighting never closes the menu", 0, dismissed)
     }
 
     @Test
@@ -579,20 +690,19 @@ class UiAuditTest {
     private fun menuStaysModalOverTheDrawer() {
         val state = menuOverARealWorkbench()
         assertBackgroundIsInert()
-        menuRow("New File…").assertIsFocused()
+        menuRow("New File…").assertIsSelected()
 
-        // Tab, Shift+Tab and the arrows move inside the menu only.
-        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
-        menuRow("New Folder…").assertIsFocused()
-        compose.onRoot().performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) } }
-        menuRow("New File…").assertIsFocused()
-        compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
-        menuRow("New Folder…").assertIsFocused()
+        // Tab, Shift+Tab and the arrows move inside the menu only, through the activity's own key path.
+        assertTrue(press(state, KeyEvent.KEYCODE_TAB))
+        menuRow("New Folder…").assertIsSelected()
+        assertTrue(press(state, KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON))
+        menuRow("New File…").assertIsSelected()
+        assertTrue(press(state, KeyEvent.KEYCODE_DPAD_DOWN))
+        menuRow("New Folder…").assertIsSelected()
         compose.runOnIdle { assertTrue(state.sideBarVisible); assertNotNull(state.contextMenu) }
 
         // Escape closes the menu and nothing else; the drawer, its actions and the tab are still there.
-        compose.onRoot().performKeyInput { pressKey(Key.Escape) }
-        compose.waitForIdle()
+        assertTrue(press(state, KeyEvent.KEYCODE_ESCAPE))
         compose.runOnIdle { assertNull(state.contextMenu); assertTrue(state.sideBarVisible); assertEquals(1, state.tabs.size) }
         compose.onNode(hasContentDescription("New File…") and hasRole(Role.Button)).assertExists()
         compose.onNode(closeSideBarScrim).assertExists()
@@ -621,6 +731,67 @@ class UiAuditTest {
     @Test @Config(qualifiers = "w640dp-h360dp-land-xhdpi")
     fun contextMenuIsolatesTheDrawerInLandscape() = menuStaysModalOverTheDrawer()
 
+    /**
+     * The menu is opened the way a user opens it, by a long press on a drawer folder row with the editor holding
+     * focus (touch mode: the menu's rows never take Compose focus). Tab, the arrows, Enter and a printable key then
+     * go through the activity's key path: they move or activate menu rows, never edit the file behind it.
+     */
+    @Test
+    fun longPressOpenedMenuKeepsEveryKeyOutOfTheEditor() {
+        val state = workbench()
+        state.start("src/main.rs")
+        state.showView(SideView.Explorer)
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = true) }
+        compose.waitForIdle()
+        val text = state.activeModel!!.text()
+        val tabs = state.tabs.size
+
+        compose.onNode(hasText("src") and hasRole(Role.Button)).performTouchInput { longClick() }
+        compose.waitForIdle()
+        compose.runOnIdle { assertNotNull("a long press on a folder row opens the menu", state.contextMenu) }
+        menuRow("New File…").assertIsSelected()
+
+        assertTrue(press(state, KeyEvent.KEYCODE_TAB))
+        menuRow("New Folder…").assertIsSelected()
+        assertTrue(press(state, KeyEvent.KEYCODE_DPAD_DOWN))
+        menuRow("Copy Path").assertIsSelected()
+        assertTrue(press(state, KeyEvent.KEYCODE_DPAD_LEFT))
+        assertTrue(press(state, KeyEvent.KEYCODE_DPAD_RIGHT))
+        assertTrue(press(state, KeyEvent.KEYCODE_DPAD_UP))
+        menuRow("New Folder…").assertIsSelected()
+        assertTrue("a printable key is swallowed", press(state, KeyEvent.KEYCODE_A))
+        assertTrue("so is a chord", press(state, KeyEvent.KEYCODE_W, KeyEvent.META_CTRL_ON))
+        compose.runOnIdle {
+            assertNotNull(state.contextMenu)
+            assertEquals("the file behind the menu is untouched", text, state.activeModel!!.text())
+            assertEquals(tabs, state.tabs.size)
+        }
+
+        // Enter activates the highlighted row (New Folder… starts the inline editor) and closes the menu.
+        assertTrue(press(state, KeyEvent.KEYCODE_ENTER))
+        compose.runOnIdle {
+            assertNull(state.contextMenu)
+            assertEquals(text, state.activeModel!!.text())
+        }
+    }
+
+    /** UI-026: a workbench toast neither takes the outside tap nor is announced while the modal menu is open. */
+    @Test
+    fun toastStaysInertWhileTheContextMenuIsOpen() {
+        val state = menuOverARealWorkbench()
+        val toast = "Could not create file: name already exists"
+        compose.runOnIdle { state.message = toast }
+        compose.waitForIdle()
+        // The menu is open, so the toast is neither in the accessibility tree nor a click target.
+        compose.onAllNodes(hasText(toast)).assertCountEquals(0)
+        compose.runOnIdle { assertEquals(toast, state.message) }
+
+        // An outside tap lands on the menu's scrim: it closes the menu (and only the menu).
+        compose.onRoot().performTouchInput { click(Offset(width - 4f, height - 80f)) }
+        compose.waitForIdle()
+        compose.runOnIdle { assertNull(state.contextMenu) }
+    }
+
     @Test
     fun pendingCompletionDoesNotReceiveTheMenusNavigationKeys() {
         val state = workbench()
@@ -638,11 +809,11 @@ class UiAuditTest {
             state.openExplorerMenu(FileNode(state.backend.name, state.backend.root, "", true, false), 40f, 40f)
         }
         compose.waitForIdle()
-        menuRow("New File…").assertIsFocused()
-        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
-        menuRow("New Folder…").assertIsFocused()
-        compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
-        menuRow("New File…").assertIsFocused()
+        menuRow("New File…").assertIsSelected()
+        assertTrue(press(state, KeyEvent.KEYCODE_TAB))
+        menuRow("New Folder…").assertIsSelected()
+        assertTrue(press(state, KeyEvent.KEYCODE_DPAD_UP))
+        menuRow("New File…").assertIsSelected()
         compose.runOnIdle {
             assertEquals("the completion list was not driven by the menu's keys", 0, state.lsp.completionPopup!!.selectedIndex)
             assertEquals("nothing was accepted into the editor", text, state.activeModel!!.text())

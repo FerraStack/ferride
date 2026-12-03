@@ -349,6 +349,13 @@ audit_launch() {
   expect_text "main.rs" "the saved workbench opens on a fresh process"
 }
 
+# Locks the display to a real rotation: 0 portrait, 1 landscape.
+set_rotation() {
+  adb shell settings put system accelerometer_rotation 0
+  adb shell settings put system user_rotation "$1"
+  sleep 3
+}
+
 audit_find_ime() {
   local theme="$1"
   adb shell input keycombination 113 36 # Ctrl+H (Replace)
@@ -368,9 +375,26 @@ audit_find_ime() {
   expect_text 'collections::Table;' 'Replace edits the selected match in the editor'
   adb exec-out screencap -p > "$out/emulator_audit_replace_ime_${theme}.png"
 
+  # A real rotation (portrait -> landscape crosses the wide breakpoint, so Find is rebuilt) with the IME shown.
+  set_rotation 1
+  expect_text '1 of 2' 'Find stays open after rotating to landscape with the IME shown'
+  adb exec-out screencap -p > "$out/emulator_audit_find_rotate_landscape_ime_${theme}.png"
+  set_rotation 0
+  expect_text '1 of 2' 'Find stays open after rotating back to portrait'
+  adb exec-out screencap -p > "$out/emulator_audit_find_rotate_portrait_ime_${theme}.png"
+
   adb shell input keyevent 4
   wait_for_ime false
   expect_text '1 of 2' 'the first Back hides the IME without closing Find'
+  # The same rotations with the IME dismissed: a dismissed keyboard must stay dismissed and Find must stay open.
+  set_rotation 1
+  expect_text '1 of 2' 'Find stays open after rotating to landscape with the IME dismissed'
+  wait_for_ime false
+  adb exec-out screencap -p > "$out/emulator_audit_find_rotate_landscape_${theme}.png"
+  set_rotation 0
+  expect_text '1 of 2' 'Find stays open after rotating back with the IME dismissed'
+  wait_for_ime false
+  adb exec-out screencap -p > "$out/emulator_audit_find_rotate_portrait_${theme}.png"
   adb shell input keyevent 4
   expect_no_text '1 of 2' 'the second Back closes Find'
   alive 'Back closes Find without leaving the workbench'

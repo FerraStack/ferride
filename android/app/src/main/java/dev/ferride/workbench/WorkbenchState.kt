@@ -1348,22 +1348,33 @@ class WorkbenchState(
 
     /**
      * Whether the activity hands [event] to [onKeyEvent] before the focused view sees it: chords (Ctrl/Alt,
-     * Escape, F-keys), and the completion list's keys while it is showing. An open context menu owns the
-     * navigation keys: Tab, Up/Down and Enter go to its focused rows, not to a completion list behind it.
+     * Escape, F-keys), and the completion list's keys while it is showing. An open context menu is modal and
+     * takes every key, including printable ones, so the editor behind it (which may hold native focus after a
+     * touch gesture) never sees them; only system keys such as Back and the volume keys pass through.
      */
     fun routesToKeybindings(event: KeyEvent): Boolean {
+        if (contextMenu != null) return !event.isSystem
         val chord = event.isCtrlPressed || event.isAltPressed || event.keyCode == KeyEvent.KEYCODE_ESCAPE ||
             event.keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12
-        val completionKey = contextMenu == null && !paletteOpen && lsp.completionPopup != null &&
-            event.keyCode in COMPLETION_KEYS
+        val completionKey = !paletteOpen && lsp.completionPopup != null && event.keyCode in COMPLETION_KEYS
         return chord || completionKey
     }
 
+    /** The activity's whole key path: keybindings and the modal menu first, the focused view otherwise. */
+    fun dispatchKey(event: KeyEvent): Boolean = routesToKeybindings(event) && onKeyEvent(event)
+
     /** Global keybinding dispatch for hardware keyboards. */
     fun onKeyEvent(event: KeyEvent): Boolean {
-        // The context menu is modal: Escape closes it, and no other chord reaches the workbench behind it.
-        if (contextMenu != null) {
-            if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && event.action == KeyEvent.ACTION_DOWN) contextMenu = null
+        // The context menu is modal: it owns the keyboard, and no key reaches the workbench behind it.
+        contextMenu?.let { menu ->
+            if (event.action == KeyEvent.ACTION_DOWN) when (event.keyCode) {
+                KeyEvent.KEYCODE_ESCAPE -> contextMenu = null
+                KeyEvent.KEYCODE_TAB -> menu.move(if (event.isShiftPressed) -1 else 1)
+                KeyEvent.KEYCODE_DPAD_DOWN -> menu.move(1)
+                KeyEvent.KEYCODE_DPAD_UP -> menu.move(-1)
+                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER ->
+                    if (event.repeatCount == 0) menu.activeItem()?.let { contextMenu = null; it.onClick() }
+            }
             return true
         }
         if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && event.action == KeyEvent.ACTION_DOWN &&

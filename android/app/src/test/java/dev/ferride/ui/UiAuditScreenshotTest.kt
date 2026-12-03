@@ -841,6 +841,48 @@ class UiAuditScreenshotTest {
     @Test @Config(qualifiers = "w900dp-h700dp-land-xhdpi")
     fun searchLongResultsTabletDark() = searchLongResults(true, "_900dp", docked = true)
 
+    /**
+     * UI-019 regression: an empty or short folder column gives its width back to the file name. A root file with a
+     * name wider than half the lane (but narrower than the whole lane) and a file with a short folder both keep
+     * their whole name, and the count badge stays at the end of the row.
+     */
+    private fun searchRootAndShortPathNames(dark: Boolean, tag: String) {
+        val rootFile = "root_file_for_search.rs"
+        val shortFile = "short_folder_file_name.rs"
+        val backend = FakeWorkspaceBackend(
+            initialFiles = linkedMapOf(rootFile to "fn needle() {}\n", "src/$shortFile" to "fn needle() {}\n"),
+        )
+        show(dark, backend = backend, openFirst = null) {
+            it.showView(SideView.Search)
+            it.searchQuery = "needle"
+            it.runSearch()
+        }
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        for (name in listOf(rootFile, shortFile)) {
+            val node = text(name)
+            node.assertWholeText()
+            assertTrue("$name is shown whole, not cut with an ellipsis", !node.isEllipsized())
+            val b = node.fetchSemanticsNode().boundsInRoot
+            assertTrue("$name $b stays inside the window $root", b.left >= root.left && b.right <= root.right)
+        }
+        // The short folder is still shown next to its file, and both rows keep their count badge.
+        text("src").assertWholeText()
+        compose.onAllNodes(hasText("1")).assertCountEquals(2)
+        capture("ui_search_root_and_short_path$tag", dark)
+    }
+
+    @Test @Config(qualifiers = NARROW)
+    fun searchRootAndShortPathNamesPhoneLight() = searchRootAndShortPathNames(false, "_320dp")
+
+    @Test @Config(qualifiers = NARROW)
+    fun searchRootAndShortPathNamesPhoneDark() = searchRootAndShortPathNames(true, "_320dp")
+
+    @Test @Config(qualifiers = "w900dp-h700dp-land-xhdpi")
+    fun searchRootAndShortPathNamesTabletLight() = searchRootAndShortPathNames(false, "_900dp")
+
+    @Test @Config(qualifiers = "w900dp-h700dp-land-xhdpi")
+    fun searchRootAndShortPathNamesTabletDark() = searchRootAndShortPathNames(true, "_900dp")
+
     // ----- UI-005: badges on translucent surfaces, measured on the rendered frame -----------------------
 
     private fun glassTheme(dark: Boolean): WorkbenchColors = if (dark) {
@@ -893,6 +935,13 @@ class UiAuditScreenshotTest {
         return frame[(b.left - 2f).toInt().coerceAtLeast(0), b.center.y.toInt()]
     }
 
+    /** The colour the node's text was actually drawn with (the resolved style of its laid-out text), not a recomputed one. */
+    private fun renderedInk(node: SemanticsNode): Color {
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.config.getOrNull(SemanticsActions.GetTextLayoutResult)!!.action!!(layouts)
+        return layouts.single().layoutInput.style.color
+    }
+
     private fun assertRenderedBadge(label: String, frame: PixelMap, node: SemanticsNode, expected: Color) {
         val painted = renderedBackdrop(frame, node)
         val tolerance = 3f / 255f
@@ -900,9 +949,29 @@ class UiAuditScreenshotTest {
         assertEquals("$label green", expected.green, painted.green, tolerance)
         assertEquals("$label blue", expected.blue, painted.blue, tolerance)
         val text = node.config.getOrNull(SemanticsProperties.Text)!!.joinToString("") { it.text }
-        val ink = badgeColorOn(rawBadgeByLabel.getValue(text), painted)
+        // The ink FileIcon really used, against the surface really painted behind it.
+        val ink = renderedInk(node)
         val ratio = contrastRatio(ink, painted)
-        assertTrue("$label '$text' contrast $ratio on the painted surface", ratio >= BADGE_MIN_CONTRAST)
+        assertTrue("$label '$text' ink $ink on $painted has contrast $ratio", ratio >= BADGE_MIN_CONTRAST)
+    }
+
+    /**
+     * The check above reads the ink FileIcon drew, so a wrong background argument fails it: ink picked for black
+     * (the raw hue) has no contrast on a light row, and ink picked for white has none on a dark one.
+     */
+    @Test
+    fun renderedBadgeCheckFailsForInkPickedAgainstTheWrongBackground() {
+        val light = glassTheme(dark = false).paletteRowSurface(selected = false)
+        val dark = glassTheme(dark = true).paletteRowSurface(selected = false)
+        for ((raw, background, wrong) in listOf(Triple(fileBadge("main.rs").second, light, Color.Black), Triple(Color(0xFF3178C6), dark, Color.White))) {
+            val inkForWrongBackground = badgeColorOn(raw, wrong)
+            val inkForRightBackground = badgeColorOn(raw, background)
+            assertTrue(
+                "ink for the wrong background ($wrong) must fail on $background",
+                contrastRatio(inkForWrongBackground, background) < BADGE_MIN_CONTRAST,
+            )
+            assertTrue(contrastRatio(inkForRightBackground, background) >= BADGE_MIN_CONTRAST)
+        }
     }
 
     private fun badgeNodes(label: String) = compose.onAllNodes(hasText(label), useUnmergedTree = true).fetchSemanticsNodes()
@@ -930,6 +999,61 @@ class UiAuditScreenshotTest {
 
     @Test @Config(qualifiers = "w900dp-h700dp-land-xhdpi")
     fun quickOpenTranslucentDark() = quickOpenOverDockedSideBar(dark = true)
+
+    // A theme whose activity bar is the opposite of its editor and whose quick input colour is translucent: the
+    // panel's backing surface must be the one the theme's ordinary ink was chosen for (the editor), not the bar.
+    private fun opposedTheme(dark: Boolean): WorkbenchColors = if (dark) {
+        DarkModern.copy(
+            name = "Opposed Dark",
+            editorBackground = Color.Black,
+            activityBarBackground = Color.White,
+            quickInputBackground = Color(0x1A000000),
+        )
+    } else {
+        LightModern.copy(
+            name = "Opposed Light",
+            editorBackground = Color.White,
+            activityBarBackground = Color.Black,
+            quickInputBackground = Color(0x1AFFFFFF),
+        )
+    }
+
+    /** Title and detail ink as drawn, against the row surface as rendered, in both light and dark directions. */
+    private fun quickOpenKeepsOrdinaryTextReadable(dark: Boolean) {
+        val theme = opposedTheme(dark)
+        val backend = FakeWorkspaceBackend(initialFiles = linkedMapOf("src/alpha.rs" to "fn a() {}\n", "src/beta.rs" to "fn b() {}\n"))
+        show(
+            dark,
+            backend = backend,
+            openFirst = null,
+            settings = """{ "window.autoDetectColorScheme": false, "workbench.colorTheme": "${theme.name}" }""",
+            extraThemes = listOf(theme),
+        ) { it.openPalette(PaletteMode.Files) }
+        compose.waitUntil(5000) { badgeNodes("RS").size >= 2 }
+        compose.waitForIdle()
+        val frame = compose.onRoot().captureToImage().toPixelMap()
+        val details = compose.onAllNodes(hasText("src"), useUnmergedTree = true).fetchSemanticsNodes().sortedBy { it.boundsInRoot.top }
+        assertEquals("one folder detail per result", 2, details.size)
+        listOf("alpha.rs", "beta.rs").forEachIndexed { i, name ->
+            val row = compose.onNode(hasClickAction() and hasAnyDescendant(hasText(name)), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val painted = frame[(row.left + 3f).toInt(), row.center.y.toInt()]
+            val expected = theme.paletteRowSurface(selected = i == 0)
+            assertEquals("row $name red", expected.red, painted.red, 3f / 255f)
+            assertEquals("row $name green", expected.green, painted.green, 3f / 255f)
+            assertEquals("row $name blue", expected.blue, painted.blue, 3f / 255f)
+            val title = contrastRatio(renderedInk(compose.onNode(hasText(name), useUnmergedTree = true).fetchSemanticsNode()), painted)
+            val detail = contrastRatio(renderedInk(details[i]), painted)
+            assertTrue("title of $name has contrast $title on $painted", title >= BADGE_MIN_CONTRAST)
+            assertTrue("detail of $name has contrast $detail on $painted", detail >= BADGE_MIN_CONTRAST)
+        }
+        capture("ui_quick_open_opposed_theme", dark)
+    }
+
+    @Test @Config(qualifiers = "w411dp-h800dp-port-xhdpi")
+    fun quickOpenOpposedThemeLight() = quickOpenKeepsOrdinaryTextReadable(dark = false)
+
+    @Test @Config(qualifiers = "w411dp-h800dp-port-xhdpi")
+    fun quickOpenOpposedThemeDark() = quickOpenKeepsOrdinaryTextReadable(dark = true)
 
     private fun translucentTabsBreadcrumbsAndLanguages(dark: Boolean) {
         val theme = showGlass(dark) {

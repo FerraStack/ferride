@@ -175,13 +175,15 @@ sleep 1
 run_palette_command "Show%sHover"
 expect_text "e2e hover info" "Hover card shows LSP hover"
 adb exec-out screencap -p > "$OUT/e2e_lsp_hover.png"
+# The named close button is part of the hover card: no Escape fallback, a missing button fails the run.
 if read -r hx hy < <(ui_dump | center_of_desc "Dismiss hover") && [ -n "${hx:-}" ]; then
   adb shell input tap "$hx" "$hy"
 else
-  adb shell input keyevent 111
+  fail "the hover card has no \"Dismiss hover\" button"
 fi
 sleep 1
-log "ok: LSP hover displayed"
+expect_no_text "e2e hover info" "hover card closed by its Dismiss button"
+log "ok: LSP hover displayed and dismissed from its button"
 
 run_palette_command "Trigger%sSuggest"
 expect_text "e2e_println" "Completion popup shows LSP suggestion"
