@@ -574,6 +574,9 @@ class UiAuditScreenshotTest {
 
     /** The dropdown grows with its label: the text must be whole, inside the box, at any width and font scale. */
     private fun assertDropdownHolds(label: String) {
+        // The settings list scrolls: at a large font the control can sit under the list's bottom edge (measured: the text
+        // box was 93 px tall and cut at the edge 58 px down), so bring it into view first, as a reader would.
+        compose.onNode(hasText(label) and hasRole(Role.DropdownList)).performScrollTo()
         val textBounds = text(label).assertWholeText()
         val box = compose.onNode(hasText(label) and hasRole(Role.DropdownList)).fetchSemanticsNode().boundsInRoot
         assertTrue(

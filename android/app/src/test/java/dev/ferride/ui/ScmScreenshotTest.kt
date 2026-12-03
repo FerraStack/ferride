@@ -1,10 +1,13 @@
 package dev.ferride.ui
 
+import android.os.Looper
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -30,6 +33,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -80,12 +84,21 @@ class ScmScreenshotTest {
         // composition and layout only. Every action below is followed by an explicit advance.
         if (wholeScreen) compose.mainClock.autoAdvance = false
         try {
-            if (wholeScreen) compose.mainClock.advanceTimeBy(500) else compose.waitForIdle()
             if (wholeScreen) {
-                // The dialog is its own window: it is on screen when it has a real size (Robolectric's visibility check does not
-                // cover a second window), and the captured whole-screen frame is what is read afterwards.
-                val title = compose.onNodeWithText("Sign in to example.invalid").assertExists().fetchSemanticsNode().boundsInRoot
-                assertTrue("the dialog title has a size: $title", title.width > 0f && title.height > 0f)
+                val title = "Sign in to example.invalid"
+                // With the clock driven by hand nothing runs the looper and the frames the dialog window needs for its first
+                // layout: run both until the dialog's own root is in the semantics tree.
+                var shown = false
+                for (step in 0 until 60) {
+                    if (shown) break
+                    shadowOf(Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeByFrame()
+                    shown = compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.mainClock.advanceTimeBy(500)
+                assertTrue("the dialog never reached the semantics tree, roots: ${compose.onAllNodes(isRoot()).fetchSemanticsNodes().size}", shown)
+                val titleBounds = compose.onNodeWithText(title).fetchSemanticsNode().boundsInRoot
+                assertTrue("the dialog title has a size: $titleBounds", titleBounds.width > 0f && titleBounds.height > 0f)
                 val label = "Remember on this device"
                 val checkbox = compose.onNode(hasText(label) and hasRole(Role.Checkbox))
                 checkbox.assertIsOn()
