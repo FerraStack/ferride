@@ -3,6 +3,7 @@ package dev.ferride.workbench
 import android.view.KeyEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ferride.core.FileNode
+import dev.ferride.core.LspCompletion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -89,6 +90,45 @@ class WorkbenchTest {
         assertTrue(s.commands.search("zzzz").isEmpty())
         assertNotNull(fuzzyScore("fs", "File: Save"))
         assertNull(fuzzyScore("sf", "Save"))
+    }
+
+    /**
+     * With a completion list showing, Tab / arrows / Enter belong to the open menu, not to the list behind it: the
+     * activity must not route them to the keybinding guard (which swallows them) while a menu is open.
+     */
+    @Test
+    fun contextMenuOwnsTheNavigationKeysOverAPendingCompletion() {
+        val s = state()
+        s.start("src/main.rs")
+        val tabs = s.tabs.size
+        s.lsp.showCompletionForTest(
+            CompletionPopupState(
+                path = s.activeTab!!.path, anchorOffset = 0, caretOffset = 0, prefix = "",
+                items = listOf(LspCompletion("alpha", "fn", "alpha()"), LspCompletion("beta", "fn", "beta()")),
+            ),
+        )
+        val navigation = listOf(KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_ENTER)
+        for (code in navigation) {
+            assertTrue("the completion list owns key $code without a menu", s.routesToKeybindings(key(code, 0)))
+        }
+
+        s.openExplorerMenu(FileNode(s.backend.name, s.backend.root, "", true, false), 40f, 40f)
+        assertNotNull(s.contextMenu)
+        for (code in navigation) {
+            assertFalse("key $code reaches the menu's focused rows", s.routesToKeybindings(key(code, 0)))
+        }
+        // Chords and Escape still stop at the menu: Ctrl+W leaves the tab open, Escape closes only the menu.
+        val ctrlW = key(KeyEvent.KEYCODE_W, KeyEvent.META_CTRL_ON)
+        assertTrue(s.routesToKeybindings(ctrlW))
+        assertTrue(s.onKeyEvent(ctrlW))
+        assertEquals(tabs, s.tabs.size)
+        assertTrue(s.routesToKeybindings(key(KeyEvent.KEYCODE_ESCAPE, 0)))
+        assertTrue(s.onKeyEvent(key(KeyEvent.KEYCODE_ESCAPE, 0)))
+        assertNull(s.contextMenu)
+        assertNotNull("the completion list is untouched", s.lsp.completionPopup)
+
+        // With the menu gone the list owns its keys again.
+        for (code in navigation) assertTrue(s.routesToKeybindings(key(code, 0)))
     }
 
     @Test

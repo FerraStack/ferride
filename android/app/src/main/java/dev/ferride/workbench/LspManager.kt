@@ -499,6 +499,11 @@ class LspManager(
         return true
     }
 
+    /** Test seam: shows a completion list without a language server behind it. */
+    internal fun showCompletionForTest(popup: CompletionPopupState) {
+        completionPopup = popup
+    }
+
     fun dismissCompletion() {
         completionGen++
         completionCancel?.cancel()

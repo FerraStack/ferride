@@ -423,24 +423,27 @@ private fun SearchView(state: WorkbenchState) {
                         Row(Modifier.fillMaxWidth().height(26.dp), verticalAlignment = Alignment.CenterVertically) {
                             FileIcon(rel.substringAfterLast('/'), background = c.sideBarSurface())
                             Spacer(Modifier.width(4.dp))
-                            Text(
-                                rel.substringAfterLast('/'),
-                                color = c.sideBarForeground,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                // Capped (not weighted) so the folder path beside it keeps the rest of the row.
-                                modifier = Modifier.widthIn(max = 200.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                rel.substringBeforeLast('/', ""),
-                                color = c.descriptionForeground,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
+                            // The name and the folder path share the row (half each at most), so a long name can't squeeze the
+                            // path to nothing; both are ellipsized and the count badge keeps the end of the row.
+                            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    rel.substringAfterLast('/'),
+                                    color = c.sideBarForeground,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    rel.substringBeforeLast('/', ""),
+                                    color = c.descriptionForeground,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                            }
                             CountBadge(hits.size)
                         }
                     }
@@ -477,11 +480,13 @@ private fun SearchView(state: WorkbenchState) {
 private fun Toggle(label: String, description: String, on: Boolean, onChange: (Boolean) -> Unit) {
     val c = LocalWorkbenchColors.current
     Box(
-        Modifier.size(28.dp).padding(2.dp)
-            .background(if (on) c.listActiveSelectionBackground else c.inputBackground, RoundedCornerShape(3.dp))
-            .border(1.dp, if (on) c.focusBorder else c.inputBackground, RoundedCornerShape(3.dp))
+        // The whole 28 dp slot is the target and the semantics node; only the painted chip is inset by 2 dp.
+        Modifier.size(28.dp)
             .clickable(onClickLabel = description, role = Role.Switch) { onChange(!on) }
-            .semantics { contentDescription = description; stateDescription = if (on) "On" else "Off" },
+            .semantics { contentDescription = description; stateDescription = if (on) "On" else "Off" }
+            .padding(2.dp)
+            .background(if (on) c.listActiveSelectionBackground else c.inputBackground, RoundedCornerShape(3.dp))
+            .border(1.dp, if (on) c.focusBorder else c.inputBackground, RoundedCornerShape(3.dp)),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, color = c.inputForeground, fontSize = 11.sp, fontFamily = FontFamily.Monospace)

@@ -29,6 +29,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -66,7 +73,9 @@ import dev.ferride.workbench.SideView
 import dev.ferride.workbench.WorkbenchState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlin.coroutines.CoroutineContext
+import dev.ferride.workbench.PaletteMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -99,6 +108,39 @@ internal fun SemanticsNodeInteraction.assertWholeText(allowEllipsis: Boolean = f
     return clip
 }
 
+/**
+ * A dispatcher the test holds and releases: work runs inline until [hold], is queued while held and runs on
+ * [release]. No thread, pool or wall-clock wait is involved, so a "pending" state lasts as long as the test wants.
+ */
+internal class GatedDispatcher : CoroutineDispatcher() {
+    private val held = ArrayDeque<Runnable>()
+    private var open = true
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        if (open) block.run() else held.addLast(block)
+    }
+
+    fun hold() { open = false }
+
+    fun release() {
+        open = true
+        while (held.isNotEmpty()) held.removeFirst().run()
+    }
+}
+
+internal fun contrastRatio(a: Color, b: Color): Float {
+    val hi = maxOf(a.luminance(), b.luminance())
+    val lo = minOf(a.luminance(), b.luminance())
+    return (hi + 0.05f) / (lo + 0.05f)
+}
+
+/** True when the text node's single line is cut off with an ellipsis (it did not fit). */
+internal fun SemanticsNodeInteraction.isEllipsized(): Boolean {
+    val layouts = mutableListOf<TextLayoutResult>()
+    performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+    return layouts.single().hasVisualOverflow
+}
+
 private const val NARROW = "w320dp-h720dp-port-xhdpi"
 private const val DIALOG_PHONE = "w280dp-h720dp-port-xhdpi"
 private const val LANDSCAPE = "w640dp-h360dp-land-xhdpi"
@@ -120,12 +162,13 @@ class UiAuditScreenshotTest {
         repo: FakeScmRepo? = null,
         extraThemes: List<WorkbenchColors> = emptyList(),
         keyboard: Boolean = false,
+        io: CoroutineDispatcher = Dispatchers.Unconfined,
         setup: (WorkbenchState) -> Unit = {},
     ): WorkbenchState {
         val state = WorkbenchState(
             backend,
             CoroutineScope(Dispatchers.Unconfined),
-            Dispatchers.Unconfined,
+            io,
             settingsStore = InMemorySettingsStore(settings),
             scmProvider = FakeScmProvider(repo),
             extraThemes = extraThemes,
@@ -273,6 +316,8 @@ class UiAuditScreenshotTest {
 
     private fun emptyLandscape(dark: Boolean) {
         val state = show(dark, openFirst = null)
+        // The empty editor keeps its original tagline; unifying it with the Welcome page is out of scope.
+        text("A code editor for your phone").assertWholeText()
         text("Go to File…").assertWholeText()
         capture("ui_empty_landscape", dark)
         val clone = "Clone Git Repository…"
@@ -324,36 +369,36 @@ class UiAuditScreenshotTest {
     fun searchRejectedRegexDark() = searchRejected(dark = true)
 
     private fun searchPending(dark: Boolean) {
-        val release = java.util.concurrent.CountDownLatch(1)
-        val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
-        val state = WorkbenchState(
-            FakeWorkspaceBackend(onSearch = { q, _ -> if (q == "slow") release.await(10, java.util.concurrent.TimeUnit.SECONDS) }),
-            CoroutineScope(Dispatchers.Unconfined),
-            pool.asCoroutineDispatcher(),
-            settingsStore = InMemorySettingsStore(null),
-        )
-        state.systemDark = dark
-        state.start("src/main.rs")
-        state.showView(SideView.Search)
-        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        // The "slow" query runs on a dispatcher the test holds: it is pending until released, however slow the runner is.
+        val gate = GatedDispatcher()
+        val state = show(dark, io = gate) { it.showView(SideView.Search) }
         try {
-            state.searchQuery = "fn"
-            state.runSearch()
-            compose.waitUntil(5000) { state.searchResult != null }
-            compose.onNode(searchSummaryNode).assertIsDisplayed()
             compose.runOnIdle {
+                state.searchQuery = "fn"
+                state.runSearch()
+            }
+            compose.waitForIdle()
+            assertFalse(state.searching)
+            compose.onNode(searchSummaryNode).assertIsDisplayed()
+            compose.onAllNodes(hasText("fn", substring = true) and hasClickAction()).onFirst().assertIsDisplayed()
+
+            compose.runOnIdle {
+                gate.hold()
                 state.searchQuery = "slow"
                 state.runSearch()
             }
             compose.waitForIdle()
-            assertTrue(state.searching)
+            assertTrue("the search is still running", state.searching)
             text("Searching…").assertWholeText()
             compose.onAllNodes(searchSummaryNode).assertCountEquals(0)
+            compose.onAllNodes(hasText("fn", substring = true) and hasClickAction()).assertCountEquals(0)
             capture("ui_search_pending", dark)
         } finally {
-            release.countDown()
-            pool.shutdown()
+            compose.runOnUiThread { gate.release() }
         }
+        compose.waitForIdle()
+        assertFalse("releasing the gate lets the search finish", state.searching)
+        text("Searching…").assertDoesNotExist()
     }
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
@@ -747,4 +792,178 @@ class UiAuditScreenshotTest {
 
     @Test @Config(qualifiers = NARROW)
     fun longProblemsDark() = longProblems(true)
+
+    // ----- UI-019: long file names, paths and hit lines in the Search view ------------------------------
+
+    private fun searchLongResults(dark: Boolean, tag: String, docked: Boolean) {
+        val dir = "a-very-long-directory-name-for-search-results/another-quite-long-nested-directory/third-level-directory"
+        val file = "a-very-long-source-file-name-that-does-not-fit-the-search-view.rs"
+        val line = "    let a_deliberately_long_statement = compute_something_with_needle(argument_one, argument_two, argument_three);"
+        val backend = FakeWorkspaceBackend(initialFiles = linkedMapOf("$dir/$file" to "fn first() {}\n$line\n"))
+        val state = show(dark, backend = backend, openFirst = null) {
+            it.showView(SideView.Search)
+            it.searchQuery = "needle"
+            it.runSearch()
+        }
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        text("1 result in 1 file").assertWholeText()
+        val name = text(file)
+        val path = text(dir)
+        val hit = compose.onNode(hasText("let a_deliberately_long_statement", substring = true) and hasClickAction())
+        for ((label, node) in listOf("file name" to name, "folder path" to path, "hit line" to hit)) {
+            node.assertWholeText(allowEllipsis = true)
+            assertTrue("$label is cut with an ellipsis, not clipped silently", node.isEllipsized())
+            val b = node.fetchSemanticsNode().boundsInRoot
+            assertTrue("$label $b stays inside the window $root", b.left >= root.left && b.right <= root.right)
+        }
+        // The count badge keeps its place at the end of the file row instead of being pushed out.
+        val badge = text("1")
+        badge.assertIsDisplayed()
+        assertTrue(badge.fetchSemanticsNode().boundsInRoot.right <= root.right)
+        capture("ui_search_long$tag", dark)
+
+        hit.performClick()
+        compose.runOnIdle {
+            assertEquals(file, state.activeTab?.name)
+            assertEquals("a drawer closes after opening a hit, a docked side bar stays", docked, state.sideBarVisible)
+        }
+    }
+
+    @Test @Config(qualifiers = NARROW)
+    fun searchLongResultsPhoneLight() = searchLongResults(false, "_320dp", docked = false)
+
+    @Test @Config(qualifiers = NARROW)
+    fun searchLongResultsPhoneDark() = searchLongResults(true, "_320dp", docked = false)
+
+    @Test @Config(qualifiers = "w900dp-h700dp-land-xhdpi")
+    fun searchLongResultsTabletLight() = searchLongResults(false, "_900dp", docked = true)
+
+    @Test @Config(qualifiers = "w900dp-h700dp-land-xhdpi")
+    fun searchLongResultsTabletDark() = searchLongResults(true, "_900dp", docked = true)
+
+    // ----- UI-005: badges on translucent surfaces, measured on the rendered frame -----------------------
+
+    private fun glassTheme(dark: Boolean): WorkbenchColors = if (dark) {
+        DarkModern.copy(
+            name = "Glass Dark",
+            activityBarBackground = Color(0xFF101010),
+            sideBarBackground = Color(0x1AFFFFFF),
+            editorBackground = Color(0x66303030),
+            editorGroupHeaderBackground = Color(0x33FFFFFF),
+            tabActiveBackground = Color(0x4D000000),
+            tabInactiveBackground = Color(0x1AFFFFFF),
+            quickInputBackground = Color(0x1AFFFFFF),
+            inputBackground = Color(0x1AFFFFFF),
+            listActiveSelectionBackground = Color(0x4D0078D4),
+        )
+    } else {
+        LightModern.copy(
+            name = "Glass Light",
+            activityBarBackground = Color.White,
+            sideBarBackground = Color.Transparent,
+            editorBackground = Color(0x66FFFFFF),
+            editorGroupHeaderBackground = Color(0x33000000),
+            tabActiveBackground = Color(0x4DFFFFFF),
+            tabInactiveBackground = Color(0x1A000000),
+            quickInputBackground = Color(0x1A000000),
+            inputBackground = Color(0x1A000000),
+            listActiveSelectionBackground = Color(0x33007ACC),
+        )
+    }
+
+    private fun showGlass(dark: Boolean, backend: FakeWorkspaceBackend = FakeWorkspaceBackend(), setup: (WorkbenchState) -> Unit): WorkbenchColors {
+        val theme = glassTheme(dark)
+        show(
+            dark,
+            backend = backend,
+            openFirst = null,
+            settings = """{ "window.autoDetectColorScheme": false, "workbench.colorTheme": "${theme.name}" }""",
+            extraThemes = listOf(theme),
+            setup = setup,
+        )
+        return theme
+    }
+
+    private val rawBadgeByLabel: Map<String, Color> =
+        (dev.ferride.workbench.Languages.all.map { fileBadge(it.iconFile) } + fileBadge("main.rs") + fileBadge("app.ts")).toMap()
+
+    /** Reads the colour painted just left of a badge's lettering (inside its own box) from the rendered frame. */
+    private fun renderedBackdrop(frame: PixelMap, node: SemanticsNode): Color {
+        val b = node.boundsInRoot
+        return frame[(b.left - 2f).toInt().coerceAtLeast(0), b.center.y.toInt()]
+    }
+
+    private fun assertRenderedBadge(label: String, frame: PixelMap, node: SemanticsNode, expected: Color) {
+        val painted = renderedBackdrop(frame, node)
+        val tolerance = 3f / 255f
+        assertEquals("$label red", expected.red, painted.red, tolerance)
+        assertEquals("$label green", expected.green, painted.green, tolerance)
+        assertEquals("$label blue", expected.blue, painted.blue, tolerance)
+        val text = node.config.getOrNull(SemanticsProperties.Text)!!.joinToString("") { it.text }
+        val ink = badgeColorOn(rawBadgeByLabel.getValue(text), painted)
+        val ratio = contrastRatio(ink, painted)
+        assertTrue("$label '$text' contrast $ratio on the painted surface", ratio >= BADGE_MIN_CONTRAST)
+    }
+
+    private fun badgeNodes(label: String) = compose.onAllNodes(hasText(label), useUnmergedTree = true).fetchSemanticsNodes()
+
+    private fun quickOpenOverDockedSideBar(dark: Boolean) {
+        val backend = FakeWorkspaceBackend(initialFiles = linkedMapOf("src/alpha.rs" to "fn a() {}\n", "src/beta.rs" to "fn b() {}\n"))
+        val theme = showGlass(dark, backend) {
+            it.showView(SideView.Explorer)
+            it.openPalette(PaletteMode.Files)
+        }
+        compose.waitUntil(5000) { badgeNodes("RS").size >= 2 }
+        compose.waitForIdle()
+        val frame = compose.onRoot().captureToImage().toPixelMap()
+        // Both Rust files are listed in Quick Open over the docked Explorer: the first row is selected, the second is not.
+        val rows = badgeNodes("RS").sortedBy { it.boundsInRoot.top }
+        assertEquals("the Explorer behind the palette lists no Rust file", 2, rows.size)
+        rows.forEachIndexed { i, node ->
+            assertRenderedBadge("quick open selected=${i == 0}", frame, node, theme.paletteRowSurface(selected = i == 0))
+        }
+        capture("ui_quick_open_translucent", dark)
+    }
+
+    @Test @Config(qualifiers = "w900dp-h700dp-land-xhdpi")
+    fun quickOpenTranslucentLight() = quickOpenOverDockedSideBar(dark = false)
+
+    @Test @Config(qualifiers = "w900dp-h700dp-land-xhdpi")
+    fun quickOpenTranslucentDark() = quickOpenOverDockedSideBar(dark = true)
+
+    private fun translucentTabsBreadcrumbsAndLanguages(dark: Boolean) {
+        val theme = showGlass(dark) {
+            it.openFile("${it.backend.root}/web/app.ts", preview = false)
+            it.showView(SideView.Languages)
+        }
+        compose.waitForIdle()
+        val frame = compose.onRoot().captureToImage().toPixelMap()
+        val density = compose.activity.resources.displayMetrics.density
+        val editorLeft = 340 * density
+
+        val editorBadges = badgeNodes("TS").filter { it.boundsInRoot.left > editorLeft }.sortedBy { it.boundsInRoot.top }
+        assertEquals("one badge in the active tab and one in the breadcrumbs", 2, editorBadges.size)
+        assertRenderedBadge(
+            "active tab", frame, editorBadges[0],
+            theme.tabActiveBackground.compositeOver(theme.editorGroupHeaderBackground.compositeOver(theme.editorContentSurface())),
+        )
+        assertRenderedBadge("breadcrumb", frame, editorBadges[1], theme.editorContentSurface())
+
+        // Every Languages row's badge sits in a box painted with the input background over the side bar.
+        val languageBadges = compose.onAllNodes(SemanticsMatcher("short badge label in the side bar") { node ->
+            val label = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+            label != null && label in rawBadgeByLabel && node.boundsInRoot.left in (60 * density)..editorLeft
+        }, useUnmergedTree = true).fetchSemanticsNodes()
+        assertTrue("the Languages list shows badges", languageBadges.isNotEmpty())
+        languageBadges.forEach {
+            assertRenderedBadge("languages box", frame, it, theme.inputBackground.compositeOver(theme.sideBarSurface()))
+        }
+        capture("ui_badges_translucent_tabs_languages", dark)
+    }
+
+    @Test @Config(qualifiers = "w900dp-h700dp-land-xhdpi")
+    fun translucentTabsBreadcrumbsAndLanguagesLight() = translucentTabsBreadcrumbsAndLanguages(dark = false)
+
+    @Test @Config(qualifiers = "w900dp-h700dp-land-xhdpi")
+    fun translucentTabsBreadcrumbsAndLanguagesDark() = translucentTabsBreadcrumbsAndLanguages(dark = true)
 }

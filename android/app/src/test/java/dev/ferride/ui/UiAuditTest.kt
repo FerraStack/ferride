@@ -40,6 +40,15 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntRect
@@ -48,6 +57,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.WindowCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
+import dev.ferride.core.FileNode
+import dev.ferride.core.LspCompletion
 import dev.ferride.scm.FakeScmProvider
 import dev.ferride.scm.FakeScmRepo
 import dev.ferride.scm.ScmOperation
@@ -56,6 +67,7 @@ import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.theme.LightModern
 import dev.ferride.theme.VsCodeTheme
 import dev.ferride.workbench.FakeWorkspaceBackend
+import dev.ferride.workbench.CompletionPopupState
 import dev.ferride.workbench.ContextMenuItem
 import dev.ferride.workbench.ContextMenuRequest
 import dev.ferride.workbench.PanelTab
@@ -67,6 +79,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -365,15 +378,39 @@ class UiAuditTest {
             for (tabBg in listOf(theme.tabActiveBackground, theme.tabInactiveBackground)) {
                 assertReadableOn("tab", theme, tabBg.compositeOver(theme.editorGroupHeaderBackground.compositeOver(theme.editorContentSurface())))
             }
-            for (selected in listOf(false, true)) assertReadableOn("palette selected=$selected", theme, theme.paletteRowSurface(selected, SCRIM_ALPHA))
+            for (selected in listOf(false, true)) assertReadableOn("palette selected=$selected", theme, theme.paletteRowSurface(selected))
         }
         // The second editor coat really changes a translucent theme's surface.
         assertTrue(translucentChrome.editorContentSurface() != translucentChrome.editorSurface())
         // And the palette's unselected row carries its own quick input coat on top of the panel's.
-        val once = translucentChrome.quickInputBackground.compositeOver(
-            Color.Black.copy(alpha = SCRIM_ALPHA).compositeOver(translucentChrome.editorSurface()),
+        assertTrue(translucentChrome.paletteRowSurface(false) != translucentChrome.palettePanelSurface())
+    }
+
+    /**
+     * Quick Open over a docked side bar: the panel is painted on its own opaque base, so the badge surface does not
+     * depend on what is under the overlay. With a black editor and a white side bar the old stack assumed the dimmed
+     * editor (about #7B7B7B once the white side bar really showed through: 1.97:1 for Rust orange).
+     */
+    @Test
+    fun quickOpenBadgesDoNotDependOnTheSurfaceUnderTheOverlay() {
+        val blackWithWhiteSidebar = DarkModern.copy(
+            name = "Black With White Side Bar",
+            activityBarBackground = Color.Black,
+            editorBackground = Color.Black,
+            sideBarBackground = Color.White,
+            quickInputBackground = Color(0x1A000000),
+            listActiveSelectionBackground = Color(0x1A000000),
         )
-        assertTrue(translucentChrome.paletteRowSurface(false, SCRIM_ALPHA) != once)
+        val whiteUnder = blackWithWhiteSidebar
+        val blackUnder = blackWithWhiteSidebar.copy(sideBarBackground = Color.Black)
+        for (selected in listOf(false, true)) {
+            assertEquals(blackUnder.paletteRowSurface(selected), whiteUnder.paletteRowSurface(selected))
+            assertReadableOn("quick open selected=$selected", whiteUnder, whiteUnder.paletteRowSurface(selected))
+        }
+        // The same checks on the other built-in themes and a translucent one.
+        for (theme in listOf(DarkModern, LightModern, translucentChrome)) {
+            for (selected in listOf(false, true)) assertReadableOn("quick open selected=$selected", theme, theme.paletteRowSurface(selected))
+        }
     }
 
     // ----- UI-019/021/023/025: Search toggles, toast announcement, popup close targets, Languages actions --
@@ -417,25 +454,31 @@ class UiAuditTest {
         state.start("src/main.rs")
         state.showView(SideView.Search)
         compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        val density = compose.activity.resources.displayMetrics.density
         for (name in listOf("Match Case", "Match Whole Word", "Use Regular Expression")) {
             val toggle = compose.onNode(hasContentDescription(name) and hasRole(Role.Switch))
             toggle.assertHasClickAction()
             toggle.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Off"))
+            // The semantics node and the click target are the whole 28 dp slot; only the painted chip inside is inset.
             val bounds = toggle.fetchSemanticsNode().boundsInRoot
-            val density = compose.activity.resources.displayMetrics.density
-            assertTrue("$name target ${bounds.width / density} dp", bounds.width >= 28 * density - 1)
+            assertEquals("$name width", 28 * density, bounds.width, 1f)
+            assertEquals("$name height", 28 * density, bounds.height, 1f)
         }
-        compose.onNode(hasContentDescription("Use Regular Expression")).performClick()
+        val regex = compose.onNode(hasContentDescription("Use Regular Expression"))
+        // A tap in the 2 dp margin of the slot (outside the painted 24 dp chip) still toggles it.
+        regex.performTouchInput { click(Offset(density * 1f, height / 2f)) }
         compose.waitForIdle()
-        compose.onNode(hasContentDescription("Use Regular Expression")).assert(
-            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On"),
-        )
+        regex.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On"))
         compose.runOnIdle { assertTrue(state.searchRegex) }
+        regex.performClick()
+        compose.waitForIdle()
+        regex.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Off"))
+        compose.runOnIdle { assertFalse(state.searchRegex) }
     }
 
     @Test
     fun languageServerActionsAreButtonsWhenFerruxIsReady() {
-        val backend = FakeWorkspaceBackend(ferruxProvider = { dev.ferride.workbench.FerruxStatus.Ready("Ferrux (API v1)") })
+        val backend = FakeWorkspaceBackend(ferruxProvider = { dev.ferride.core.FerruxStatus.Ready("Ferrux (API v1)") })
         val state = WorkbenchState(backend, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
         state.start("src/main.rs")
         state.showView(SideView.Languages)
@@ -503,45 +546,183 @@ class UiAuditTest {
         }
     }
 
+    // ----- UI-026 on the real workbench: the drawer, its actions and the scrim are inert behind the menu ----------
+
+    private val closeSideBarScrim = SemanticsMatcher("has the Close side bar click label") {
+        it.config.getOrNull(SemanticsActions.OnClick)?.label == "Close side bar"
+    }
+
+    private fun menuOverARealWorkbench(): WorkbenchState {
+        val state = workbench()
+        state.start("src/main.rs")
+        state.showView(SideView.Explorer)
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.waitForIdle()
+        // Before the menu: the drawer is open and its Explorer actions and Close side bar scrim are reachable.
+        compose.onNode(hasContentDescription("New File…") and hasRole(Role.Button)).assertExists()
+        compose.onNode(closeSideBarScrim).assertExists()
+        compose.runOnIdle {
+            state.openExplorerMenu(FileNode(state.backend.name, state.backend.root, "", true, false), 40f, 40f)
+        }
+        compose.waitForIdle()
+        return state
+    }
+
+    private fun assertBackgroundIsInert() {
+        compose.onAllNodes(hasContentDescription("New File…")).assertCountEquals(0)
+        compose.onAllNodes(closeSideBarScrim).assertCountEquals(0)
+        compose.onAllNodesWithContentDescription("Notifications").assertCountEquals(0)
+        compose.onAllNodes(hasText("main.rs")).assertCountEquals(0)
+        menuRow("New File…").assertExists()
+    }
+
+    private fun menuStaysModalOverTheDrawer() {
+        val state = menuOverARealWorkbench()
+        assertBackgroundIsInert()
+        menuRow("New File…").assertIsFocused()
+
+        // Tab, Shift+Tab and the arrows move inside the menu only.
+        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+        menuRow("New Folder…").assertIsFocused()
+        compose.onRoot().performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) } }
+        menuRow("New File…").assertIsFocused()
+        compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        menuRow("New Folder…").assertIsFocused()
+        compose.runOnIdle { assertTrue(state.sideBarVisible); assertNotNull(state.contextMenu) }
+
+        // Escape closes the menu and nothing else; the drawer, its actions and the tab are still there.
+        compose.onRoot().performKeyInput { pressKey(Key.Escape) }
+        compose.waitForIdle()
+        compose.runOnIdle { assertNull(state.contextMenu); assertTrue(state.sideBarVisible); assertEquals(1, state.tabs.size) }
+        compose.onNode(hasContentDescription("New File…") and hasRole(Role.Button)).assertExists()
+        compose.onNode(closeSideBarScrim).assertExists()
+
+        // An outside tap closes only the menu too.
+        compose.runOnIdle {
+            state.openExplorerMenu(FileNode(state.backend.name, state.backend.root, "", true, false), 40f, 40f)
+        }
+        compose.waitForIdle()
+        assertBackgroundIsInert()
+        compose.onRoot().performTouchInput { click(Offset(width - 4f, height - 4f)) }
+        compose.waitForIdle()
+        compose.runOnIdle { assertNull(state.contextMenu); assertTrue(state.sideBarVisible); assertEquals(1, state.tabs.size) }
+        compose.onNode(hasContentDescription("New File…") and hasRole(Role.Button)).assertExists()
+    }
+
+    @Test
+    fun contextMenuIsolatesTheDrawerOnAPhone() = menuStaysModalOverTheDrawer()
+
+    @Test @Config(qualifiers = "w320dp-h720dp-port-xhdpi")
+    fun contextMenuIsolatesTheDrawerAt320dp() = menuStaysModalOverTheDrawer()
+
+    @Test @Config(qualifiers = "w480dp-h720dp-port-xhdpi")
+    fun contextMenuIsolatesTheDrawerAt480dp() = menuStaysModalOverTheDrawer()
+
+    @Test @Config(qualifiers = "w640dp-h360dp-land-xhdpi")
+    fun contextMenuIsolatesTheDrawerInLandscape() = menuStaysModalOverTheDrawer()
+
+    @Test
+    fun pendingCompletionDoesNotReceiveTheMenusNavigationKeys() {
+        val state = workbench()
+        state.start("src/main.rs")
+        state.showView(SideView.Explorer)
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.waitForIdle()
+        val text = state.activeModel!!.text()
+        val popup = CompletionPopupState(
+            path = state.activeTab!!.path, anchorOffset = 0, caretOffset = 0, prefix = "",
+            items = listOf(LspCompletion("alpha", "fn", "alpha()"), LspCompletion("beta", "fn", "beta()")),
+        )
+        compose.runOnIdle {
+            state.lsp.showCompletionForTest(popup)
+            state.openExplorerMenu(FileNode(state.backend.name, state.backend.root, "", true, false), 40f, 40f)
+        }
+        compose.waitForIdle()
+        menuRow("New File…").assertIsFocused()
+        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+        menuRow("New Folder…").assertIsFocused()
+        compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+        menuRow("New File…").assertIsFocused()
+        compose.runOnIdle {
+            assertEquals("the completion list was not driven by the menu's keys", 0, state.lsp.completionPopup!!.selectedIndex)
+            assertEquals("nothing was accepted into the editor", text, state.activeModel!!.text())
+        }
+    }
+
     // ----- UI-028: Find/Replace keep focus when the window crosses the wide breakpoint (rotation) -----
 
-    private fun findKeepsFocusAcrossTheBreakpoint(field: String) {
+    private class RecordingKeyboard : SoftwareKeyboardController {
+        var shown = 0
+        var hidden = 0
+        override fun show() { shown++ }
+        override fun hide() { hidden++ }
+    }
+
+    private fun selectionOf(field: String) =
+        compose.onNodeWithContentDescription(field).fetchSemanticsNode().config.getOrNull(SemanticsProperties.TextSelectionRange)
+
+    private fun select(field: String, start: Int, end: Int) {
+        compose.onNodeWithContentDescription(field).performSemanticsAction(SemanticsActions.SetSelection) { it(start, end, true) }
+        compose.waitForIdle()
+    }
+
+    /**
+     * Crosses the wide breakpoint with real focus, a real (non-end) selection and the keyboard either up or dismissed:
+     * focus and selection come back, a dismissed keyboard stays dismissed, a visible one stays visible.
+     */
+    private fun findKeepsFocusAcrossTheBreakpoint(field: String, keyboardUp: Boolean) {
         val state = workbench()
         state.start("src/main.rs")
         state.find.replaceVisible = true
         var width by mutableStateOf(360.dp)
+        val keyboard = RecordingKeyboard()
         compose.setContent {
-            CompositionLocalProvider(LocalWorkbenchColors provides DarkModern) { FindWidget(state, 0, width) }
+            CompositionLocalProvider(LocalWorkbenchColors provides DarkModern, LocalSoftwareKeyboardController provides keyboard) {
+                FindWidget(state, 0, width, imeVisible = keyboardUp)
+            }
         }
         compose.waitForIdle()
         val input = compose.onNodeWithContentDescription(field)
         input.performClick()
-        input.performTextInput("ab")
+        input.performTextInput("abc")
         input.assertIsFocused()
+        select(field, 1, 2)
+        assertEquals(TextRange(1, 2), selectionOf(field))
 
-        // Portrait -> landscape: the compact layout is replaced by the wide one.
-        compose.runOnIdle { width = 640.dp }
-        compose.waitForIdle()
-        compose.onNodeWithContentDescription(field).assertIsFocused()
-        compose.onNodeWithContentDescription(field).performTextInput("c")
-        compose.onNodeWithContentDescription(field).assertTextEquals("abc")
-
-        // And back.
-        compose.runOnIdle { width = 360.dp }
-        compose.waitForIdle()
-        compose.onNodeWithContentDescription(field).assertIsFocused()
-        compose.onNodeWithContentDescription(field).performTextInput("d")
-        compose.onNodeWithContentDescription(field).assertTextEquals("abcd")
+        for ((target, label) in listOf(640.dp to "wide", 360.dp to "compact")) {
+            keyboard.shown = 0
+            keyboard.hidden = 0
+            compose.runOnIdle { width = target }
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription(field).assertIsFocused()
+            assertEquals("$label: the selection survives the layout switch", TextRange(1, 2), selectionOf(field))
+            if (keyboardUp) {
+                assertTrue("$label: a visible keyboard stays up", keyboard.shown > 0)
+                assertEquals(0, keyboard.hidden)
+            } else {
+                assertEquals("$label: a dismissed keyboard is not raised again", 0, keyboard.shown)
+                assertTrue("$label: focus restored without leaving the keyboard up", keyboard.hidden > 0)
+            }
+        }
+        // Typing replaces the selected "b" in the middle of the text, in the field that kept focus.
+        compose.onNodeWithContentDescription(field).performTextInput("X")
+        compose.onNodeWithContentDescription(field).assertTextEquals("aXc")
         compose.runOnIdle {
-            assertEquals("abcd", if (field == "Find") state.find.query else state.find.replacement)
+            assertEquals("aXc", if (field == "Find") state.find.query else state.find.replacement)
         }
     }
 
     @Test
-    fun findFieldKeepsFocusAndTypingAcrossTheWideBreakpoint() = findKeepsFocusAcrossTheBreakpoint("Find")
+    fun findFieldKeepsFocusSelectionAndAVisibleKeyboardAcrossTheWideBreakpoint() = findKeepsFocusAcrossTheBreakpoint("Find", keyboardUp = true)
 
     @Test
-    fun replaceFieldKeepsFocusAndTypingAcrossTheWideBreakpoint() = findKeepsFocusAcrossTheBreakpoint("Replace")
+    fun findFieldKeepsFocusSelectionAndADismissedKeyboardAcrossTheWideBreakpoint() = findKeepsFocusAcrossTheBreakpoint("Find", keyboardUp = false)
+
+    @Test
+    fun replaceFieldKeepsFocusSelectionAndAVisibleKeyboardAcrossTheWideBreakpoint() = findKeepsFocusAcrossTheBreakpoint("Replace", keyboardUp = true)
+
+    @Test
+    fun replaceFieldKeepsFocusSelectionAndADismissedKeyboardAcrossTheWideBreakpoint() = findKeepsFocusAcrossTheBreakpoint("Replace", keyboardUp = false)
 
     @Test
     fun settingsCheckboxExposesRoleAndTogglesViaSemantics() {

@@ -106,6 +106,8 @@ fun CommandPalette(state: WorkbenchState, maxWidth: Dp, autoFocus: Boolean = tru
             Modifier
                 .width(minOf(600.dp, maxWidth - 16.dp))
                 .shadow(16.dp, RoundedCornerShape(8.dp))
+                // An opaque base under the quick input coat: the badge surface is then known (WorkbenchColors.paletteRowSurface).
+                .background(c.chromeSurface(), RoundedCornerShape(8.dp))
                 .background(c.quickInputBackground, RoundedCornerShape(8.dp))
                 .border(1.dp, c.panelBorder, RoundedCornerShape(8.dp))
                 .padding(6.dp),
@@ -188,7 +190,7 @@ private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: 
         if (files) {
             FileIcon(
                 item.label,
-                background = c.paletteRowSurface(selected, SCRIM_ALPHA),
+                background = c.paletteRowSurface(selected),
             )
             Spacer(Modifier.width(6.dp))
         }

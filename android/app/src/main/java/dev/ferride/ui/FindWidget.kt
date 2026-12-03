@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,7 +65,14 @@ internal val FIND_WIDE_MIN_WIDTH = 420.dp
 /** VS Code's find/replace widget, anchored to the editor's top-right corner. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun FindWidget(state: WorkbenchState, matchCount: Int, maxWidth: Dp, modifier: Modifier = Modifier) {
+fun FindWidget(
+    state: WorkbenchState,
+    matchCount: Int,
+    maxWidth: Dp,
+    modifier: Modifier = Modifier,
+    /** Overrides the detected keyboard state (tests, where the window has no real IME insets). */
+    imeVisible: Boolean? = null,
+) {
     val c = LocalWorkbenchColors.current
     val f = state.find
     // The caller keeps 14 dp to the editor's right edge. On a narrow window (or at a large font, where the
@@ -75,15 +85,29 @@ fun FindWidget(state: WorkbenchState, matchCount: Int, maxWidth: Dp, modifier: M
     var focused by remember { mutableStateOf<FieldSession?>(null) }
     val compactNow by rememberUpdatedState(compact)
     val keyboard = LocalSoftwareKeyboardController.current
+    // Whether the keyboard was up while the current layout was stable. A layout switch re-creates the focused
+    // field and the IME may hide on its own while that happens, so the value is only refreshed in a stable layout.
+    val imeNow = imeVisible ?: WindowInsets.isImeVisible
+    val ime = remember { ImeMemory() }
+    SideEffect {
+        if (ime.compact == null || ime.compact == compact) {
+            ime.visible = imeNow
+            ime.compact = compact
+        }
+    }
     fun track(session: FieldSession, branchCompact: Boolean): (Boolean) -> Unit = { gained ->
         // A field leaving composition because the layout switched also reports a lost focus; that one is not the user's choice.
         if (gained) focused = session else if (focused === session && branchCompact == compactNow) focused = null
     }
     LaunchedEffect(compact) {
         focused?.let {
+            val wasUp = ime.visible
             runCatching { it.requester.requestFocus() }
-            keyboard?.show()
+            // Focus and selection come back; the keyboard only if it was up. A keyboard the user dismissed with Back
+            // stays dismissed (focusing a text field would otherwise raise it again).
+            if (wasUp) keyboard?.show() else keyboard?.hide()
         }
+        ime.compact = compact
     }
     Row(
         modifier
@@ -237,6 +261,12 @@ private fun FindField(
                 .onFocusChanged { onFocus(it.isFocused) },
         )
     }
+}
+
+/** The keyboard state remembered for the layout it was taken in ([compact] is null until the first composition). */
+private class ImeMemory {
+    var visible = false
+    var compact: Boolean? = null
 }
 
 /** A Find or Replace field's selection and focus handle, kept while the layout around it changes. */

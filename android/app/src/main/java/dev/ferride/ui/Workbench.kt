@@ -125,43 +125,46 @@ fun FerrideWorkbench(
                 val showSymbols = state.settings.extraKeys && state.activeModel != null &&
                     widthClass != WidthClass.Expanded && (keyboardUp || !hasHardwareKeyboard)
 
-                Column(
-                    Modifier.fillMaxSize().safeDrawingPadding()
-                        // A context menu is modal: hide the workbench behind it from accessibility traversal.
+                // A context menu is modal: the whole workbench behind it (the main column, the drawer with its
+                // Explorer actions, and the Close side bar scrim) leaves the accessibility tree while it is open.
+                Box(
+                    Modifier.fillMaxSize()
                         .then(if (state.contextMenu != null) Modifier.clearAndSetSemantics {} else Modifier),
                 ) {
-                    TitleBar(state, wide = widthClass == WidthClass.Expanded)
-                    Row(Modifier.weight(1f).fillMaxWidth()) {
-                        if (widthClass != WidthClass.Compact) ActivityBar(state, vertical = true)
-                        if (widthClass == WidthClass.Expanded && state.sideBarVisible) {
-                            SideBar(state, Modifier.width(280.dp).fillMaxHeight())
-                            Box(Modifier.width(1.dp).fillMaxHeight().background(colors.panelBorder))
+                    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        TitleBar(state, wide = widthClass == WidthClass.Expanded)
+                        Row(Modifier.weight(1f).fillMaxWidth()) {
+                            if (widthClass != WidthClass.Compact) ActivityBar(state, vertical = true)
+                            if (widthClass == WidthClass.Expanded && state.sideBarVisible) {
+                                SideBar(state, Modifier.width(280.dp).fillMaxHeight())
+                                Box(Modifier.width(1.dp).fillMaxHeight().background(colors.panelBorder))
+                            }
+                            Column(Modifier.weight(1f).fillMaxHeight().background(colors.editorBackground)) {
+                                EditorArea(state, Modifier.weight(1f))
+                                if (state.panelVisible) Panel(state, Modifier.height(panelHeight))
+                            }
                         }
-                        Column(Modifier.weight(1f).fillMaxHeight().background(colors.editorBackground)) {
-                            EditorArea(state, Modifier.weight(1f))
-                            if (state.panelVisible) Panel(state, Modifier.height(panelHeight))
-                        }
+                        if (showSymbols) SymbolsRow(state)
+                        StatusBar(state, compact = widthClass == WidthClass.Compact)
+                        if (widthClass == WidthClass.Compact && !keyboardUp) ActivityBar(state, vertical = false)
                     }
-                    if (showSymbols) SymbolsRow(state)
-                    StatusBar(state, compact = widthClass == WidthClass.Compact)
-                    if (widthClass == WidthClass.Compact && !keyboardUp) ActivityBar(state, vertical = false)
-                }
 
-                if (widthClass != WidthClass.Expanded && state.sideBarVisible) {
-                    // Side Bar as a drawer over a dimmed editor; tap outside to close.
-                    Box(
-                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = SCRIM_ALPHA)).clickable(
-                            interactionSource = MutableInteractionSource(),
-                            indication = null,
-                            onClickLabel = "Close side bar",
-                        ) { state.sideBarVisible = false },
-                    )
-                    SideBar(
-                        state,
-                        // Opaque base: a translucent side bar must not show the dimmed editor through the drawer.
-                        Modifier.safeDrawingPadding().fillMaxHeight().width(minOf(360.dp, maxWidth * 0.85f)).background(chrome),
-                    )
-                    BackHandler { state.sideBarVisible = false }
+                    if (widthClass != WidthClass.Expanded && state.sideBarVisible) {
+                        // Side Bar as a drawer over a dimmed editor; tap outside to close.
+                        Box(
+                            Modifier.fillMaxSize().background(Color.Black.copy(alpha = SCRIM_ALPHA)).clickable(
+                                interactionSource = MutableInteractionSource(),
+                                indication = null,
+                                onClickLabel = "Close side bar",
+                            ) { state.sideBarVisible = false },
+                        )
+                        SideBar(
+                            state,
+                            // Opaque base: a translucent side bar must not show the dimmed editor through the drawer.
+                            Modifier.safeDrawingPadding().fillMaxHeight().width(minOf(360.dp, maxWidth * 0.85f)).background(chrome),
+                        )
+                        BackHandler { state.sideBarVisible = false }
+                    }
                 }
 
                 if (state.paletteOpen) {

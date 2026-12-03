@@ -1346,6 +1346,19 @@ class WorkbenchState(
 
     // ----- keybindings -------------------------------------------------------
 
+    /**
+     * Whether the activity hands [event] to [onKeyEvent] before the focused view sees it: chords (Ctrl/Alt,
+     * Escape, F-keys), and the completion list's keys while it is showing. An open context menu owns the
+     * navigation keys: Tab, Up/Down and Enter go to its focused rows, not to a completion list behind it.
+     */
+    fun routesToKeybindings(event: KeyEvent): Boolean {
+        val chord = event.isCtrlPressed || event.isAltPressed || event.keyCode == KeyEvent.KEYCODE_ESCAPE ||
+            event.keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12
+        val completionKey = contextMenu == null && !paletteOpen && lsp.completionPopup != null &&
+            event.keyCode in COMPLETION_KEYS
+        return chord || completionKey
+    }
+
     /** Global keybinding dispatch for hardware keyboards. */
     fun onKeyEvent(event: KeyEvent): Boolean {
         // The context menu is modal: Escape closes it, and no other chord reaches the workbench behind it.
@@ -1676,6 +1689,13 @@ class WorkbenchState(
         private const val MAX_RECENT = 5
         private const val DEFAULT_TERMINAL_ROWS = 24
         private const val DEFAULT_TERMINAL_COLS = 80
+        private val COMPLETION_KEYS = intArrayOf(
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_TAB,
+        )
     }
 }
 

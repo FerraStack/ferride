@@ -84,11 +84,15 @@ internal fun WorkbenchColors.editorSurface(): Color = editorBackground.composite
 /** Tabs and breadcrumbs sit in the editor area, which paints the editor background a second time over [editorSurface]. */
 internal fun WorkbenchColors.editorContentSurface(): Color = editorBackground.compositeOver(editorSurface())
 
-/** The quick input (command palette) panel over the dimmed workbench: scrim, then the panel, then each unselected row's own coat. */
-internal fun WorkbenchColors.paletteRowSurface(selected: Boolean, scrimAlpha: Float): Color {
-    val panel = quickInputBackground.compositeOver(Color.Black.copy(alpha = scrimAlpha).compositeOver(editorSurface()))
-    return (if (selected) listActiveSelectionBackground else quickInputBackground).compositeOver(panel)
-}
+/**
+ * The quick input (command palette) panel is painted on its own opaque base (the root chrome), so what the
+ * badge sits on never depends on the surface under the overlay (a docked side bar, a tab strip): base, then the
+ * panel coat, then each row's own coat. The scrim is drawn before the panel and does not reach it.
+ */
+internal fun WorkbenchColors.palettePanelSurface(): Color = quickInputBackground.compositeOver(chromeSurface())
+
+internal fun WorkbenchColors.paletteRowSurface(selected: Boolean): Color =
+    (if (selected) listActiveSelectionBackground else quickInputBackground).compositeOver(palettePanelSurface())
 
 /** Small (9 sp) badge lettering is not large text: it needs the WCAG AA ratio for body text. */
 internal const val BADGE_MIN_CONTRAST = 4.5f
