@@ -1,5 +1,6 @@
 package dev.ferride.ui
 
+import android.os.Looper
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -20,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -72,7 +74,16 @@ class ScmScreenshotTest {
         try {
             if (wholeScreen) {
                 compose.mainClock.autoAdvance = false
+                // The dialog is a window of its own and nothing brings it up while the clock is driven by hand: run the looper and
+                // the frames it needs for its first composition, layout and draw, then capture. (Both the old capture on `main`
+                // and the first version of this one showed the editor behind it instead of the dialog.) No Compose query here:
+                // each one waits for idle.
+                repeat(40) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeByFrame()
+                }
                 compose.mainClock.advanceTimeBy(500)
+                shadowOf(Looper.getMainLooper()).idle()
             } else {
                 compose.waitForIdle()
             }
