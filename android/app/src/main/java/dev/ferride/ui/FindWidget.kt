@@ -223,10 +223,12 @@ private class FieldSession {
 private fun FindToggle(label: String, description: String, on: Boolean, onChange: (Boolean) -> Unit) {
     val c = LocalWorkbenchColors.current
     Box(
-        Modifier.padding(start = 2.dp).width(26.dp).height(26.dp)
+        // At least the 26 dp chip, and as large as its lettering needs: a larger font made the lettering taller than a fixed box.
+        Modifier.padding(start = 2.dp).widthIn(min = 26.dp).heightIn(min = 26.dp)
             .background(if (on) c.listActiveSelectionBackground else c.quickInputBackground, RoundedCornerShape(3.dp))
             .border(1.dp, if (on) c.focusBorder else c.quickInputBackground, RoundedCornerShape(3.dp))
-            .clickable(onClickLabel = description) { onChange(!on) },
+            .clickable(onClickLabel = description) { onChange(!on) }
+            .padding(horizontal = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, color = c.inputForeground, fontSize = 11.sp)

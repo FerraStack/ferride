@@ -386,11 +386,16 @@ audit_find_ime() {
   adb exec-out screencap -p > "$out/emulator_audit_replace_ime_${theme}.png"
 
   # A real rotation (portrait -> landscape crosses the wide breakpoint, so Find is rebuilt) with the IME shown.
+  # In landscape the keyboard takes most of the short display and the editor area (and with it Find) has no room left, so
+  # Find is not in the UI dump there: check the rotation and the keyboard, and that Find is still open back in portrait.
   set_rotation 1
-  expect_text '1 of 2' 'Find stays open after rotating to landscape with the IME shown'
+  wait_rotation 1 'the display is in landscape'
+  wait_for_ime true
+  alive 'rotating to landscape with the IME shown'
   adb exec-out screencap -p > "$out/emulator_audit_find_rotate_landscape_ime_${theme}.png"
   set_rotation 0
-  expect_text '1 of 2' 'Find stays open after rotating back to portrait'
+  wait_rotation 0 'the display is back in portrait'
+  expect_text '1 of 2' 'Find stays open after rotating to landscape with the IME shown and back'
   adb exec-out screencap -p > "$out/emulator_audit_find_rotate_portrait_ime_${theme}.png"
 
   adb shell input keyevent 4
@@ -423,6 +428,19 @@ dump_rotation() {
   grep -o 'rotation="[0-9]"' <<<"$1" | head -1 | tr -dc '0-9' || true
 }
 
+# Waits for the display rotation $1 (0 portrait, 1 landscape) to show in the UI dump.
+wait_rotation() {
+  local want="$1" desc="$2" dump="" i
+  for i in $(seq 1 10); do
+    dump="$(ui_dump)"
+    if [ "$(dump_rotation "$dump")" = "$want" ]; then return 0; fi
+    sleep 1
+  done
+  echo "::error::$desc: expected rotation $want, got '$(dump_rotation "$dump")'"
+  adb exec-out screencap -p > "$out/failure.png" || true
+  exit 1
+}
+
 # The Find or Replace field has to be the same live field after a rotation: $1 is focused and $2 is not, the display has
 # the rotation $3, and the field holds $4 (so the caret survived: see the typed character landing where it was left).
 assert_field_state() {
@@ -445,7 +463,7 @@ assert_field_state() {
 # dismissed. For each field: focus, the display rotation, the keyboard state and the caret are checked after each
 # rotation, and a character is typed without tapping the field again: it must land at the caret the user left.
 audit_find_focus_across_rotation() {
-  local theme="$1" field other seed want keyboard rotation
+  local theme="$1" field other seed want keyboard rotation carried
   for field in Find Replace; do
     if [ "$field" = Find ]; then
       other=Replace
@@ -469,8 +487,25 @@ audit_find_focus_across_rotation() {
         adb shell input keyevent 4 # the first Back hides the keyboard and keeps Find open
         wait_for_ime false
       fi
+      carried=0
       for rotation in 1 0; do
         set_rotation "$rotation"
+        if [ "$keyboard" = shown ] && [ "$rotation" = 1 ]; then
+          # Landscape under the keyboard leaves the editor area, and Find with it, no room: its fields are not in the UI
+          # dump. Check the rotation and that the keyboard stays up, type without a tap (the character goes to the field that
+          # kept focus, at its caret) and read the field back in portrait.
+          wait_rotation 1 "$field: the display is in landscape with the keyboard shown"
+          wait_for_ime true
+          adb exec-out screencap -p > "$out/emulator_audit_find_${field}_rotation${rotation}_${keyboard}_${theme}.png"
+          adb shell input text X
+          carried=1
+          continue
+        fi
+        if [ "$carried" = 1 ]; then
+          assert_field_state "$field" "$other" "$rotation" "$want" "$field took the character typed in landscape at its caret (keyboard $keyboard)"
+          adb shell input keyevent 67
+          carried=0
+        fi
         assert_field_state "$field" "$other" "$rotation" "$seed" "$field keeps focus after rotating to $rotation with the keyboard $keyboard"
         if [ "$keyboard" = shown ]; then
           wait_for_ime true

@@ -684,6 +684,8 @@ class UiAuditScreenshotTest {
         for (glyph in listOf("Aa", "ab", ".*", "Replace", "All")) {
             reachable(glyph, compose.onNode(hasText(glyph) and hasClickAction()))
         }
+        // The lettering of the option toggles is whole, not cut by its chip, even at a 200 % font.
+        for (glyph in listOf("Aa", "ab", ".*")) text(glyph).assertWholeText()
         capture("ui_find_narrow$tag", dark)
 
         compose.onNodeWithContentDescription("Next Match").performClick()
