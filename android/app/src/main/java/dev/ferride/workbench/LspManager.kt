@@ -734,6 +734,16 @@ class LspManager(
         return true
     }
 
+    /** Test seam: shows a completion list without a language server behind it. */
+    internal fun showCompletionForTest(popup: CompletionPopupState) {
+        completionPopup = popup
+    }
+
+    /** Test seam: shows a hover card without a language server behind it. */
+    internal fun showHoverForTest(popup: HoverPopupState) {
+        hoverPopup = popup
+    }
+
     fun dismissCompletion() {
         retireServerRequest()
         completionPopup = null

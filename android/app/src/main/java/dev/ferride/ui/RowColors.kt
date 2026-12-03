@@ -1,10 +1,8 @@
 package dev.ferride.ui
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.ferride.editor.Contrast
 import dev.ferride.theme.WorkbenchColors
 
 /** The smallest height of a row that is tapped (Material and Android accessibility guidance). */
@@ -29,17 +27,14 @@ internal object RowColors {
     fun pickerBackground(selected: Boolean, c: WorkbenchColors): Color =
         if (selected) c.listActiveSelectionBackground else c.quickInputBackground
 
-    fun pickerLabel(c: WorkbenchColors): Color = c.inputForeground
-
     /**
-     * The ink of the letters a filter matched (drawn bold): the theme's focus blue where it reads on the
-     * row's fill at 4.5:1, else the nearest color of its hue that does ([Contrast.readable]). The dark
-     * theme's blue on its selection fill is 3.56:1 as it comes.
+     * What a picker row's text is drawn in: the theme's ink where it reaches 4.5:1 on the surface the row paints
+     * (translucent coats composited, [paletteRowSurface]), else the nearest step that does. The letters a filter
+     * matched keep this ink and are only bold, so they read exactly as well as the label.
      */
-    fun pickerMatch(selected: Boolean, c: WorkbenchColors): Color =
-        Color(Contrast.readable(c.focusBorder.toArgb(), pickerBackground(selected, c).toArgb()))
+    fun pickerLabel(selected: Boolean, c: WorkbenchColors): Color = readableOn(c.inputForeground, c.paletteRowSurface(selected))
 
-    /** The grey of a description is for the plain row: on the selection fill it is under 4.5:1 in both themes. */
+    /** The grey of a description, on the same surface and with the same guarantee as [pickerLabel]. */
     fun pickerSecondary(selected: Boolean, c: WorkbenchColors): Color =
-        if (selected) c.inputForeground else c.descriptionForeground
+        readableOn(c.descriptionForeground, c.paletteRowSurface(selected))
 }

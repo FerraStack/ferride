@@ -29,8 +29,9 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * The letters a filter matched in the Insert Snippet list, as drawn: the pixels of a filtered row are read
- * back from the rendered frame, and the bold match ink in them reads on the row's fill at 4.5:1 (the
- * selected row's fill in the dark theme is the case that was 3.56:1), in both themes.
+ * back from the rendered frame, and the bold matched letters (in the row's checked ink, not a separate
+ * highlight color) read on the row's fill at 4.5:1 (the dark theme's selected row was 3.56:1 with the focus
+ * blue), in both themes.
  */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -72,7 +73,7 @@ class PickerMatchContrastTest {
         val count = rows.fetchSemanticsNodes().size
         assertTrue("the filter leaves several rows: $count", count > index)
         val image = rows[index].captureToImage().toPixelMap()
-        val ink = RowColors.pickerMatch(selected, c).toArgb()
+        val ink = RowColors.pickerLabel(selected, c).toArgb()
         // The row's own fill, read from a pixel of its left padding (before any text).
         val fill = image[6, image.height / 2].toArgb()
         var inked = 0

@@ -33,8 +33,13 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,55 +99,84 @@ fun FerrideWorkbench(
         config.keyboard != Configuration.KEYBOARD_NOKEYS &&
             config.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES
         )
+    val chrome = workbenchChrome(colors.activityBarBackground)
     CompositionLocalProvider(LocalWorkbenchColors provides colors) {
         MaterialTheme(colorScheme = scheme) {
-            BoxWithConstraints(modifier.fillMaxSize().background(colors.activityBarBackground)) {
+            BoxWithConstraints(modifier.fillMaxSize().background(chrome)) {
                 val widthClass = when {
                     maxWidth >= 840.dp -> WidthClass.Expanded
                     maxWidth >= 600.dp -> WidthClass.Medium
                     else -> WidthClass.Compact
                 }
+                // Both safe-drawing gutters are painted by the root chrome. Full-window scrims
+                // dim those surfaces too, including on a light custom activity bar.
+                val scrimCount = listOf(
+                    widthClass != WidthClass.Expanded && state.sideBarVisible,
+                    state.paletteOpen,
+                    state.scm.quickPick != null,
+                    state.scm.inputBox != null,
+                ).count { it }
+                var barSurface = chrome
+                repeat(scrimCount) { barSurface = Color.Black.copy(alpha = SCRIM_ALPHA).compositeOver(barSurface) }
+                SystemBarAppearance(status = barSurface, navigation = barSurface)
                 LaunchedEffect(widthClass) {
+                    val wasDocked = state.sideBarDocked
                     state.compactWindow = widthClass == WidthClass.Compact
                     state.sideBarDocked = widthClass == WidthClass.Expanded
-                    if (state.sideBarDocked) state.sideBarVisible = true
+                    if (state.sideBarDocked) {
+                        state.sideBarVisible = true
+                    } else if (wasDocked) {
+                        // Leaving the docked layout (a rotation back to portrait): the Side Bar was always showing there, so
+                        // without this it would reappear as a drawer over the editor, and over an open Find.
+                        state.sideBarVisible = false
+                    }
                 }
                 val panelHeight = if (widthClass == WidthClass.Expanded) 220.dp else maxHeight * 0.38f
+                // Measured here: the inner Box below is a different layout scope and cannot read this one's maxWidth.
+                val drawerWidth = minOf(360.dp, maxWidth * 0.85f)
                 val showSymbols = state.settings.extraKeys && state.activeModel != null &&
                     widthClass != WidthClass.Expanded && (keyboardUp || !hasHardwareKeyboard)
 
-                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    TitleBar(state, wide = widthClass == WidthClass.Expanded)
-                    Row(Modifier.weight(1f).fillMaxWidth()) {
-                        if (widthClass != WidthClass.Compact) ActivityBar(state, vertical = true)
-                        if (widthClass == WidthClass.Expanded && state.sideBarVisible) {
-                            SideBar(state, Modifier.width(280.dp).fillMaxHeight())
-                            Box(Modifier.width(1.dp).fillMaxHeight().background(colors.panelBorder))
+                // A context menu is modal: the whole workbench behind it (the main column, the drawer with its
+                // Explorer actions, and the Close side bar scrim) leaves the accessibility tree while it is open.
+                Box(
+                    Modifier.fillMaxSize()
+                        .then(if (state.contextMenu != null) Modifier.clearAndSetSemantics {} else Modifier),
+                ) {
+                    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        TitleBar(state, wide = widthClass == WidthClass.Expanded)
+                        Row(Modifier.weight(1f).fillMaxWidth()) {
+                            if (widthClass != WidthClass.Compact) ActivityBar(state, vertical = true)
+                            if (widthClass == WidthClass.Expanded && state.sideBarVisible) {
+                                SideBar(state, Modifier.width(280.dp).fillMaxHeight())
+                                Box(Modifier.width(1.dp).fillMaxHeight().background(colors.panelBorder))
+                            }
+                            Column(Modifier.weight(1f).fillMaxHeight().background(colors.editorBackground)) {
+                                EditorArea(state, Modifier.weight(1f))
+                                if (state.panelVisible) Panel(state, Modifier.height(panelHeight))
+                            }
                         }
-                        Column(Modifier.weight(1f).fillMaxHeight().background(colors.editorBackground)) {
-                            EditorArea(state, Modifier.weight(1f))
-                            if (state.panelVisible) Panel(state, Modifier.height(panelHeight))
-                        }
+                        if (showSymbols) SymbolsRow(state)
+                        StatusBar(state, compact = widthClass == WidthClass.Compact)
+                        if (widthClass == WidthClass.Compact && !keyboardUp) ActivityBar(state, vertical = false)
                     }
-                    if (showSymbols) SymbolsRow(state)
-                    StatusBar(state, compact = widthClass == WidthClass.Compact)
-                    if (widthClass == WidthClass.Compact && !keyboardUp) ActivityBar(state, vertical = false)
-                }
 
-                if (widthClass != WidthClass.Expanded && state.sideBarVisible) {
-                    // Side Bar as a drawer over a dimmed editor; tap outside to close.
-                    Box(
-                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = SCRIM_ALPHA)).clickable(
-                            interactionSource = MutableInteractionSource(),
-                            indication = null,
-                            onClickLabel = "Close side bar",
-                        ) { state.sideBarVisible = false },
-                    )
-                    SideBar(
-                        state,
-                        Modifier.safeDrawingPadding().fillMaxHeight().width(minOf(360.dp, maxWidth * 0.85f)),
-                    )
-                    BackHandler { state.sideBarVisible = false }
+                    if (widthClass != WidthClass.Expanded && state.sideBarVisible) {
+                        // Side Bar as a drawer over a dimmed editor; tap outside to close.
+                        Box(
+                            Modifier.fillMaxSize().background(Color.Black.copy(alpha = SCRIM_ALPHA)).clickable(
+                                interactionSource = MutableInteractionSource(),
+                                indication = null,
+                                onClickLabel = "Close side bar",
+                            ) { state.sideBarVisible = false },
+                        )
+                        SideBar(
+                            state,
+                            // Opaque base: a translucent side bar must not show the dimmed editor through the drawer.
+                            Modifier.safeDrawingPadding().fillMaxHeight().width(drawerWidth).background(chrome),
+                        )
+                        BackHandler { state.sideBarVisible = false }
+                    }
                 }
 
                 if (state.paletteOpen) {
@@ -151,7 +185,7 @@ fun FerrideWorkbench(
                 }
 
                 state.contextMenu?.let { menu ->
-                    ContextMenuOverlay(menu) { state.contextMenu = null }
+                    ContextMenuOverlay(menu, onDismiss = { state.contextMenu = null })
                 }
 
                 state.deleteRequest?.let { node ->
@@ -183,11 +217,12 @@ fun FerrideWorkbench(
                         containerColor = colors.quickInputBackground,
                         title = { Text("Do you want to save the changes you made to ${tab.name}?", color = colors.inputForeground, fontSize = 16.sp) },
                         text = { Text("Your changes will be lost if you don't save them.", color = colors.descriptionForeground, fontSize = 13.sp) },
-                        confirmButton = { TextButton({ state.resolveCloseRequest(true) }) { Text("Save") } },
-                        dismissButton = {
-                            Row {
+                        // One wrapping row: three buttons side by side overflow the dialog at large font scales.
+                        confirmButton = {
+                            DialogButtonRow {
                                 TextButton({ state.resolveCloseRequest(false) }) { Text("Don't Save") }
                                 TextButton({ state.resolveCloseRequest(null) }) { Text("Cancel") }
+                                TextButton({ state.resolveCloseRequest(true) }) { Text("Save") }
                             }
                         },
                     )
@@ -200,12 +235,16 @@ fun FerrideWorkbench(
                     }
                     // Above the status and activity bars, and above the symbols row (45 dp) when it is shown.
                     val above = if (showSymbols) 80.dp + 45.dp else 80.dp
-                    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = above), contentAlignment = Alignment.BottomCenter) {
+                    // Not drawn while a context menu is open: the menu is modal, so the toast neither takes the outside
+                    // tap nor is announced behind it. The timer above keeps running.
+                    if (state.contextMenu == null) Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = above), contentAlignment = Alignment.BottomCenter) {
                         Text(
                             msg,
                             color = colors.inputForeground,
                             fontSize = 13.sp,
                             modifier = Modifier
+                                // Announced by screen readers when it appears (it disappears after 4 s).
+                                .semantics { liveRegion = LiveRegionMode.Polite }
                                 .padding(horizontal = 16.dp)
                                 .background(colors.quickInputBackground, RoundedCornerShape(6.dp))
                                 .clickable { state.message = null }

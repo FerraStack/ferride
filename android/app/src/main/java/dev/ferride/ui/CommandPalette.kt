@@ -41,7 +41,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
@@ -111,6 +114,9 @@ fun CommandPalette(state: WorkbenchState, maxWidth: Dp, autoFocus: Boolean = tru
             Modifier
                 .width(minOf(600.dp, maxWidth - 16.dp))
                 .shadow(16.dp, RoundedCornerShape(8.dp))
+                // An opaque base under the quick input coat: the row surface is then known (WorkbenchColors.paletteRowSurface),
+                // and it is the editor surface the theme's ink is chosen for, not the (possibly opposite) activity bar.
+                .background(c.paletteBaseSurface(), RoundedCornerShape(8.dp))
                 .background(c.quickInputBackground, RoundedCornerShape(8.dp))
                 .border(1.dp, c.panelBorder, RoundedCornerShape(8.dp))
                 .padding(6.dp),
@@ -151,7 +157,7 @@ fun CommandPalette(state: WorkbenchState, maxWidth: Dp, autoFocus: Boolean = tru
                     cursorBrush = SolidColor(c.editorCursor),
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { items.firstOrNull()?.run?.invoke() }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = state.palettePlaceholder() },
                 )
             }
             // A pick (Insert Snippet, Language Mode…) is tapped: each row is a target of its own, and the list
@@ -212,7 +218,10 @@ private fun Modifier.wholeRows(row: Int): Modifier = if (row <= 0) this else lay
 
 @Composable
 private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: WorkbenchColors, touch: Boolean = false) {
-    val secondary = RowColors.pickerSecondary(selected, c)
+    // Ink is checked against the surface the row actually paints, so a translucent theme colour cannot hide it.
+    val surface = c.paletteRowSurface(selected)
+    val ink = RowColors.pickerLabel(selected, c)
+    val dim = RowColors.pickerSecondary(selected, c)
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = if (touch) MinTouchTarget else 0.dp)
@@ -223,19 +232,22 @@ private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         item.symbolKind?.let { kind ->
-            CodiconIcon(SymbolIcons.glyph(kind), SymbolIcons.color(kind, c.isDark, c.inputForeground))
+            CodiconIcon(SymbolIcons.glyph(kind), SymbolIcons.color(kind, c.isDark, ink))
             Spacer(Modifier.width(6.dp))
         }
         if (files) {
-            FileIcon(item.label)
+            FileIcon(
+                item.label,
+                background = surface,
+            )
             Spacer(Modifier.width(6.dp))
         }
         // The label takes the remaining width (one weighted child, so it isn't
         // squeezed to half the row by a weighted spacer).
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                highlighted(item, c, selected),
-                color = RowColors.pickerLabel(c),
+                highlighted(item, dim),
+                color = ink,
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -243,27 +255,31 @@ private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: 
             )
             if (!item.description.isNullOrEmpty()) {
                 Spacer(Modifier.width(8.dp))
-                Text(item.description, color = secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.description, color = dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (files && !item.detail.isNullOrEmpty()) {
                 Spacer(Modifier.width(8.dp))
-                Text(item.detail, color = secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.detail, color = dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         item.section?.let {
-            Text(it, color = secondary, fontSize = 11.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 6.dp))
+            Text(it, color = dim, fontSize = 11.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 6.dp))
         }
         item.keybinding?.let { KeybindingLabel(it, Modifier.padding(start = 6.dp)) }
     }
 }
 
-/** `Category: ` dimmed, then the label with fuzzy-matched characters in bold, in the ink [RowColors.pickerMatch] gives for the row's fill. */
-private fun highlighted(item: PaletteItem, c: WorkbenchColors, selected: Boolean): AnnotatedString = buildAnnotatedString {
+/**
+ * `Category: ` dimmed, then the label with fuzzy-matched characters in bold. The matched letters keep the row's ink
+ * (already checked against the surface the row paints): a separate highlight colour such as the focus border can be
+ * as light as a translucent row and erase the letters it is meant to mark.
+ */
+private fun highlighted(item: PaletteItem, dim: Color): AnnotatedString = buildAnnotatedString {
     item.category?.let { cat ->
-        withStyle(SpanStyle(color = c.descriptionForeground)) { append("$cat: ") }
+        withStyle(SpanStyle(color = dim)) { append("$cat: ") }
     }
     val bold = item.matches.toSet()
     item.label.forEachIndexed { i, ch ->
-        if (i in bold) withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = RowColors.pickerMatch(selected, c))) { append(ch) } else append(ch)
+        if (i in bold) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(ch) } else append(ch)
     }
 }

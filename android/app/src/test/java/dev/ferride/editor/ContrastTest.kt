@@ -5,6 +5,7 @@ import dev.ferride.theme.BuiltInThemes
 import dev.ferride.theme.DarkModern
 import dev.ferride.theme.LightModern
 import dev.ferride.ui.RowColors
+import dev.ferride.ui.paletteRowSurface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -75,10 +76,10 @@ class ContrastTest {
                 val popupFill = RowColors.completionBackground(selected, c)
                 assertReads("$name $row popup label", RowColors.completionLabel(selected, c), popupFill)
                 assertReads("$name $row popup detail", RowColors.completionDetail(selected, c), popupFill)
-                val pickerFill = RowColors.pickerBackground(selected, c)
-                assertReads("$name $row picker label", RowColors.pickerLabel(c), pickerFill)
+                // The surface the picker row paints, translucent coats composited (what its ink is chosen for).
+                val pickerFill = c.paletteRowSurface(selected)
+                assertReads("$name $row picker label", RowColors.pickerLabel(selected, c), pickerFill)
                 assertReads("$name $row picker description", RowColors.pickerSecondary(selected, c), pickerFill)
-                assertReads("$name $row picker matched letters", RowColors.pickerMatch(selected, c), pickerFill)
             }
         }
     }

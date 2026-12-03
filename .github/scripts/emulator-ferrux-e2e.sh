@@ -88,14 +88,26 @@ expect_no_text() {
   fi
 }
 
+# The Command Palette is open in Commands mode: its placeholder, or a command only it lists. Not "Open Folder": the Welcome
+# page shows that text too, and the palette was then taken to be open when it was not.
+palette_in_commands_mode() {
+  grep -Eq "Search commands|Focus Problems|Change File Encoding|Change Language Mode" <<<"$1"
+}
+
 run_palette_command() {
   local query="$1" attempt dump cx cy opened=0
   for attempt in 1 2 3; do
     dismiss_system_dialogs
     dump="$(ui_dump || true)"
-    if grep -Eq "Search commands|Focus Problems|Open Folder|Change File Encoding|Change Language Mode" <<<"$dump"; then
+    if palette_in_commands_mode "$dump"; then
       opened=1
       break
+    fi
+    if grep -Fq "Search files by name" <<<"$dump"; then
+      # Quick Open (Files mode) is open, not the Commands mode asked for: close it and start again.
+      adb shell input keyevent 111 # ESCAPE
+      sleep 1
+      dump="$(ui_dump || true)"
     fi
     if read -r cx cy < <(center_of_desc "Show All Commands" <<<"$dump") && [ -n "${cx:-}" ]; then
       adb shell input tap "$cx" "$cy"
@@ -104,7 +116,7 @@ run_palette_command() {
       adb shell input keycombination 113 59 44
     fi
     sleep 1
-    if ui_dump | grep -Eq "Search commands|Focus Problems|Open Folder|Change File Encoding|Change Language Mode"; then
+    if palette_in_commands_mode "$(ui_dump || true)"; then
       opened=1
       break
     fi
@@ -175,13 +187,15 @@ sleep 1
 run_palette_command "Show%sHover"
 expect_text "e2e hover info" "Hover card shows LSP hover"
 adb exec-out screencap -p > "$OUT/e2e_lsp_hover.png"
+# The named close button is part of the hover card: no Escape fallback, a missing button fails the run.
 if read -r hx hy < <(ui_dump | center_of_desc "Dismiss hover") && [ -n "${hx:-}" ]; then
   adb shell input tap "$hx" "$hy"
 else
-  adb shell input keyevent 111
+  fail "the hover card has no \"Dismiss hover\" button"
 fi
 sleep 1
-log "ok: LSP hover displayed"
+expect_no_text "e2e hover info" "hover card closed by its Dismiss button"
+log "ok: LSP hover displayed and dismissed from its button"
 
 run_palette_command "Trigger%sSuggest"
 expect_text "e2e_println" "Completion popup shows LSP suggestion"
@@ -223,7 +237,17 @@ fi
 sleep 2
 alive "open terminal"
 # TerminalView calls requestFocus() on attach; send command directly to PTY.
-adb shell input text "touch%se2e_pty_verified.txt"
+# One character per adb call: a single `input text` can deliver its first letters out of order to the terminal ("otuch"),
+# which ran no command and left the Ferrux home without the marker file.
+type_slowly() {
+  local text="$1" i c
+  for ((i = 0; i < ${#text}; i++)); do
+    c="${text:i:1}"
+    [ "$c" = " " ] && c="%s"
+    adb shell input text "$c"
+  done
+}
+type_slowly "touch e2e_pty_verified.txt"
 adb shell input keyevent 66
 sleep 2
 adb exec-out screencap -p > "$OUT/e2e_terminal.png"
@@ -253,6 +277,18 @@ sleep 1
 run_palette_command "Open%sFerrux%sHome"
 sleep 3
 run_palette_command "Show%sExplorer"
+# The Ferrux home is listed over a binder call that can answer after the Explorer is already on screen (an empty
+# "FERRUX HOME" tree). Give it a moment, then ask the Explorer's own Refresh button a few times before giving up.
+for refresh in 1 2 3; do
+  for _ in $(seq 1 8); do
+    if ui_dump | grep -Fq "e2e_pty_verified.txt"; then break 2; fi
+    sleep 1
+  done
+  if read -r rx ry < <(ui_dump | center_of_desc "Refresh Explorer") && [ -n "${rx:-}" ]; then
+    log "Ferrux home not listed yet, refreshing the Explorer ($refresh)"
+    adb shell input tap "$rx" "$ry"
+  fi
+done
 expect_text "e2e_pty_verified.txt" "Ferrux Home explorer lists file created in Terminal PTY"
 adb exec-out screencap -p > "$OUT/e2e_ferrux_home.png"
 log "ok: Open Ferrux Home connected and listed PTY-created file"
