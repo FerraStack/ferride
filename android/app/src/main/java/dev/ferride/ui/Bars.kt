@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,12 +48,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import dev.ferride.core.FerruxStatus
 import dev.ferride.scm.GitCommandIds
 import dev.ferride.editor.EditorActions
@@ -82,7 +94,15 @@ fun ActivityBar(state: WorkbenchState, vertical: Boolean) {
     fun Item(icon: ImageVector, label: String, active: Boolean, badge: Int = 0, onClick: () -> Unit) {
         val tint = if (active) c.activityBarForeground else c.activityBarInactiveForeground
         Box(contentAlignment = if (vertical) Alignment.CenterStart else Alignment.TopCenter) {
-            BarIcon(icon, if (badge > 0) "$label ($badge pending changes)" else label, tint, size = 48.dp, iconSize = 24.dp, onClick = onClick)
+            BarIcon(
+                icon,
+                if (badge > 0) "$label ($badge pending changes)" else label,
+                tint,
+                modifier = Modifier.semantics { this.selected = active },
+                size = 48.dp,
+                iconSize = 24.dp,
+                onClick = onClick,
+            )
             if (active) {
                 val indicator = if (vertical) Modifier.width(2.dp).height(48.dp) else Modifier.width(32.dp).height(2.dp)
                 Box(indicator.background(c.activityBarActiveBorder))
@@ -194,7 +214,7 @@ private fun MenuItems(state: WorkbenchState, entries: List<MenuEntry>, dismiss: 
 fun TitleBar(state: WorkbenchState, wide: Boolean) {
     val c = LocalWorkbenchColors.current
     Column(Modifier.fillMaxWidth().background(c.activityBarBackground)) {
-        Box(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 4.dp)) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 4.dp)) {
             Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
                 if (wide) {
                     MENUS.forEach { (title, entries) ->
@@ -238,7 +258,7 @@ fun TitleBar(state: WorkbenchState, wide: Boolean) {
                 Modifier
                     .align(Alignment.Center)
                     .fillMaxWidth(if (wide) 0.38f else 0.66f)
-                    .height(26.dp)
+                    .heightIn(min = 26.dp)
                     .background(c.inputBackground, RoundedCornerShape(6.dp))
                     .border(1.dp, c.inputBorder, RoundedCornerShape(6.dp))
                     .clickable(onClickLabel = "Search files") { state.openPalette(PaletteMode.Files) },
@@ -247,7 +267,15 @@ fun TitleBar(state: WorkbenchState, wide: Boolean) {
             ) {
                 Icon(Icons.Outlined.Search, null, tint = c.descriptionForeground, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(state.backend.name, color = c.inputForeground, fontSize = 13.sp, maxLines = 1)
+                // A long folder name is cut with an ellipsis instead of running under the icon.
+                Text(
+                    state.backend.name,
+                    color = c.inputForeground,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp),
+                )
             }
             BarIcon(
                 Icons.Default.MoreHoriz,
@@ -269,24 +297,28 @@ fun StatusBar(state: WorkbenchState, compact: Boolean) {
     val tab = state.activeTab
     tab?.revision // recompose on cursor moves and edits
     val fg = c.statusBarForeground
+    // At least 24 dp; grows with the font scale so the 12 sp text is never cut at the top and bottom.
     Row(
-        Modifier.fillMaxWidth().height(24.dp).background(c.statusBarBackground).padding(horizontal = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = 24.dp).background(c.statusBarBackground).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StatusItem(Icons.Outlined.Terminal, if (compact) "Ferrux" else ferruxLabel(state.ferrux)) {
-            state.commands.execute(CommandIds.TOGGLE_TERMINAL)
+        // The left group takes the room the right group leaves, so a long branch name is shortened
+        // with an ellipsis instead of pushing the cursor position and language off the screen.
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            StatusItem(Icons.Outlined.Terminal, if (compact) "Ferrux" else ferruxLabel(state.ferrux)) {
+                state.commands.execute(CommandIds.TOGGLE_TERMINAL)
+            }
+            ScmStatusItems(state, compact)
+            Row(
+                Modifier.heightIn(min = 24.dp).clickable { state.commands.execute(CommandIds.VIEW_PROBLEMS) }.padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.ErrorOutline, "Errors", tint = fg, modifier = Modifier.size(14.dp))
+                Text(" ${state.errorCount} ", color = fg, fontSize = 12.sp, maxLines = 1)
+                Icon(Icons.Outlined.WarningAmber, "Warnings", tint = fg, modifier = Modifier.size(14.dp))
+                Text(" ${state.warningCount}", color = fg, fontSize = 12.sp, maxLines = 1)
+            }
         }
-        ScmStatusItems(state, compact)
-        Row(
-            Modifier.fillMaxHeight().clickable { state.commands.execute(CommandIds.VIEW_PROBLEMS) }.padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Outlined.ErrorOutline, "Errors", tint = fg, modifier = Modifier.size(14.dp))
-            Text(" ${state.errorCount} ", color = fg, fontSize = 12.sp)
-            Icon(Icons.Outlined.WarningAmber, "Warnings", tint = fg, modifier = Modifier.size(14.dp))
-            Text(" ${state.warningCount}", color = fg, fontSize = 12.sp)
-        }
-        Spacer(Modifier.weight(1f))
         val m = tab?.model?.takeIf { !it.isClosed }
         if (m != null) {
             val head = m.selection.head
@@ -301,12 +333,13 @@ fun StatusBar(state: WorkbenchState, compact: Boolean) {
                 // VS Code's short form: "Windows 1252" for "Western (Windows 1252)".
                 val enc = tab.encodingLabel.substringAfter('(').substringBefore(')')
                 StatusItem(null, enc) { state.commands.execute(CommandIds.CHANGE_ENCODING) }
-                StatusItem(null, "LF") {}
+                // Plain label: Ferride has no end-of-line picker, so it isn't a (dead) button.
+                StatusLabel("LF")
             }
             StatusItem(null, languageDisplayName(m.language)) { state.commands.execute(CommandIds.CHANGE_LANGUAGE_MODE) }
             if (!compact) StatusItem(null, "{ } LSP: ${state.lsp.statusSummary(tab)}") { state.showView(SideView.Languages) }
         }
-        StatusItem(Icons.Outlined.Notifications, null) { state.showPanel(PanelTab.Output) }
+        StatusItem(Icons.Outlined.Notifications, null, description = "Notifications") { state.showPanel(PanelTab.Output) }
     }
 }
 
@@ -333,23 +366,23 @@ private fun ActivityBadge(count: Int, modifier: Modifier = Modifier) {
  * (`1↓ 2↑`, or the cloud to publish a branch without upstream).
  */
 @Composable
-private fun ScmStatusItems(state: WorkbenchState, compact: Boolean) {
+private fun RowScope.ScmStatusItems(state: WorkbenchState, compact: Boolean) {
     val scm = state.scm
     val head = scm.head
     val label = scm.headLabel
     if (head == null || label == null) {
-        state.branch?.let { StatusItem(Codicons.sourceControl, it) { state.showView(SideView.SourceControl) } }
+        state.branch?.let { StatusItem(Codicons.sourceControl, it, flexible = true) { state.showView(SideView.SourceControl) } }
         return
     }
-    StatusItem(Codicons.sourceControl, label) { state.commands.execute(GitCommandIds.CHECKOUT) }
+    StatusItem(Codicons.sourceControl, label, flexible = true) { state.commands.execute(GitCommandIds.CHECKOUT) }
     when {
-        scm.operation != null -> StatusItem(Codicons.sync, null) {}
+        scm.operation != null -> StatusItem(Codicons.sync, null, description = "Syncing")
         head.upstream != null -> {
             val text = if (compact && head.ahead == 0 && head.behind == 0) null else "${head.behind}↓ ${head.ahead}↑"
-            StatusItem(Codicons.sync, text) { state.commands.execute(GitCommandIds.SYNC) }
+            StatusItem(Codicons.sync, text, description = "Sync Changes") { state.commands.execute(GitCommandIds.SYNC) }
         }
         head.branch != null && head.commit != null ->
-            StatusItem(Codicons.cloudUpload, null) { state.commands.execute(GitCommandIds.PUBLISH) }
+            StatusItem(Codicons.cloudUpload, null, description = "Publish Branch") { state.commands.execute(GitCommandIds.PUBLISH) }
     }
 }
 
@@ -360,20 +393,50 @@ fun ferruxLabel(s: FerruxStatus) = when (s) {
     is FerruxStatus.Ready -> "Ferrux"
 }
 
+/**
+ * One clickable status bar entry. [description] names an icon-only item for screen readers; [flexible]
+ * lets a long label shrink (ellipsis) to the room left instead of pushing its neighbours away.
+ */
 @Composable
-private fun StatusItem(icon: ImageVector?, text: String?, onClick: () -> Unit) {
+private fun RowScope.StatusItem(
+    icon: ImageVector?,
+    text: String?,
+    description: String? = null,
+    flexible: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
     val c = LocalWorkbenchColors.current
+    val sizing = if (flexible) Modifier.weight(1f, fill = false) else Modifier
+    val action = if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier
     Row(
-        Modifier.fillMaxHeight().clickable(onClick = onClick).padding(horizontal = 6.dp),
+        sizing.heightIn(min = 24.dp).then(action).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(icon, text, tint = c.statusBarForeground, modifier = Modifier.size(14.dp))
+            Icon(icon, description, tint = c.statusBarForeground, modifier = Modifier.size(14.dp))
             if (text != null) Spacer(Modifier.width(4.dp))
         }
-        if (text != null) Text(text, color = c.statusBarForeground, fontSize = 12.sp, maxLines = 1)
+        if (text != null) {
+            Text(text, color = c.statusBarForeground, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
+
+/** A status bar entry that only shows information (no action). */
+@Composable
+private fun StatusLabel(text: String) {
+    val c = LocalWorkbenchColors.current
+    Text(
+        text,
+        color = c.statusBarForeground,
+        fontSize = 12.sp,
+        maxLines = 1,
+        modifier = Modifier.padding(horizontal = 6.dp),
+    )
+}
+
+/** Touch target of a symbols-row key (Material's 48 dp minimum). */
+private val KEY_SIZE = 48.dp
 
 /** A key of the symbols row: what it shows, what it inserts/does, and long-press alternates. */
 private data class ExtraKey(
@@ -429,18 +492,25 @@ private val EXTRA_KEYS: List<ExtraKey> = listOf(
 @Composable
 fun SymbolsRow(state: WorkbenchState) {
     val c = LocalWorkbenchColors.current
+    val popupGap = with(LocalDensity.current) { 4.dp.roundToPx() }
+    val popupPosition = remember(popupGap) { KeyAlternatesPosition(popupGap) }
     Column(Modifier.fillMaxWidth().background(c.sideBarBackground)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.panelBorder))
         Row(
-            Modifier.fillMaxWidth().height(44.dp).horizontalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().heightIn(min = KEY_SIZE).horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             EXTRA_KEYS.forEach { key ->
                 var showAlternates by remember { mutableStateOf(false) }
                 Box(
                     Modifier
-                        .width(44.dp)
-                        .fillMaxHeight()
+                        .width(KEY_SIZE)
+                        .height(KEY_SIZE)
+                        // "⇥" and "←" are read out as symbol names; say what the key does instead.
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = key.description
+                            role = Role.Button
+                        }
                         .combinedClickable(
                             onClickLabel = key.description,
                             onLongClick = if (key.alternates.isNotEmpty()) ({ showAlternates = true }) else null,
@@ -453,7 +523,7 @@ fun SymbolsRow(state: WorkbenchState) {
                         Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(3.dp).background(c.descriptionForeground, RoundedCornerShape(50)))
                     }
                     if (showAlternates) {
-                        Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, -140), onDismissRequest = { showAlternates = false }) {
+                        Popup(popupPositionProvider = popupPosition, onDismissRequest = { showAlternates = false }) {
                             Row(
                                 Modifier.background(c.quickInputBackground, RoundedCornerShape(6.dp))
                                     .border(1.dp, c.panelBorder, RoundedCornerShape(6.dp))
@@ -461,7 +531,7 @@ fun SymbolsRow(state: WorkbenchState) {
                             ) {
                                 key.alternates.forEach { alt ->
                                     Box(
-                                        Modifier.widthIn(min = 40.dp).height(40.dp).clickable {
+                                        Modifier.widthIn(min = 40.dp).height(40.dp).clickable(role = Role.Button) {
                                             showAlternates = false
                                             state.editor?.insertText(alt)
                                         },
@@ -482,12 +552,30 @@ fun SymbolsRow(state: WorkbenchState) {
                 }
             }
             Box(Modifier.width(1.dp).height(24.dp).background(c.panelBorder))
-            BarIcon(Icons.AutoMirrored.Filled.Undo, "Undo", c.sideBarForeground, size = 44.dp, iconSize = 20.dp) {
+            BarIcon(Icons.AutoMirrored.Filled.Undo, "Undo", c.sideBarForeground, size = KEY_SIZE, iconSize = 20.dp) {
                 state.editor?.undo()
             }
-            BarIcon(Icons.AutoMirrored.Filled.Redo, "Redo", c.sideBarForeground, size = 44.dp, iconSize = 20.dp) {
+            BarIcon(Icons.AutoMirrored.Filled.Redo, "Redo", c.sideBarForeground, size = KEY_SIZE, iconSize = 20.dp) {
                 state.editor?.redo()
             }
         }
+    }
+}
+
+/** Anchor the alternates above the whole key and keep the popup inside the visible (IME-adjusted) window. */
+internal class KeyAlternatesPosition(private val gap: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val x = anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2
+        val above = anchorBounds.top - gap - popupContentSize.height
+        val y = if (above >= 0) above else anchorBounds.bottom + gap
+        return IntOffset(
+            x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+            y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)),
+        )
     }
 }

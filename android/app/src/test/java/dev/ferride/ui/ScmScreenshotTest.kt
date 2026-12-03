@@ -1,5 +1,6 @@
 package dev.ferride.ui
 
+import android.os.Looper
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -14,14 +15,15 @@ import dev.ferride.workbench.FakeWorkspaceBackend
 import dev.ferride.workbench.InMemorySettingsStore
 import dev.ferride.workbench.SideView
 import dev.ferride.workbench.WorkbenchState
+import java.util.concurrent.CompletableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.util.concurrent.CompletableFuture
 
 /**
  * Source Control screens on the JVM with a fake repository (no native library): the view with staged and
@@ -65,10 +67,23 @@ class ScmScreenshotTest {
         compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
         compose.waitForIdle()
         compose.runOnIdle { afterContent(state) }
+        // A dialog window keeps Compose from ever going idle on the phone (the layout of its window never settles), and every
+        // Compose test query waits for idle: so while the dialog is up the clock is driven by hand, nothing queries it, and
+        // the whole-screen capture is the evidence. What the dialog's controls do is tested on its content, without the
+        // window: `UiAuditTest.credentialDialogRememberControl*`.
         try {
             if (wholeScreen) {
                 compose.mainClock.autoAdvance = false
+                // The dialog is a window of its own and nothing brings it up while the clock is driven by hand: run the looper and
+                // the frames it needs for its first composition, layout and draw, then capture. (Both the old capture on `main`
+                // and the first version of this one showed the editor behind it instead of the dialog.) No Compose query here:
+                // each one waits for idle.
+                repeat(40) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeByFrame()
+                }
                 compose.mainClock.advanceTimeBy(500)
+                shadowOf(Looper.getMainLooper()).idle()
             } else {
                 compose.waitForIdle()
             }
@@ -89,8 +104,8 @@ class ScmScreenshotTest {
     }
 
     private fun signIn(s: WorkbenchState) {
-        s.scm.credentialPrompt = CredentialPrompt("https://github.com/ferrastack/sample.git", CompletableFuture()).apply {
-            username = "ada"
+        s.scm.credentialPrompt = CredentialPrompt("https://example.invalid/sample.git", CompletableFuture()).apply {
+            username = "sample-user"
         }
     }
 

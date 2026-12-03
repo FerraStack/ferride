@@ -9,7 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -57,7 +57,9 @@ fun CodiconIcon(glyph: Char, tint: Color, modifier: Modifier = Modifier, size: D
     // Icons keep their size when the user enlarges text (dp, not sp).
     val glyphSize = with(LocalDensity.current) { size.toSp() }
     Box(
-        modifier.size(size).let { m -> if (description != null) m.semantics { contentDescription = description } else m },
+        // The glyph is a private-use codepoint a screen reader would read out as garbage: hide the text
+        // and expose only the description (none when the icon is decorative).
+        modifier.size(size).clearAndSetSemantics { if (description != null) contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
         Text(

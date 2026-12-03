@@ -2,17 +2,24 @@ package dev.ferride.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -49,18 +56,75 @@ fun BarIcon(
 
 /** Seti-style file badge: a short colored label per file type. */
 @Composable
-fun FileIcon(name: String, modifier: Modifier = Modifier) {
+fun FileIcon(name: String, background: Color, modifier: Modifier = Modifier) {
     val (label, color) = fileBadge(name)
     Box(modifier.width(20.dp), contentAlignment = Alignment.Center) {
         Text(
             label,
-            color = color,
+            color = badgeColorOn(color, background),
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
         )
     }
+}
+
+/**
+ * The surfaces a badge can sit on, composited the way they render: the root chrome is opaque, the side bar
+ * and the editor column paint over it, and rows/tabs/panels paint over those. A translucent theme colour
+ * therefore never contrasts against black or the wrong layer.
+ */
+internal fun WorkbenchColors.chromeSurface(): Color = workbenchChrome(activityBarBackground)
+
+internal fun WorkbenchColors.sideBarSurface(): Color = sideBarBackground.compositeOver(chromeSurface())
+
+internal fun WorkbenchColors.editorSurface(): Color = editorBackground.compositeOver(chromeSurface())
+
+/** Tabs and breadcrumbs sit in the editor area, which paints the editor background a second time over [editorSurface]. */
+internal fun WorkbenchColors.editorContentSurface(): Color = editorBackground.compositeOver(editorSurface())
+
+/**
+ * The quick input (command palette) panel is painted on an opaque base, the editor surface, so what its text and
+ * badges sit on never depends on the surface under the overlay (a docked side bar, a tab strip) and an editor-matched
+ * ink stays readable under a translucent quick input colour. Base, then the panel coat, then each row's own coat.
+ * The scrim is drawn before the panel and does not reach it.
+ */
+internal fun WorkbenchColors.paletteBaseSurface(): Color = editorSurface()
+
+internal fun WorkbenchColors.palettePanelSurface(): Color = quickInputBackground.compositeOver(paletteBaseSurface())
+
+internal fun WorkbenchColors.paletteRowSurface(selected: Boolean): Color =
+    (if (selected) listActiveSelectionBackground else quickInputBackground).compositeOver(palettePanelSurface())
+
+/** Small (9 sp) badge lettering is not large text: it needs the WCAG AA ratio for body text. */
+internal const val BADGE_MIN_CONTRAST = 4.5f
+
+/** Headroom over a required contrast ratio that absorbs 8-bit rounding of a rendered, layered surface (up to 3 steps per channel, about 4 % of contrast on a mid-grey surface). */
+internal const val RENDER_ROUNDING_HEADROOM = 1.05f
+
+/** Keep the file-type hue when it meets [BADGE_MIN_CONTRAST] on this (already composited) surface; otherwise move it toward black or white. */
+internal fun badgeColorOn(color: Color, background: Color): Color = readableOn(color, background, BADGE_MIN_CONTRAST)
+
+/** [color] when it reaches [minContrast] on [background] (already composited), else the nearest step toward black or white that does. */
+internal fun readableOn(color: Color, background: Color, minContrast: Float = BADGE_MIN_CONTRAST): Color {
+    val surface = background.compositeOver(Color.Black).luminance() + 0.05f
+    // The frame stores each layer as 8-bit channels: a surface stacked from several translucent coats lands a step or
+    // two away from the float composite, which is enough to turn an exact 4.5:1 into 4.49:1 once rendered. Aim a little
+    // higher (5 %) so the ratio measured on the rendered pixels still reaches [minContrast].
+    val target = minContrast * RENDER_ROUNDING_HEADROOM
+    fun passes(candidate: Color): Boolean {
+        val ink = candidate.compositeOver(background).compositeOver(Color.Black).luminance() + 0.05f
+        return maxOf(ink, surface) / minOf(ink, surface) >= target
+    }
+    if (passes(color)) return color
+    val endpoint = if (surface / 0.05f >= 1.05f / surface) Color.Black else Color.White
+    // Take bounded steps to keep enough of the original hue without trusting a fixed tint on every surface.
+    for (step in 1..10) {
+        val candidate = lerp(color, endpoint, step / 10f)
+        if (passes(candidate)) return candidate
+    }
+    return endpoint
 }
 
 fun fileBadge(name: String): Pair<String, Color> {
@@ -166,4 +230,17 @@ fun CountBadge(count: Int, modifier: Modifier = Modifier) {
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
         )
     }
+}
+
+/**
+ * Dialog buttons that wrap onto a new line instead of running past the dialog edge (a three-button
+ * dialog at a large font scale), right-aligned like Material's own button row.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DialogButtonRow(content: @Composable () -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+    ) { content() }
 }
