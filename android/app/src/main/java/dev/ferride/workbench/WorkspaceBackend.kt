@@ -147,6 +147,11 @@ class FakeWorkspaceBackend(
 
     private fun rel(path: String) = path.removePrefix(root).trimStart('/')
 
+    /** Rewrites a file behind the app's back (a git restore, another program): tests only. */
+    fun changeOnDisk(path: String, contents: String) {
+        files[rel(path)] = contents
+    }
+
     private fun exists(rel: String) =
         rel in files || rel in emptyDirs || files.keys.any { it.startsWith("$rel/") } || emptyDirs.any { it.startsWith("$rel/") }
 

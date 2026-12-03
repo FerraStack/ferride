@@ -1070,4 +1070,13 @@ fn markdown_blocks_cross_the_ffi() {
         }
     );
     assert_eq!(b[1].line, 2);
+
+    let badge = crate::markdown_blocks("[![Build](badge.svg)](https://example.com)\n".into());
+    assert_eq!(
+        badge[0].kind,
+        crate::MdKind::Image {
+            source: "badge.svg".into(),
+            link: Some("https://example.com".into())
+        }
+    );
 }

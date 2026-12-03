@@ -78,7 +78,8 @@ fn code_blocks_quotes_rules_tables_images() {
     assert_eq!(
         b[5].kind,
         BlockKind::Image {
-            source: "img.png".into()
+            source: "img.png".into(),
+            link: None
         }
     );
     assert_eq!(texts(&b[5]), "logo");
@@ -107,7 +108,8 @@ fn raw_html_stays_literal_text_and_images_are_never_resolved() {
     assert_eq!(
         image.kind,
         BlockKind::Image {
-            source: "https://tracker.example/p.png".into()
+            source: "https://tracker.example/p.png".into(),
+            link: None
         }
     );
     assert_eq!(texts(image), "remote");
@@ -123,13 +125,61 @@ fn inline_image_keeps_the_text_on_both_sides_in_order() {
             (BlockKind::Paragraph, "Before ".to_string()),
             (
                 BlockKind::Image {
-                    source: "image.png".into()
+                    source: "image.png".into(),
+                    link: None
                 },
                 "alt".to_string()
             ),
             (BlockKind::Paragraph, " after.".to_string()),
         ]
     );
+}
+
+#[test]
+fn a_linked_image_badge_keeps_its_link_on_the_placeholder() {
+    let b = blocks("[![Build](badge.svg)](https://example.com/ci)\n");
+    assert_eq!(b.len(), 1, "{b:?}");
+    assert_eq!(
+        b[0].kind,
+        BlockKind::Image {
+            source: "badge.svg".into(),
+            link: Some("https://example.com/ci".into())
+        }
+    );
+    assert_eq!(texts(&b[0]), "Build");
+
+    // Between text, and with no alt text: the link is on the placeholder block too.
+    let b = blocks("Status [![](b.svg)](http://example.com) done\n");
+    let seen: Vec<_> = b.iter().map(|b| (b.kind.clone(), texts(b))).collect();
+    assert_eq!(
+        seen,
+        vec![
+            (BlockKind::Paragraph, "Status ".to_string()),
+            (
+                BlockKind::Image {
+                    source: "b.svg".into(),
+                    link: Some("http://example.com".into())
+                },
+                String::new()
+            ),
+            (BlockKind::Paragraph, " done".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn an_unlinked_image_and_a_non_web_linked_image_are_told_apart() {
+    let plain = blocks("![alt](a.png)\n");
+    assert!(matches!(&plain[0].kind, BlockKind::Image { link: None, .. }));
+    // The parser keeps the destination as written; the UI decides what may open.
+    let local = blocks("[![alt](a.png)](javascript:alert(1))\n");
+    match &local[0].kind {
+        BlockKind::Image { link, .. } => assert_eq!(link.as_deref(), Some("javascript:alert(1)")),
+        other => panic!("{other:?}"),
+    }
+    // Text after a linked image is not linked.
+    let after = blocks("[![i](i.png)](https://x.example) plain\n");
+    assert!(after.last().unwrap().spans.iter().all(|s| s.link.is_none()));
 }
 
 #[test]

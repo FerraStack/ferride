@@ -183,7 +183,11 @@ class FakeScmRepo(
     override fun stageAll() = stage(changes.filter { it.group == ScmGroup.WORKING_TREE }.map { it.path })
     override fun unstage(paths: List<String>) = move(paths, ScmGroup.INDEX, ScmGroup.WORKING_TREE)
     override fun unstageAll() = unstage(changes.filter { it.group == ScmGroup.INDEX }.map { it.path })
+    /** Runs inside [discard] (tests rewrite the restored files here, or make it throw). */
+    var onDiscard: (List<String>) -> Unit = {}
+
     override fun discard(paths: List<String>) {
+        onDiscard(paths)
         changes.removeAll { it.group == ScmGroup.WORKING_TREE && it.path in paths }
     }
     override fun discardAll() = discard(changes.filter { it.group == ScmGroup.WORKING_TREE }.map { it.path })

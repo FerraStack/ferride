@@ -1,6 +1,8 @@
 package dev.ferride.workbench
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.ferride.editor.Sel
+import dev.ferride.ui.editDebounceMs
 import dev.ferride.ui.isWebLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -162,6 +164,42 @@ class MarkdownPreviewTest {
         s.requestDelete(s.tree[s.backend.root]!!.first { it.path == s.readme })
         s.confirmDelete()
         assertTrue("the editor and its preview are gone", s.tabs.none { it.path.endsWith("README.md") })
+    }
+
+    @Test
+    fun deletingAFileInTheExplorerNeverClosesItsUnsavedEditor() {
+        val s = state()
+        s.commands.execute(CommandIds.MARKDOWN_PREVIEW)
+        val source = s.tabs.first { it.kind == TabKind.File }
+        source.model!!.selection = Sel.caret(0)
+        source.model.insert("typed ", true)
+        s.onEditorChanged(source, contentChanged = true)
+        s.requestDelete(s.tree[s.backend.root]!!.first { it.path == s.readme })
+        s.confirmDelete()
+        assertTrue("the unsaved editor stays", s.tabs.any { it.kind == TabKind.File && it.path == s.readme })
+        assertTrue("and its preview", s.tabs.any { it.kind == TabKind.MarkdownPreview })
+        assertTrue(s.message!!.contains("unsaved"))
+    }
+
+    @Test
+    fun onlyTextChangesCountAsContentRevisions() {
+        val s = state()
+        val tab = s.tabs.first { it.kind == TabKind.File }
+        val before = tab.contentRevision
+        val revision = tab.revision
+        s.onEditorChanged(tab, contentChanged = false)
+        s.onEditorChanged(tab, contentChanged = false)
+        assertEquals("caret moves don't change the content revision", before, tab.contentRevision)
+        assertEquals("but they still refresh the status bar", revision + 2, tab.revision)
+        s.onEditorChanged(tab, contentChanged = true)
+        assertEquals(before + 1, tab.contentRevision)
+    }
+
+    @Test
+    fun typingWaitsLongerBeforeParsingABiggerDocument() {
+        assertEquals(150L, editDebounceMs(0))
+        assertTrue(editDebounceMs(1_000_000) > editDebounceMs(1_000))
+        assertEquals("never more than a second and a half", 1_500L, editDebounceMs(100_000_000))
     }
 
     @Test

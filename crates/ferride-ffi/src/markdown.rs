@@ -43,6 +43,7 @@ pub enum MdKind {
     },
     Image {
         source: String,
+        link: Option<String>,
     },
 }
 
@@ -104,7 +105,7 @@ fn block(b: Block) -> MdBlock {
                 .collect(),
             align: a.into_iter().map(align).collect(),
         },
-        BlockKind::Image { source } => MdKind::Image { source },
+        BlockKind::Image { source, link } => MdKind::Image { source, link },
     };
     MdBlock {
         kind,

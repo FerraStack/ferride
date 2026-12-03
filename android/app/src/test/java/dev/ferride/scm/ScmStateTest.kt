@@ -1,7 +1,10 @@
 package dev.ferride.scm
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.ferride.core.ScmChange
 import dev.ferride.core.ScmGroup
+import dev.ferride.editor.Sel
+import dev.ferride.workbench.EditorTab
 import dev.ferride.workbench.FakeWorkspaceBackend
 import dev.ferride.workbench.InMemorySettingsStore
 import dev.ferride.workbench.SampleProject
@@ -111,6 +114,160 @@ class ScmStateTest {
         s.scm.confirm!!.buttons.single().second()
         assertEquals("${s.backend.root}/notes/todo.md", s.sidePreview)
         assertTrue(s.tabs.any { it.path.endsWith("todo.md") })
+    }
+
+    // ----- Source Control cleanup in a workspace below the repository root -------------------
+
+    /**
+     * A repository at `/repo` whose workspace is its `docs` folder. Git reports `docs/notes.md`
+     * (relative to `/repo`), which is the workspace's `notes.md`; the workspace's own `docs/notes.md`
+     * is a different file, at `/repo/docs/docs/notes.md`.
+     */
+    private class Nested {
+        val backend = FakeWorkspaceBackend(
+            initialFiles = mapOf("notes.md" to "# Notes\n", "docs/notes.md" to "# Other\n"),
+            name = "docs",
+            root = "/repo/docs",
+        )
+        val deleted = ScmChange("docs/notes.md", ScmGroup.WORKING_TREE, "U", "Untracked", false)
+        val repo = FakeScmRepo("/repo", listOf(deleted))
+        val provider = FakeScmProvider(repo)
+        val s = WorkbenchState(
+            backend,
+            CoroutineScope(Dispatchers.Unconfined),
+            Dispatchers.Unconfined,
+            settingsStore = InMemorySettingsStore(),
+            scmProvider = provider,
+        ).also { it.start(openFirst = null) }
+
+        val deletedPath = "/repo/docs/notes.md"
+        val otherPath = "/repo/docs/docs/notes.md"
+
+        /** The deleted file's editor, tab preview and docked preview. */
+        fun openDeletedWithPreviews() {
+            s.sideBarDocked = true
+            s.openFile(deletedPath, preview = false)
+            s.openMarkdownPreview(toSide = true)
+            s.openMarkdownPreview(toSide = false)
+        }
+
+        fun openOtherUnsaved(): EditorTab = openUnsaved(s, otherPath)
+    }
+
+    private fun WorkbenchState.hasEditor(path: String) = tabs.any { it.kind == TabKind.File && it.path == path }
+    private fun WorkbenchState.hasPreviewOf(path: String) =
+        tabs.any { it.kind == TabKind.MarkdownPreview && previewSourcePath(it) == path }
+
+    private fun confirmDelete(s: WorkbenchState) = s.scm.confirm!!.buttons.single().second()
+
+    @Test
+    fun deleteFileInANestedWorkspaceClosesOnlyTheDeletedFile() {
+        val n = Nested()
+        n.openDeletedWithPreviews()
+        val unrelated = n.openOtherUnsaved()
+        assertEquals(n.deletedPath, n.s.sidePreview)
+
+        n.s.scm.discard(n.deleted)
+        confirmDelete(n.s)
+
+        assertFalse("the deleted file's editor closed", n.s.hasEditor(n.deletedPath))
+        assertFalse("its preview tab closed", n.s.hasPreviewOf(n.deletedPath))
+        assertNull("its docked preview closed", n.s.sidePreview)
+        assertTrue("the other file's editor stays", n.s.hasEditor(n.otherPath))
+        assertTrue("with its unsaved edit", unrelated.dirty)
+        assertTrue(n.repo.changes.isEmpty())
+    }
+
+    @Test
+    fun discardAllInANestedWorkspaceClosesOnlyTheDeletedFile() {
+        val n = Nested()
+        n.openDeletedWithPreviews()
+        val unrelated = n.openOtherUnsaved()
+
+        n.s.scm.discardAll()
+        confirmDelete(n.s)
+
+        assertFalse(n.s.hasEditor(n.deletedPath))
+        assertFalse(n.s.hasPreviewOf(n.deletedPath))
+        assertNull(n.s.sidePreview)
+        assertTrue(n.s.hasEditor(n.otherPath))
+        assertTrue(unrelated.dirty)
+    }
+
+    @Test
+    fun openingAChangeInANestedWorkspaceOpensTheFileGitMeans() {
+        val n = Nested()
+        n.s.scm.open(n.deleted)
+        assertEquals(n.deletedPath, n.s.activeTab!!.path)
+    }
+
+    @Test
+    fun aDeletedFileWithUnsavedChangesStaysOpenWithItsPreview() {
+        val n = Nested()
+        n.openDeletedWithPreviews()
+        val own = n.s.tabs.first { it.kind == TabKind.File && it.path == n.deletedPath }
+        own.model!!.selection = Sel.caret(0)
+        own.model.insert("typed ", true)
+        n.s.onEditorChanged(own, contentChanged = true)
+
+        n.s.scm.discard(n.deleted)
+        confirmDelete(n.s)
+
+        assertTrue("an unsaved editor is never closed silently", n.s.hasEditor(n.deletedPath))
+        assertTrue(own.dirty)
+        assertTrue("so its preview stays too", n.s.hasPreviewOf(n.deletedPath))
+        assertEquals(n.deletedPath, n.s.sidePreview)
+        assertTrue(n.s.message!!.contains("unsaved"))
+    }
+
+    @Test
+    fun aConfirmationRaisedBeforeAWorkspaceSwitchDoesNothingInTheNewOne() {
+        val n = Nested()
+        n.s.scm.discard(n.deleted)
+        val delete = n.s.scm.confirm!!.buttons.single().second
+        // Another workspace with a file of the same relative name, and its own pending change.
+        n.provider.repo = FakeScmRepo("/other", listOf(ScmChange("docs/notes.md", ScmGroup.WORKING_TREE, "U", "Untracked", false)))
+        val other = FakeWorkspaceBackend(
+            initialFiles = mapOf("docs/notes.md" to "# B\n"),
+            name = "other",
+            root = "/other",
+        )
+        assertTrue(n.s.openWorkspace(other))
+        val newRepo = n.provider.repo!!
+
+        delete()
+
+        assertTrue("the old repository is untouched", n.repo.changes.contains(n.deleted))
+        assertEquals("the new repository is untouched", 1, newRepo.changes.size)
+        assertTrue(n.s.message!!.contains("workspace changed"))
+    }
+
+    @Test
+    fun aDeletionFinishingAfterAWorkspaceSwitchLeavesTheNewWorkspaceAlone() {
+        val n = Nested()
+        n.openDeletedWithPreviews()
+        lateinit var survivor: EditorTab
+        // The git operation is running when the user opens another folder; its file has the same
+        // relative name and an unsaved edit.
+        n.repo.onDiscard = {
+            n.provider.repo = FakeScmRepo("/other", emptyList())
+            val other = FakeWorkspaceBackend(
+                initialFiles = mapOf("notes.md" to "# B\n", "docs/notes.md" to "# B2\n"),
+                name = "other",
+                root = "/other",
+            )
+            assertTrue(n.s.openWorkspace(other))
+            survivor = openUnsaved(n.s, "/other/docs/notes.md")
+            openUnsaved(n.s, "/other/notes.md")
+        }
+
+        n.s.scm.discard(n.deleted)
+        confirmDelete(n.s)
+
+        assertTrue(n.s.hasEditor("/other/notes.md"))
+        assertTrue(n.s.hasEditor("/other/docs/notes.md"))
+        assertTrue(survivor.dirty)
+        assertTrue(n.s.tabs.filter { it.kind == TabKind.File }.all { it.dirty })
     }
 
     @Test
@@ -238,4 +395,15 @@ class ScmStateTest {
         assertEquals(ScmMode.Ready, wb.scm.mode)
         assertEquals(6, wb.scm.count)
     }
+}
+
+/** Opens [path] and types into it: its tab is dirty. */
+private fun openUnsaved(s: WorkbenchState, path: String): EditorTab {
+    s.openFile(path, preview = false)
+    val tab = s.tabs.first { it.kind == TabKind.File && it.path == path }
+    tab.model!!.selection = Sel.caret(0)
+    tab.model.insert("unsaved ", true)
+    s.onEditorChanged(tab, contentChanged = true)
+    assertTrue("$path is dirty", tab.dirty)
+    return tab
 }

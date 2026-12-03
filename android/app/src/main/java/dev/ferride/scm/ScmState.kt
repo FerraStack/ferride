@@ -195,9 +195,17 @@ class ScmState(
         }
     }
 
-    /** Runs [work] on the IO dispatcher, then refreshes; errors become messages. */
-    private fun gitOp(afterSuccess: () -> Unit = {}, work: (ScmRepo) -> Unit) {
+    /**
+     * Runs [work] on the IO dispatcher, then refreshes; errors become messages. A confirmation
+     * built for [origin] does nothing once another repository is open: its paths belong to the
+     * old one.
+     */
+    private fun gitOp(origin: ScmRepo? = null, afterSuccess: () -> Unit = {}, work: (ScmRepo) -> Unit) {
         val r = repo ?: return
+        if (origin != null && origin !== r) {
+            wb.message = "The workspace changed, so nothing was changed in the previous repository."
+            return
+        }
         scope.launch {
             val result = withContext(io) { runCatching { work(r) } }
             result.onFailure { handleError(it) }.onSuccess { afterSuccess() }
@@ -220,12 +228,18 @@ class ScmState(
 
     // ----- resources ---------------------------------------------------------
 
+    /**
+     * The file a change names. Changes are relative to the repository's working tree, which can
+     * be a parent of the workspace folder, so the repository root is the base, not [root].
+     */
+    private fun absolute(r: ScmRepo, repoRelative: String): String = "${r.root.trimEnd('/')}/$repoRelative"
+
     fun open(change: ScmChange) {
         if (change.deleted) {
             wb.message = "${change.path} was deleted"
             return
         }
-        wb.openFile("$root/${change.path}", preview = true)
+        wb.openFile(absolute(repo ?: return, change.path), preview = true)
         if (!wb.sideBarDocked) wb.sideBarVisible = false
     }
 
@@ -236,14 +250,16 @@ class ScmState(
 
     /** "Discard Changes" with VS Code's confirmation (untracked files are deleted). */
     fun discard(change: ScmChange) {
+        val r = repo ?: return
         val name = change.path.substringAfterLast('/')
+        val file = absolute(r, change.path)
         confirm = if (change.letter == "U") {
             Confirm(
                 "Are you sure you want to DELETE $name?",
                 "This is IRREVERSIBLE!\nThis file will be FOREVER LOST if you proceed.",
                 listOf(
                     "Delete File" to {
-                        gitOp(afterSuccess = { wb.pathRemoved("$root/${change.path}") }) { it.discard(listOf(change.path)) }
+                        gitOp(r, afterSuccess = { wb.pathRemoved(file) }) { it.discard(listOf(change.path)) }
                     },
                 ),
             )
@@ -251,22 +267,28 @@ class ScmState(
             Confirm(
                 "Are you sure you want to discard changes in $name?",
                 null,
-                listOf("Discard File" to { gitOp { it.discard(listOf(change.path)) } }),
+                // Git rewrote the file: previews of it (open without their editor) read it again.
+                listOf("Discard File" to { gitOp(r, afterSuccess = { wb.filesRestored() }) { it.discard(listOf(change.path)) } }),
             )
         }
     }
 
     fun discardAll() {
+        val r = repo ?: return
         val n = unstaged.size
         if (n == 0) return
-        // Discarding everything also deletes the untracked files; their editors and previews close.
-        val untracked = unstaged.filter { it.letter == "U" }.map { it.path }
+        // Discarding everything deletes the untracked files (their editors and previews close)
+        // and rewrites the tracked ones (their previews read them again).
+        val untracked = unstaged.filter { it.letter == "U" }.map { absolute(r, it.path) }
         confirm = Confirm(
             "Are you sure you want to discard ALL changes in $n ${if (n == 1) "file" else "files"}?",
             "This is IRREVERSIBLE!\nYour current working set will be FOREVER LOST if you proceed.",
             listOf(
                 "Discard All $n ${if (n == 1) "File" else "Files"}" to {
-                    gitOp(afterSuccess = { untracked.forEach { wb.pathRemoved("$root/$it") } }) { it.discardAll() }
+                    gitOp(r, afterSuccess = {
+                        untracked.forEach { wb.pathRemoved(it) }
+                        wb.filesRestored()
+                    }) { it.discardAll() }
                 },
             ),
         )

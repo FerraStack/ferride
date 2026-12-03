@@ -12,13 +12,16 @@ import dev.ferride.core.EnvEntry
 import dev.ferride.core.FerruxStatus
 import dev.ferride.core.FileHit
 import dev.ferride.core.FileNode
+import dev.ferride.core.MdBlock
 import dev.ferride.core.SearchReport
 import dev.ferride.core.SymbolHit
 import dev.ferride.core.TerminalSession
 import dev.ferride.core.WorkspaceKind
+import dev.ferride.core.markdownBlocks
 import dev.ferride.editor.EditorActions
 import dev.ferride.editor.EditorModel
 import dev.ferride.editor.Sel
+import dev.ferride.editor.TopAnchor
 import dev.ferride.scm.CredentialStore
 import dev.ferride.scm.InMemoryCredentialStore
 import dev.ferride.scm.NoScmProvider
@@ -75,6 +78,8 @@ class EditorTab(val path: String, val model: EditorModel?, val kind: TabKind = T
     var encodingLabel by mutableStateOf("UTF-8")
     /** Bumped on every edit/selection change so Compose re-reads model-derived state. */
     var revision by mutableIntStateOf(0)
+    /** Bumped only when the text changes (not for caret moves): what the Markdown preview re-parses on. */
+    var contentRevision by mutableIntStateOf(0)
 }
 
 /**
@@ -832,18 +837,41 @@ class WorkbenchState(
     /**
      * A file or folder was deleted from inside the app (Explorer delete, or Source
      * Control's Delete File / Discard All on untracked files): closes its editors and
-     * previews (tab and docked side pane) and drops it from the Explorer.
+     * previews (tab and docked side pane) and drops it from the Explorer. [path] is
+     * absolute. An editor with unsaved changes is never closed here: it stays open (and
+     * so does the preview of it), so Save can bring the file back.
      */
     fun pathRemoved(path: String) {
+        val unsaved = tabs.filter { it.kind == TabKind.File && it.dirty && isUnder(it.path, path) }.map { it.path }.toSet()
         for (i in tabs.indices.reversed()) {
             val t = tabs[i]
             val source = if (t.kind == TabKind.MarkdownPreview) previewSourcePath(t) else t.path
-            if ((t.kind == TabKind.File || t.kind == TabKind.MarkdownPreview) && isUnder(source, path)) closeTab(i)
+            if ((t.kind == TabKind.File || t.kind == TabKind.MarkdownPreview) && isUnder(source, path) && source !in unsaved) closeTab(i)
         }
-        if (sidePreview?.let { isUnder(it, path) } == true) sidePreview = null
+        if (sidePreview?.let { isUnder(it, path) && it !in unsaved } == true) sidePreview = null
+        if (unsaved.isNotEmpty()) {
+            message = if (unsaved.size == 1) {
+                "${unsaved.first().substringAfterLast('/')} was deleted but has unsaved changes: its editor stays open"
+            } else {
+                "${unsaved.size} deleted files have unsaved changes: their editors stay open"
+            }
+        }
+        // The Explorer only shows the open folder; a path outside it (another workspace) is no concern.
+        if (!isUnder(path, backend.root)) return
         expanded.removeAll { it == path || it.startsWith("$path/") }
         tree.keys.filter { it == path || it.startsWith("$path/") }.forEach { tree.remove(it) }
         refreshDir(path.substringBeforeLast('/'))
+    }
+
+    /**
+     * Bumped when the app rewrote files on disk (Source Control restored them): a Markdown
+     * preview of a file that has no open editor reads it again.
+     */
+    var diskRevision by mutableIntStateOf(0)
+        private set
+
+    fun filesRestored() {
+        diskRevision++
     }
 
     fun copyPath(node: FileNode, relative: Boolean) {
@@ -924,6 +952,21 @@ class WorkbenchState(
         val i = tabs.indexOfFirst { it.path == path }
         if (i >= 0) selectTab(i) else addTab(EditorTab(path, null, TabKind.MarkdownPreview).also { it.preview = false })
     }
+
+    /** Parses a Markdown file for the preview (tests count the calls). */
+    internal var markdownParser: (String) -> List<MdBlock> = { markdownBlocks(it) }
+
+    /**
+     * Where each Markdown preview was scrolled (list item, offset px), by source path: a preview
+     * that leaves composition (the docked pane on a narrow window, a closed tab) resumes there.
+     */
+    internal val previewScroll = HashMap<String, Pair<Int, Int>>()
+
+    /**
+     * Where each editor was scrolled, as a source position (top line), by model: an editor view
+     * that is rebuilt (a preview tab took its place, the window rotated) resumes on the same line.
+     */
+    internal val scrollAnchors = HashMap<EditorModel, TopAnchor>()
 
     /** Path of the Markdown file whose preview is docked beside its editor (wide windows only). */
     var sidePreview by mutableStateOf<String?>(null)
@@ -1076,7 +1119,10 @@ class WorkbenchState(
 
     /** Called by the editor view after each edit or cursor move. */
     fun onEditorChanged(tab: EditorTab, contentChanged: Boolean) {
-        if (contentChanged) tab.preview = false
+        if (contentChanged) {
+            tab.preview = false
+            tab.contentRevision++
+        }
         tab.dirty = tab.model?.isDirty == true
         tab.revision++
         lsp.onEditorChanged(tab, contentChanged)

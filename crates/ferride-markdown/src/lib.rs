@@ -50,9 +50,11 @@ pub enum BlockKind {
         cells: Vec<Vec<Span>>,
         align: Vec<Align>,
     },
-    /// An image (shown by its alt text and source; images aren't loaded).
+    /// An image (shown by its alt text and source; images aren't loaded). `link` is the
+    /// destination of the link around it (`[![alt](badge.svg)](https://…)`), if any.
     Image {
         source: String,
+        link: Option<String>,
     },
 }
 
@@ -284,10 +286,12 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
                         Some((source, line, alt_start)) if split => {
                             // The alt text arrived as Text events after `alt_start`.
                             let alt = spans.split_off(alt_start.min(spans.len()));
+                            // The enclosing link (a badge) stays on the placeholder.
+                            let link = style.link.last().cloned();
                             // Text before the image stays in its own block, in order.
                             flush(&mut out, &mut current, &mut spans, &lists, quote_depth);
                             out.push(Block {
-                                kind: BlockKind::Image { source },
+                                kind: BlockKind::Image { source, link },
                                 spans: alt,
                                 list_depth: lists.len().saturating_sub(1) as u32,
                                 quote_depth,

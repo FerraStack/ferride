@@ -159,7 +159,13 @@ private fun CodeEditor(state: WorkbenchState, tab: EditorTab, model: EditorModel
     val viewRef = remember { arrayOfNulls<CodeEditorView>(1) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         AndroidView(
-            factory = { ctx -> CodeEditorView(ctx).also { viewRef[0] = it } },
+            factory = { ctx ->
+                CodeEditorView(ctx).also {
+                    // Scroll positions live in the workbench, so they outlive this view.
+                    it.anchors = state.scrollAnchors
+                    viewRef[0] = it
+                }
+            },
             modifier = Modifier.fillMaxSize(),
             update = { view ->
                 view.style = style

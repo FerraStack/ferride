@@ -145,7 +145,16 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     private var sy = 0f
     private var maxLineWidth = 0f
     private val scroller = OverScroller(context)
-    private val scrollMemory = HashMap<EditorModel, Pair<Float, Float>>()
+
+    /**
+     * Where each model was scrolled, as a source position. The workbench owns the map, so it
+     * outlives this view: a rebuilt view (a preview tab took the editor's place, the window
+     * rotated) resumes on the same top line, whatever the new width wraps to.
+     */
+    internal var anchors: MutableMap<EditorModel, TopAnchor> = HashMap()
+
+    /** The saved position of a freshly set model, applied once the view has a width. */
+    private var pendingAnchor: TopAnchor? = null
 
     // Cached viewport lines for the current model version.
     private var cache: List<ViewLine> = emptyList()
@@ -183,10 +192,11 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         if (newModel === model) return
         model?.onSyntaxUpdated = null
         liveModel?.let {
-            scrollMemory[it] = sx to sy
+            // A position not yet applied (the view was never laid out) is still the saved one.
+            (pendingAnchor ?: captureAnchor())?.let { a -> anchors[it] = a }
             it.sealUndoGroup()
         }
-        scrollMemory.keys.removeAll { it.isClosed }
+        anchors.keys.removeAll { it.isClosed }
         model = newModel
         newModel?.onSyntaxUpdated = {
             if (liveModel === newModel) {
@@ -195,11 +205,12 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             }
         }
         hideSelectionControls()
-        val (x, y) = newModel?.let { scrollMemory[it] } ?: (0f to 0f)
-        sx = x
-        sy = y
+        sx = 0f
+        sy = 0f
+        pendingAnchor = newModel?.let { anchors[it] }
         maxLineWidth = 0f
         wrap = null
+        applyPendingAnchor()
         clearComposing()
         invalidateLines()
         if (hasFocus()) imeSink.restartInput(this)
@@ -225,17 +236,23 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        // A view that was just given a saved position keeps it: the caret may be far from there.
+        var resumed = false
         if (w != oldw) {
             // A width change re-wraps every line: keep the same source position on top
             // instead of the old pixel offset, which would now mean a different row.
-            val anchor = topAnchor()
+            val anchor = topAnchor() ?: pendingAnchor?.takeIf { w > 0 }
+            if (w > 0) {
+                resumed = pendingAnchor != null
+                pendingAnchor = null
+            }
             // A fling in flight runs in the old width's pixels: its next frame would write
             // that Y back over the restored anchor, so stop it where it is first.
             if (anchor != null) scroller.forceFinished(true)
             wrap = null
             anchor?.let { restoreTopAnchor(it) }
         }
-        if (h != oldh) post { ensureCaretVisible() }
+        if (h != oldh && !resumed) post { ensureCaretVisible() }
         if (w != oldw || h != oldh) {
             post {
                 publishSelectionUi()
@@ -411,9 +428,6 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     private fun breaksOf(line: Int): IntArray = wrapInfo()?.breaks?.getOrNull(line) ?: NO_BREAKS
     private fun indentOf(line: Int): Float = wrapInfo()?.indent?.getOrNull(line) ?: 0f
 
-    /** Top of the viewport as a source position: line, column where its row starts, px into the row. */
-    private class TopAnchor(val line: Int, val col: Int, val offsetPx: Float)
-
     /** The top anchor under the wrap in force before a width change (null if none or stale). */
     private fun topAnchor(): TopAnchor? {
         val old = wrap ?: return null
@@ -428,6 +442,26 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         val line = a.line.coerceIn(0, max(0, lineCount() - 1))
         val row = rowStartOf(line) + rowIn(breaksOf(line), a.col)
         sy = (row * lineHeight + a.offsetPx).coerceIn(0f, maxScrollY)
+        sx = if (wrapping) 0f else a.sx
+    }
+
+    /** The viewport top as a source position, for [anchors] (null without a model). */
+    private fun captureAnchor(): TopAnchor? {
+        liveModel ?: return null
+        val w = wrapInfo()
+        val row = (sy / lineHeight).toInt().coerceIn(0, max(0, totalRows() - 1))
+        val line = lineOfRow(row, w)
+        val col = w?.let { it.breaks[line].getOrElse((row - it.rowStart[line]).coerceAtLeast(0)) { 0 } } ?: 0
+        return TopAnchor(line, col, (sy - row * lineHeight).coerceIn(0f, lineHeight), sx)
+    }
+
+    /** Scrolls to the anchor saved for the current model, if the view is laid out yet (else on its first size). */
+    private fun applyPendingAnchor() {
+        val a = pendingAnchor ?: return
+        if (width == 0) return
+        pendingAnchor = null
+        scroller.forceFinished(true)
+        restoreTopAnchor(a)
     }
 
     /** First source line shown at the top of the viewport (0-based). */
@@ -1977,3 +2011,9 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         )
     }
 }
+
+/**
+ * Top of an editor's viewport as a source position: the line, the column where its row starts
+ * (wrapped lines), the px into that row, and the horizontal scroll (px, no-wrap mode).
+ */
+internal class TopAnchor(val line: Int, val col: Int, val offsetPx: Float, val sx: Float = 0f)
