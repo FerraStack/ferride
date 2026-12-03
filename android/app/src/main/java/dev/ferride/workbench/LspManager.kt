@@ -218,8 +218,13 @@ data class CompletionPopupState(
     /**
      * How much of [snippetPrefix] is what the line ends with, or null: a snippet prefix may hold spaces and
      * punctuation (`fenced codeblock`), which the word at the caret doesn't cover. Never starts mid-word.
+     * A prefix longer than [MAX_SNIPPET_PREFIX] (an import refuses those; a hand-edited file can still hold
+     * one) is never matched here: the window of [linePrefix] is one character longer than the longest
+     * prefix, so the character before a match is always seen and a typed prefix is replaced whole. Such a
+     * row is the word-at-the-caret kind (null), which replaces the whole word.
      */
     private fun typedLength(snippetPrefix: String): Int? {
+        if (snippetPrefix.length > MAX_SNIPPET_PREFIX) return null
         for (k in minOf(snippetPrefix.length, linePrefix.length) downTo 1) {
             if (!linePrefix.regionMatches(linePrefix.length - k, snippetPrefix, 0, k, ignoreCase = true)) continue
             val before = linePrefix.getOrNull(linePrefix.length - k - 1)
@@ -246,7 +251,15 @@ data class CompletionPopupState(
         private const val RANK_STARTS = 1
         private const val RANK_CONTAINS = 2
         private const val RANK_FUZZY = 3
-        private const val MAX_LINE_PREFIX = 64
+
+        /**
+         * The longest snippet prefix (UTF-16 units) matched past a word boundary; the import refuses longer
+         * ones (`MAX_PREFIX` of the snippets crate: keep the two equal).
+         */
+        const val MAX_SNIPPET_PREFIX = 64
+
+        /** One more than [MAX_SNIPPET_PREFIX]: the character before the longest prefix is in the window too. */
+        private const val MAX_LINE_PREFIX = MAX_SNIPPET_PREFIX + 1
 
         fun isWordChar(c: Char): Boolean = c.isLetterOrDigit() || c == '_'
 
@@ -758,14 +771,17 @@ class LspManager(
     /**
      * The user's snippets of [language] were replaced (an import): an open popup of a file in that language
      * holds rows of the old list, which would still expand. They go; the server's rows and the popups of
-     * other languages are left as they are. A request that is still out is answered with the new list
-     * ([triggerCompletion] reads it when the answer comes).
+     * other languages and a popup built from the list now installed are left as they are. A request that
+     * is still out is answered with the new list ([triggerCompletion] reads it when the answer comes).
      */
     fun onSnippetsReplaced(language: String) {
         val popup = completionPopup ?: return
         if (popup.snippets.isEmpty() && popup.filteredItems.none { it.snippet != null }) return
         val tab = state.tabs.firstOrNull { it.path == popup.path } ?: return
         if ((tab.model?.language ?: Languages.PLAIN_TEXT_ID) != language) return
+        // The notification can come after a server answer that already read the new list (the two
+        // continuations run in either order): a popup built from the current list is not stale.
+        if (popup.snippets == state.snippetsFor(tab)) return
         withoutSnippetRows(popup)
     }
 

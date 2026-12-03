@@ -105,12 +105,17 @@ pub fn parse_snippets(source: &str) -> Result<Vec<Snippet>, SnippetError> {
         .collect())
 }
 
+/// The longest prefix (UTF-16 units) an import accepts. The completion popup looks at a window of the
+/// line one character longer than this, which is what lets it see where a typed prefix starts and
+/// replace all of it (`LspManager.MAX_SNIPPET_PREFIX` on Android: keep the two equal).
+pub const MAX_PREFIX: usize = 64;
+
 /// Parses a snippets file for import: all or nothing. Unlike [`parse_snippets`], which skips what it
 /// can't use (a file the user edits by hand keeps working), an import that holds anything other than
 /// snippets is refused whole, so a wrong file never replaces working snippets: the file must be an
 /// object with at least one entry, every entry an object with a `body` (a string or an array of
-/// strings), a `prefix` (a string or an array of strings) and a `description` (a string) when it has
-/// them, every body must expand within the limits, and no `/*` comment may be left open.
+/// strings), a `prefix` (a string or an array of strings, each at most [`MAX_PREFIX`] UTF-16 units) and
+/// a `description` (a string) when it has them, every body must expand within the limits, and no `/*` comment may be left open.
 pub fn parse_snippets_strict(source: &str) -> Result<Vec<Snippet>, SnippetError> {
     let (cleaned, open_comment) = clean_jsonc(source);
     if open_comment {
@@ -150,6 +155,13 @@ pub fn parse_snippets_strict(source: &str) -> Result<Vec<Snippet>, SnippetError>
                 .ok_or_else(|| bad(&name, "has a prefix that is not text"))?,
             Some(_) => return Err(bad(&name, "has a prefix that is not text")),
         };
+        if let Some(long) = prefixes.iter().find(|p| p.encode_utf16().count() > MAX_PREFIX) {
+            let shown: String = long.chars().take(16).collect();
+            return Err(bad(
+                &name,
+                &format!("has a prefix longer than {MAX_PREFIX} characters (\"{shown}…\")"),
+            ));
+        }
         let description = match entry.get("description") {
             None => None,
             Some(Value::String(d)) => Some(d.clone()),
@@ -178,6 +190,9 @@ fn clean_jsonc(source: &str) -> (String, bool) {
     let mut i = 0;
     let mut in_string = false;
     let mut open_comment = false;
+    // The last significant (not whitespace, not comment) character written: a comma is a trailing
+    // one only after a member, never after `[`, `{`, `,` or `:` (those stay and fail to parse).
+    let mut last: Option<char> = None;
     while i < chars.len() {
         let c = chars[i];
         if in_string {
@@ -191,12 +206,14 @@ fn clean_jsonc(source: &str) -> (String, bool) {
             i += 1;
         } else if c == '"' {
             in_string = true;
+            last = Some('"');
             out.push(c);
             i += 1;
         } else if c == '/' && chars.get(i + 1) == Some(&'/') {
             while i < chars.len() && chars[i] != '\n' {
                 i += 1;
             }
+            out.push(' '); // a comment separates tokens: `tr//x\nue` is not `true`
         } else if c == '/' && chars.get(i + 1) == Some(&'*') {
             i += 2;
             while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
@@ -204,14 +221,24 @@ fn clean_jsonc(source: &str) -> (String, bool) {
             }
             open_comment |= i >= chars.len();
             i = (i + 2).min(chars.len());
-        } else if c == ',' && closes_next(&chars, i + 1) {
+            out.push(' '); // `tr/**/ue` is two tokens, not `true`
+        } else if c == ',' && ends_member(last) && closes_next(&chars, i + 1) {
             i += 1; // trailing comma
         } else {
+            if !c.is_whitespace() {
+                last = Some(c);
+            }
             out.push(c);
             i += 1;
         }
     }
     (out, open_comment)
+}
+
+/// Whether a comma may follow `last`, the last significant character: the end of a member (a string,
+/// a number, a literal, a closed object or array). Nothing, `[`, `{`, `,` and `:` leave no member.
+fn ends_member(last: Option<char>) -> bool {
+    !matches!(last, None | Some('[' | '{' | ',' | ':'))
 }
 
 /// Whether the next significant character (past whitespace and comments) closes an object or array.

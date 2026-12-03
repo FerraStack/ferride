@@ -523,6 +523,57 @@ class LspManagerTest {
     }
 
     @Test
+    fun theNotificationAfterTheServerAnswerKeepsTheRowsOfTheNewList() {
+        // The import wrote the new list, the server's answer (built from it) was handled, and only then
+        // the import's own notification arrives: it must not clear the rows it was about.
+        val io = ManualDispatcher()
+        val launcher = serverWithTwoPrintRows()
+        val state = rustStateWithServer(launcher, io)
+        val files = hashMapOf("rust" to """{ "println": { "prefix": "println", "body": "old" } }""")
+        val store = storeOver(files, state)
+        typeAtEnd(state, "pr")
+        state.lsp.triggerCompletion()
+        assertEquals("the old row meanwhile", listOf("println"), labels(state))
+
+        store.install("rust", """{ "printn": { "prefix": "printn", "body": "new" } }""")
+        io.runPending() // the server answers, and the popup is built from the new list
+        assertEquals(listOf("println!", "print!", "printn"), labels(state))
+
+        state.lsp.onSnippetsReplaced("rust") // the late notification
+        assertEquals("server rows and the new snippet stay", listOf("println!", "print!", "printn"), labels(state))
+        assertTrue(state.lsp.completionPopup!!.filteredItems.last().snippet != null)
+        assertTrue("and the new row still expands", state.lsp.acceptCompletion(state.lsp.completionPopup!!.filteredItems.last()))
+        assertEquals("fn main() {}\nnew", state.activeModel!!.text())
+        state.closeLspNow()
+    }
+
+    @Test
+    fun theNotificationBeforeTheServerAnswerTakesTheOldRowsOutAndTheAnswerBringsTheNewOnes() {
+        // The notification arrives while the old rows are on screen and the answer hasn't: they go, the
+        // server's items and the new snippet come with the answer.
+        val io = ManualDispatcher()
+        val launcher = serverWithTwoPrintRows()
+        val state = rustStateWithServer(launcher, io)
+        val files = hashMapOf("rust" to """{ "println": { "prefix": "println", "body": "old" } }""")
+        val store = storeOver(files, state)
+        typeAtEnd(state, "pr")
+        state.lsp.triggerCompletion()
+        io.runPending()
+        assertEquals(listOf("println!", "print!", "println"), labels(state))
+
+        store.install("rust", """{ "printn": { "prefix": "printn", "body": "new" } }""")
+        state.lsp.onSnippetsReplaced("rust")
+        assertEquals("the old row is gone, the server's stay", listOf("println!", "print!"), labels(state))
+
+        state.lsp.triggerCompletion() // a second request, answered with the current list
+        io.runPending()
+        assertEquals(listOf("println!", "print!", "printn"), labels(state))
+        state.lsp.onSnippetsReplaced("rust") // a repeated notification changes nothing
+        assertEquals(listOf("println!", "print!", "printn"), labels(state))
+        state.closeLspNow()
+    }
+
+    @Test
     fun aServerAnswerThatArrivesAfterAnImportCarriesTheNewSnippetsNotTheOldOnes() {
         val io = ManualDispatcher()
         val launcher = serverWithTwoPrintRows()

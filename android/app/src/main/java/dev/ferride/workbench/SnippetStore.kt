@@ -67,23 +67,44 @@ class SnippetStore(
 
 /**
  * Keeps the user's snippet files in [dir] as `<language>.json`. A file it replaces stays beside it as
- * `<language>.json.bak`; the new text is written to a temporary file of its own ([createTemp]: a name no
- * other import uses, so two writers never share one) and renamed into place. The caller serializes the
- * writers of one language ([SnippetStore.install]); a temporary file left by a failure is removed.
+ * `<language>.json.bak`. Publication is staged so a failure at any step leaves the file and its backup
+ * exactly as they were: the new text and a copy of the current file are first written to temporary files
+ * of their own ([createTemp]: a name no other import uses, so two writers never share one), then the new
+ * text is renamed over the file and the copy over the backup; if the second rename fails the first is
+ * undone. The backup is never touched before the new text is safely on disk. The caller serializes the
+ * writers of one language ([SnippetStore.install]); the temporary files of a failure are removed.
+ * [writeTemp] and [rename] are the steps a test makes fail.
  */
 fun userSnippetWriter(
     dir: File,
     createTemp: (dir: File, language: String) -> File = { d, language -> File.createTempFile(".install-$language-", ".tmp", d) },
+    writeTemp: (file: File, text: String) -> Unit = { file, text -> file.writeText(text) },
+    rename: (from: File, to: File) -> Boolean = { from, to -> from.renameTo(to) },
 ): (language: String, text: String) -> Unit = { language, text ->
     dir.mkdirs()
     val target = File(dir, "$language.json")
-    if (target.isFile) target.copyTo(File(dir, "$language.json.bak"), overwrite = true)
-    val tmp = createTemp(dir, language)
+    val backup = File(dir, "$language.json.bak")
+    val staged = ArrayList<File>()
     try {
-        tmp.writeText(text)
-        if (!tmp.renameTo(target)) error("couldn't replace $language.json")
+        val fresh = createTemp(dir, language).also { staged += it }
+        writeTemp(fresh, text)
+        val previous = if (target.isFile) {
+            createTemp(dir, language).also { staged += it }.also { target.copyTo(it, overwrite = true) }
+        } else {
+            null
+        }
+        // Everything that can fail without touching the installed files has run; now publish.
+        if (!rename(fresh, target)) error("couldn't replace $language.json")
+        if (previous != null && !rename(previous, backup)) {
+            // Put the file back as it was; the backup was not touched.
+            if (!rename(previous, target)) {
+                staged -= previous // its bytes are the only copy of the old file: keep them
+                error("couldn't back up $language.json, and couldn't put the old one back (it is in ${previous.name})")
+            }
+            error("couldn't back up $language.json")
+        }
     } finally {
-        tmp.delete() // gone after a rename; the leftover of a failure otherwise
+        staged.forEach { it.delete() } // gone after a rename; the leftovers of a failure otherwise
     }
 }
 

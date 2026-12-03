@@ -591,6 +591,65 @@ class SnippetCompletionTest {
         assertNull("'xlink' is a word of its own, not 'x' then 'link'", s.lsp.completionPopup)
     }
 
+    // ----- prefixes at and above the length limit ---------------------------------------------------
+
+    private val limit = CompletionPopupState.MAX_SNIPPET_PREFIX
+
+    private fun longPrefixState(prefix: String): WorkbenchState {
+        val list = Snippets.parse("""{ "Long": { "prefix": "$prefix", "body": "BODY" } }""")
+        val s = state(file = "a.md")
+        s.snippetLoader = { if (it == "markdown") list else emptyList() }
+        return s
+    }
+
+    /** Types [before] and then the whole [prefix] in one go, asks for suggestions and accepts the first row. */
+    private fun acceptAfterTyping(prefix: String, before: String = ""): Pair<String, Int?> {
+        val s = longPrefixState(prefix)
+        val m = s.activeModel!!
+        m.selection = Sel.caret(m.length)
+        m.insert(before + prefix, true)
+        s.lsp.triggerCompletion()
+        val typedLength = s.lsp.completionPopup!!.filteredItems.first().typedLength
+        assertTrue(s.lsp.acceptCompletion())
+        return m.text() to typedLength
+    }
+
+    @Test
+    fun aPrefixAtTheLimitIsReplacedWholeWithTheCharacterBeforeItKept() {
+        val spanning = "x".repeat(31) + " " + "y".repeat(32) // a space: matched past a word boundary
+        for (prefix in listOf("a".repeat(limit), spanning)) {
+            assertEquals(limit, prefix.length)
+            assertEquals("BODY" to limit, acceptAfterTyping(prefix))
+            assertEquals("( stays", "(BODY" to limit, acceptAfterTyping(prefix, before = "("))
+            assertEquals("a line before it stays", "one\nBODY" to limit, acceptAfterTyping(prefix, before = "one\n"))
+        }
+    }
+
+    @Test
+    fun aPrefixOneAboveTheLimitIsRefusedByAnImportAndReplacedWholeIfAFileStillHoldsIt() {
+        val over = "a".repeat(limit + 1)
+        val file = """{ "Long": { "prefix": "$over", "body": "BODY" } }"""
+        assertThrowsAny { Snippets.parseStrict(file) }
+        assertEquals(1, Snippets.parseStrict("""{ "Long": { "prefix": "${"a".repeat(limit)}", "body": "BODY" } }""").size)
+        // A hand-edited file that holds it still works, and the typed prefix is replaced whole: this used
+        // to leave `a` behind (the window dropped one character and took its start for a word boundary).
+        assertEquals("BODY" to null, acceptAfterTyping(over))
+        assertEquals("( stays", "(BODY" to null, acceptAfterTyping(over, before = "("))
+        assertEquals("a line before it stays", "one\nBODY" to null, acceptAfterTyping(over, before = "one\n"))
+        assertEquals("a longer one too", "(BODY" to null, acceptAfterTyping("a".repeat(500), before = "("))
+    }
+
+    @Test
+    fun aRefusedLongPrefixImportLeavesTheInstalledFilesAlone() {
+        val dir = temp.newFolder("snippets")
+        val store = fileStore(dir)
+        store.install("rust", helloFile)
+        store.install("rust", secondFile)
+        val before = dir.listFiles()!!.associate { it.name to it.readText() }
+        assertThrowsAny { store.install("rust", """{ "Long": { "prefix": "${"a".repeat(limit + 1)}", "body": "x" } }""") }
+        assertEquals(before, dir.listFiles()!!.associate { it.name to it.readText() })
+    }
+
     // ----- punctuation prefixes ---------------------------------------------------------------
 
     private val arrow = Snippets.parse(
@@ -1155,6 +1214,112 @@ class SnippetCompletionTest {
         assertTrue("so is the backup", backupBytes.contentEquals(backup.readBytes()))
         assertEquals("and nothing else was left in the folder", names, dir.list()!!.sorted())
         assertEquals(listOf("Bye"), store.forLanguage("rust").map { it.name })
+    }
+
+    @Test
+    fun malformedJsoncNeverReplacesTheInstalledFileOrItsBackup() {
+        val dir = temp.newFolder("snippets")
+        val store = fileStore(dir)
+        store.install("rust", helloFile)
+        store.install("rust", secondFile) // the first one is now the backup
+        val active = File(dir, "rust.json")
+        val backup = File(dir, "rust.json.bak")
+        val activeBytes = active.readBytes()
+        val backupBytes = backup.readBytes()
+        val names = dir.list()!!.sorted()
+
+        val malformed = listOf(
+            """{"Replacement":{"prefix":[,],"body":"new"}}""",
+            """{"Replacement":{"prefix":"r","body":"new","flag":tr/**/ue}}""",
+            """{"Replacement":{"prefix":["r",,],"body":"new"}}""",
+        )
+        for (source in malformed) assertThrowsAny { store.install("rust", source) }
+        assertTrue("the active file is byte for byte as it was", activeBytes.contentEquals(active.readBytes()))
+        assertTrue("so is the backup", backupBytes.contentEquals(backup.readBytes()))
+        assertEquals("and nothing else was left in the folder", names, dir.list()!!.sorted())
+        assertEquals(listOf("Bye"), store.forLanguage("rust").map { it.name })
+
+        // Valid JSONC, with comments and trailing commas, still imports.
+        val valid = "{ // mine\n \"Ok\": { \"prefix\": [\"ok\", /* two */ ], \"body\": [\"x\",], }, /* end */ }"
+        assertEquals(1, store.install("rust", valid))
+        assertEquals(valid, active.readText())
+        assertEquals(secondFile, backup.readText())
+    }
+
+    /** A folder holding an installed file and its backup, and the writer's three steps made to fail on demand. */
+    private inner class FailingWrites {
+        val dir: File = temp.newFolder("failing-" + System.nanoTime())
+        val active = File(dir, "rust.json")
+        val backup = File(dir, "rust.json.bak")
+        var failCreate = 0 // the nth temporary file created fails (1-based), 0 = never
+        var failWrite = false
+        var failRename = 0 // the nth rename fails (1-based), 0 = never
+        private var creates = 0
+        private var renames = 0
+        val write = userSnippetWriter(
+            dir,
+            createTemp = { d, language ->
+                if (++creates == failCreate) throw java.io.IOException("no temp file")
+                File.createTempFile(".install-$language-", ".tmp", d)
+            },
+            writeTemp = { file, text ->
+                if (failWrite) {
+                    file.writeText(text.take(3)) // a short write, as a full disk leaves
+                    throw java.io.IOException("disk full")
+                }
+                file.writeText(text)
+            },
+            rename = { from, to -> ++renames != failRename && from.renameTo(to) },
+        )
+
+        init {
+            write("rust", helloFile)
+            write("rust", secondFile) // helloFile is now the backup
+            creates = 0
+            renames = 0
+        }
+    }
+
+    private fun assertNothingChanged(w: FailingWrites) {
+        assertEquals("the active file is byte for byte as it was", secondFile, w.active.readText())
+        assertEquals("so is the backup", helloFile, w.backup.readText())
+        assertEquals("and no temporary file is left", setOf("rust.json", "rust.json.bak"), w.dir.list()!!.toSet())
+    }
+
+    @Test
+    fun aFailureCreatingATemporaryFileLeavesTheFileAndItsBackupAlone() {
+        for (nth in 1..2) { // the file for the new text, then the one for the copy of the old
+            val w = FailingWrites()
+            w.failCreate = nth
+            assertThrowsAny { w.write("rust", byeInstalled) }
+            assertNothingChanged(w)
+        }
+    }
+
+    @Test
+    fun aFailureWritingTheNewTextLeavesTheFileAndItsBackupAlone() {
+        val w = FailingWrites()
+        w.failWrite = true
+        assertThrowsAny { w.write("rust", byeInstalled) }
+        assertNothingChanged(w)
+    }
+
+    @Test
+    fun aFailureRenamingLeavesTheFileAndItsBackupAlone() {
+        for (nth in 1..2) { // the new text over the file, then the copy of the old over the backup
+            val w = FailingWrites()
+            w.failRename = nth
+            assertThrowsAny { w.write("rust", byeInstalled) }
+            assertNothingChanged(w)
+        }
+    }
+
+    @Test
+    fun aFailedFirstImportLeavesNoFileAndNoTemporaryFile() {
+        val dir = temp.newFolder("first")
+        val write = userSnippetWriter(dir, rename = { _, _ -> false })
+        assertThrowsAny { write("rust", helloFile) }
+        assertEquals(emptyList<String>(), dir.list()!!.toList())
     }
 
     @Test

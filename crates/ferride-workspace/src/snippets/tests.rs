@@ -608,6 +608,15 @@ fn the_built_in_snippet_files_parse_and_expand() {
                 path.display(),
                 snippet.name
             );
+            assert!(
+                snippet
+                    .prefixes
+                    .iter()
+                    .all(|p| p.encode_utf16().count() <= MAX_PREFIX),
+                "{}: {} has a prefix longer than an import accepts",
+                path.display(),
+                snippet.name
+            );
             let e = expand(
                 &snippet.body,
                 ExpandOptions {
@@ -937,4 +946,82 @@ fn an_import_with_a_comment_that_never_closes_is_refused() {
     assert_eq!(parse_snippets_strict(closed).unwrap()[0].body, "/* not a comment");
     // The reader of the files already installed keeps its old leniency.
     assert!(parse_snippets(&format!("{valid}\n/* never closed")).is_ok());
+}
+
+#[test]
+fn a_comment_separates_tokens_and_a_comma_needs_a_member_before_it() {
+    // Malformed JSONC the cleaner used to repair into something valid is refused, by both readers.
+    for (what, source) in [
+        (
+            "a comma alone in an array",
+            r#"{"Replacement":{"prefix":[,],"body":"new"}}"#,
+        ),
+        (
+            "a leading comma in an array",
+            r#"{"a":{"prefix":[,"x"],"body":"new"}}"#,
+        ),
+        ("two trailing commas", r#"{"a":{"prefix":["x",,],"body":"new"}}"#),
+        ("a comma alone in an object", r#"{"a":{,"body":"new"}}"#),
+        ("a comma after a colon", r#"{"a":{"body":,"new"}}"#),
+        ("a leading comma in the file", r#"{,"a":{"body":"new"}}"#),
+        (
+            "a block comment inside a literal",
+            r#"{"a":{"body":"x","flag":tr/**/ue}}"#,
+        ),
+        (
+            "a line comment inside a literal",
+            "{\"a\":{\"body\":\"x\",\"flag\":tr// c\nue}}",
+        ),
+        (
+            "a block comment inside a number",
+            r#"{"a":{"body":"x","n":1/**/2}}"#,
+        ),
+    ] {
+        assert!(parse_snippets_strict(source).is_err(), "{what} is refused");
+        assert!(
+            parse_snippets(source).is_err(),
+            "{what} is refused by the lenient reader too"
+        );
+    }
+    // Valid JSONC keeps working: trailing commas (after strings, numbers, closed values, with
+    // comments between), comments between tokens, and comment markers inside strings.
+    let valid = "{ // c\n \"a\": { \"prefix\": [\"x\", /* two */ \"y\", /* end */ ], \"body\": [\"one\",], \"n\": 1, \"o\": {}, },\n /* tail */ }";
+    let list = parse_snippets_strict(valid).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].prefixes, ["x", "y"]);
+    assert_eq!(list[0].body, "one");
+    let flag = r#"{"a":{"body":"x","flag":true/**/,}}"#;
+    assert!(parse_snippets_strict(flag).is_ok());
+}
+
+#[test]
+fn an_import_refuses_a_prefix_longer_than_the_completion_window_can_replace() {
+    let at = |n: usize| format!(r#"{{ "a": {{ "prefix": ["{}"], "body": "x" }} }}"#, "a".repeat(n));
+    let at_limit = parse_snippets_strict(&at(MAX_PREFIX)).unwrap();
+    assert_eq!(at_limit[0].prefixes[0].len(), MAX_PREFIX);
+    let e = parse_snippets_strict(&at(MAX_PREFIX + 1))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("\"a\"") && e.contains("longer than 64"), "{e}");
+    // A string prefix and one of several are checked alike; the limit counts UTF-16 units, as Kotlin does.
+    let one = format!(
+        r#"{{ "a": {{ "prefix": "{}", "body": "x" }} }}"#,
+        "a".repeat(MAX_PREFIX + 1)
+    );
+    assert!(parse_snippets_strict(&one).is_err());
+    let second = format!(
+        r#"{{ "a": {{ "prefix": ["ok", "{}"], "body": "x" }} }}"#,
+        "a".repeat(MAX_PREFIX + 1)
+    );
+    assert!(parse_snippets_strict(&second).is_err());
+    let astral = format!(
+        r#"{{ "a": {{ "prefix": "{}", "body": "x" }} }}"#,
+        "\u{1F600}".repeat(MAX_PREFIX / 2 + 1)
+    );
+    assert!(
+        parse_snippets_strict(&astral).is_err(),
+        "33 emoji are 66 UTF-16 units"
+    );
+    // The file the user keeps by hand still loads whatever the prefix length.
+    assert_eq!(parse_snippets(&at(MAX_PREFIX + 1)).unwrap().len(), 1);
 }
