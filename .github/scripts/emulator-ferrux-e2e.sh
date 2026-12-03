@@ -88,14 +88,26 @@ expect_no_text() {
   fi
 }
 
+# The Command Palette is open in Commands mode: its placeholder, or a command only it lists. Not "Open Folder": the Welcome
+# page shows that text too, and the palette was then taken to be open when it was not.
+palette_in_commands_mode() {
+  grep -Eq "Search commands|Focus Problems|Change File Encoding|Change Language Mode" <<<"$1"
+}
+
 run_palette_command() {
   local query="$1" attempt dump cx cy opened=0
   for attempt in 1 2 3; do
     dismiss_system_dialogs
     dump="$(ui_dump || true)"
-    if grep -Eq "Search commands|Focus Problems|Open Folder|Change File Encoding|Change Language Mode" <<<"$dump"; then
+    if palette_in_commands_mode "$dump"; then
       opened=1
       break
+    fi
+    if grep -Fq "Search files by name" <<<"$dump"; then
+      # Quick Open (Files mode) is open, not the Commands mode asked for: close it and start again.
+      adb shell input keyevent 111 # ESCAPE
+      sleep 1
+      dump="$(ui_dump || true)"
     fi
     if read -r cx cy < <(center_of_desc "Show All Commands" <<<"$dump") && [ -n "${cx:-}" ]; then
       adb shell input tap "$cx" "$cy"
@@ -104,7 +116,7 @@ run_palette_command() {
       adb shell input keycombination 113 59 44
     fi
     sleep 1
-    if ui_dump | grep -Eq "Search commands|Focus Problems|Open Folder|Change File Encoding|Change Language Mode"; then
+    if palette_in_commands_mode "$(ui_dump || true)"; then
       opened=1
       break
     fi
