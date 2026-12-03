@@ -1,0 +1,132 @@
+package dev.ferride.ui
+
+import android.content.Context
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
+import dev.ferride.editor.Sel
+import dev.ferride.workbench.CommandIds
+import dev.ferride.workbench.FakeWorkspaceBackend
+import dev.ferride.workbench.InMemorySettingsStore
+import dev.ferride.workbench.SnippetStore
+import dev.ferride.workbench.WorkbenchState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Every row of the snippet completion popup, of a choice stop's options and of the Insert Snippet
+ * picker is a touch target of its own: at least 48 dp tall, and no row's tap area overlaps the next
+ * one's. Phone (1080x2400), the intermediate width (700 dp, 1400x2000) and tablet (2560x1600).
+ */
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SnippetTouchTargetTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val code = "/// Greets someone.\nfn greet(name: &str) {\n    println!(\"hello, {name}\");\n}\n\n"
+
+    private fun open(file: String, text: String, setup: (WorkbenchState) -> Unit) {
+        val assets = ApplicationProvider.getApplicationContext<Context>().assets
+        val store = SnippetStore(
+            builtIn = { lang -> runCatching { assets.open("snippets/$lang.json").bufferedReader().use { it.readText() } }.getOrNull() },
+            user = { null },
+        )
+        val state = WorkbenchState(
+            FakeWorkspaceBackend(initialFiles = mapOf(file to text)),
+            CoroutineScope(Dispatchers.Unconfined),
+            Dispatchers.Unconfined,
+            settingsStore = InMemorySettingsStore(),
+        )
+        state.snippetLoader = store::forLanguage
+        state.start(file)
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.waitForIdle()
+        compose.runOnIdle { setup(state) }
+        compose.waitForIdle()
+    }
+
+    private fun typeAtEnd(s: WorkbenchState, text: String) {
+        val tab = s.activeTab!!
+        val m = tab.model!!
+        for (ch in text) {
+            m.selection = Sel.caret(m.length)
+            m.insert(ch.toString(), true)
+            s.onEditorChanged(tab, true)
+        }
+    }
+
+    /** The tap areas of the rows tagged [tag], top to bottom, with what is drawn of the window. */
+    private fun rows(tag: String): Pair<List<Rect>, Rect> {
+        val rows = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().map { it.boundsInRoot }.sortedBy { it.top }
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        return rows to root
+    }
+
+    private fun assertTargets(tag: String, atLeast: Int) {
+        val dp = ApplicationProvider.getApplicationContext<Context>().resources.displayMetrics.density
+        val (rows, root) = rows(tag)
+        assertTrue("at least $atLeast rows of $tag are on screen, found ${rows.size}", rows.size >= atLeast)
+        rows.forEachIndexed { i, r ->
+            assertTrue("$tag row $i is ${r.height / dp} dp tall", r.height >= 48f * dp - 1f)
+            assertTrue("$tag row $i is inside the window: $r in $root", r.left >= root.left && r.right <= root.right)
+            assertTrue("$tag row $i is inside the window: $r in $root", r.top >= root.top && r.bottom <= root.bottom)
+        }
+        rows.zipWithNext().forEachIndexed { i, (a, b) ->
+            assertTrue("$tag rows $i and ${i + 1} overlap: ${a.bottom} > ${b.top}", b.top >= a.bottom - 1f)
+        }
+        assertEquals("one tap area per row, none shared", rows.size, rows.map { it.top }.distinct().size)
+    }
+
+    private fun completion() = open("src/lib.rs", code) {
+        typeAtEnd(it, "f")
+        assertEquals(4, it.lsp.completionPopup!!.filteredItems.size)
+    }
+
+    private fun choice() = open("notes.md", "# Todo\n\n") {
+        val task = it.snippetsFor(it.activeTab).first { s -> s.prefixes.contains("task") }
+        it.activeModel!!.let { m -> m.selection = Sel.caret(m.length) }
+        it.insertSnippet(task)
+        assertEquals(2, it.lsp.completionPopup!!.filteredItems.size)
+    }
+
+    private fun picker() = open("src/lib.rs", code) { it.commands.get(CommandIds.INSERT_SNIPPET)!!.run() }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneCompletionRows() { completion(); assertTargets("completion-row", 4) }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneChoiceRows() { choice(); assertTargets("completion-row", 2) }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phonePickerRows() { picker(); assertTargets("palette-row", 5) }
+
+    @Test @Config(qualifiers = "w700dp-h1000dp-xhdpi")
+    fun middleCompletionRows() { completion(); assertTargets("completion-row", 4) }
+
+    @Test @Config(qualifiers = "w700dp-h1000dp-xhdpi")
+    fun middleChoiceRows() { choice(); assertTargets("completion-row", 2) }
+
+    @Test @Config(qualifiers = "w700dp-h1000dp-xhdpi")
+    fun middlePickerRows() { picker(); assertTargets("palette-row", 5) }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletCompletionRows() { completion(); assertTargets("completion-row", 4) }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletChoiceRows() { choice(); assertTargets("completion-row", 2) }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletPickerRows() { picker(); assertTargets("palette-row", 5) }
+}

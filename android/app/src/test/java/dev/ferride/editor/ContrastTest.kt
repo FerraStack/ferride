@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.toArgb
 import dev.ferride.theme.BuiltInThemes
 import dev.ferride.theme.DarkModern
 import dev.ferride.theme.LightModern
+import dev.ferride.ui.RowColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -57,14 +58,27 @@ class ContrastTest {
         }
     }
 
+    // The rows are tested where they are resolved: RowColors is what EditorArea's completion popup and
+    // CommandPalette's rows draw with, so an old rendering put back into it fails here.
+
+    private fun assertReads(what: String, fg: androidx.compose.ui.graphics.Color, bg: androidx.compose.ui.graphics.Color) {
+        assertEquals("$what is drawn opaque (a dimmed color is not what the ratio below measures)", 1f, fg.alpha, 0f)
+        assertTrue("$what: ${ratio(fg, bg)}", ratio(fg, bg) >= Contrast.MIN_TEXT)
+    }
+
     @Test
-    fun theSelectedRowsOfThePopupAndThePickerReadInBothThemes() {
+    fun everyRowTextOfThePopupAndThePickerReadsOnItsFillInBothThemes() {
         for (c in listOf(DarkModern, LightModern)) {
             val name = if (c.isDark) "dark" else "light"
-            // Completion popup: label and detail both use the menu selection foreground.
-            assertTrue("$name popup row", ratio(c.menuSelectionForeground, c.menuSelectionBackground) >= 4.5)
-            // Insert Snippet picker: label and description use the input foreground on the list selection.
-            assertTrue("$name picker row", ratio(c.inputForeground, c.listActiveSelectionBackground) >= 4.5)
+            for (selected in listOf(true, false)) {
+                val row = if (selected) "selected" else "plain"
+                val popupFill = RowColors.completionBackground(selected, c)
+                assertReads("$name $row popup label", RowColors.completionLabel(selected, c), popupFill)
+                assertReads("$name $row popup detail", RowColors.completionDetail(selected, c), popupFill)
+                val pickerFill = RowColors.pickerBackground(selected, c)
+                assertReads("$name $row picker label", RowColors.pickerLabel(c), pickerFill)
+                assertReads("$name $row picker description", RowColors.pickerSecondary(selected, c), pickerFill)
+            }
         }
     }
 }

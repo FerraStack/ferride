@@ -521,14 +521,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             val breaks = breaksOf(vl.line)
             val rowBase = rowStartOf(vl.line)
             val indent = indentOf(vl.line)
-            val colors = colorsFor(vl)
-            if (!sel.isEmpty && sel.end > lineStart && sel.start < lineEnd) {
-                // Text over the selection fill keeps 4.5:1 whatever its token color (a theme's function
-                // color on the light fill is 4.1:1).
-                for (i in (max(sel.start, lineStart) - lineStart) until (min(sel.end, lineEnd) - lineStart)) {
-                    colors[i] = onSelection(colors[i])
-                }
-            }
+            val colors = drawnColors(vl, sel)
             for (r in breaks.indices) {
                 val a = breaks[r]
                 val b = if (r + 1 < breaks.size) breaks[r + 1] else vl.text.length
@@ -645,6 +638,23 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             }
             i = j
         }
+    }
+
+    /**
+     * The color every character of [vl] is drawn in: its token color, and over the selection fill [sel]
+     * the nearest one of the same hue that reads there at 4.5:1 (a theme's function color on the light
+     * fill is 4.1:1). What [onDraw] draws, and what the tests read.
+     */
+    internal fun drawnColors(vl: ViewLine, sel: Sel): IntArray {
+        val colors = colorsFor(vl)
+        val lineStart = vl.startOffset
+        val lineEnd = lineStart + vl.text.length
+        if (!sel.isEmpty && sel.end > lineStart && sel.start < lineEnd) {
+            for (i in (max(sel.start, lineStart) - lineStart) until (min(sel.end, lineEnd) - lineStart)) {
+                colors[i] = onSelection(colors[i])
+            }
+        }
+        return colors
     }
 
     private val onSelectionCache = HashMap<Int, Int>()

@@ -152,6 +152,12 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         return a + text.length
     }
 
+    override fun setSelectionAfterEdit(sel: Sel) {
+        live()
+        // Undo stores the selection as it is when it runs, which is what Redo gives back: nothing to record.
+        selection = sel
+    }
+
     override fun insert(text: String, typing: Boolean) {
         replace(selection.start, selection.end, text, typing)
     }

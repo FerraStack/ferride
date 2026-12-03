@@ -6,7 +6,9 @@ import android.view.KeyEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ferride.editor.CodeEditorView
 import dev.ferride.editor.Sel
+import dev.ferride.editor.Snippet
 import dev.ferride.editor.Snippets
+import java.io.File
 import java.util.Calendar
 import java.util.GregorianCalendar
 import kotlinx.coroutines.CoroutineScope
@@ -16,7 +18,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
@@ -973,6 +977,137 @@ class SnippetCompletionTest {
         assertEquals(listOf("fn", "a", "b"), store.forLanguage("rust").map { it.name })
         assertThrowsAny { store.install("rust", "[") }
         assertEquals("a failed install keeps the file", listOf("fn", "a", "b"), store.forLanguage("rust").map { it.name })
+    }
+
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    /** A store over real files, as the app keeps them (`<language>.json` and `.bak` in one folder). */
+    private fun fileStore(dir: File) = SnippetStore(
+        builtIn = { null },
+        user = { language -> File(dir, "$language.json").takeIf { it.isFile }?.readText() },
+        writeUser = userSnippetWriter(dir),
+    )
+
+    private val secondFile = """{ "Bye": { "prefix": "bye", "body": "println!(\"bye\");", "description": "Say bye" } }"""
+
+    @Test
+    fun aFileThatIsNotMadeOfSnippetsNeverReplacesTheInstalledOnes() {
+        val dir = temp.newFolder("snippets")
+        val store = fileStore(dir)
+        val s = state()
+        s.snippetLoader = store::forLanguage
+        s.snippetInstaller = store::install
+        s.importSnippets("rust.json", helloFile)
+        s.importSnippets("rust.json", secondFile) // the first one is now the backup
+        val active = File(dir, "rust.json")
+        val backup = File(dir, "rust.json.bak")
+        assertEquals(secondFile, active.readText())
+        assertEquals(helloFile, backup.readText())
+
+        val refused = mapOf(
+            "an unrelated settings file" to """{ "editor.tabSize": 4 }""",
+            "a body line that is not text" to """{ "Odd": { "prefix": "odd", "body": ["fine", 2] } }""",
+            "a prefix that is not text" to """{ "Odd": { "prefix": ["odd", 1], "body": "x" } }""",
+            "a good snippet beside a stray value" to """{ "Odd": { "prefix": "odd", "body": "x" }, "stray": 3 }""",
+            "an empty object" to "{}",
+            "a list" to "[]",
+            "a body that expands without bound" to """{ "Huge": { "prefix": "hg", "body": "${exponentialBody(27)}" } }""",
+        )
+        for ((what, text) in refused) {
+            s.importSnippets("rust.json", text)
+            assertTrue("$what: ${s.message}", s.message!!.startsWith("Couldn't import rust.json: "))
+            assertEquals("$what leaves the active file", secondFile, active.readText())
+            assertEquals("$what leaves the backup", helloFile, backup.readText())
+            assertFalse("$what leaves no temporary file", File(dir, "rust.json.tmp").exists())
+            assertEquals("$what leaves the snippets that work", listOf("bye"), s.snippetPick().items().map { it.label })
+        }
+        // And the one that works still expands.
+        type(s, "by")
+        assertEquals(listOf("bye"), labels(s))
+        assertTrue(key(s, KeyEvent.KEYCODE_ENTER))
+        assertEquals("println!(\"bye\");", s.activeModel!!.text())
+    }
+
+    @Test
+    fun aRefusedImportNamesTheEntryAndWhy() {
+        val files = HashMap<String, String>()
+        val s = importingState(files)
+        s.importSnippets("rust.json", """{ "fine": { "body": "x" }, "Broken one": { "prefix": "b", "body": ["a", 2] } }""")
+        val message = s.message!!
+        assertTrue(message, message.contains("Broken one") && message.contains("not text"))
+        assertFalse("the reason is plain text, not the binding's `msg=` form", message.contains("msg="))
+        assertTrue(files.isEmpty())
+    }
+
+    // ----- a snippet that would expand without bound -----------------------------------------------
+
+    /** `${1:$2$2}${2:$3$3}…${n:x}`: stop `i` shows stop `i + 1` twice, 2^(n-1) copies for stop 1 alone. */
+    private fun exponentialBody(n: Int): String = buildString {
+        for (i in 1 until n) append("\${$i:\$${i + 1}\$${i + 1}}")
+        append("\${$n:x}")
+    }
+
+    @Test
+    fun aSnippetThatWouldExpandWithoutBoundIsRefusedAndTheDocumentStaysAsItWas() {
+        val huge = Snippet("huge", listOf("hg"), exponentialBody(27), null)
+        assertTrue("about 300 bytes", huge.body.length < 400)
+        val s = state(text = "keep\n")
+        val view = viewFor(s)
+        val m = s.activeModel!!
+        m.selection = Sel.caret(m.length)
+        s.insertSnippet(huge)
+        assertEquals("keep\n", m.text())
+        assertFalse("no edit was made", m.canUndo)
+        assertFalse(view.snippetActive)
+        assertTrue(s.message!!, s.message!!.startsWith("Can't insert \"huge\": it "))
+        assertEquals("the caret stays where it was", Sel.caret(m.length), m.selection)
+    }
+
+    @Test
+    fun acceptingASnippetThatWouldExpandWithoutBoundKeepsWhatWasTyped() {
+        val huge = Snippet("huge", listOf("hg"), exponentialBody(27), null)
+        val s = state()
+        s.snippetLoader = { if (it == "rust") listOf(huge) else emptyList() }
+        type(s, "hg")
+        assertEquals(listOf("hg"), labels(s))
+        assertTrue(key(s, KeyEvent.KEYCODE_ENTER))
+        assertEquals("the typed prefix is not replaced", "hg", s.activeModel!!.text())
+        assertTrue(s.message!!.startsWith("Can't insert \"huge\": "))
+        assertNull("the popup is gone", s.lsp.completionPopup)
+    }
+
+    @Test
+    fun theLimitsLeaveRealSnippetsAlone() {
+        val deep = Snippet("deep", listOf("dp"), "\${1:\${2:\${3:\${4:a}}}} \$1 \$2 \$3 \$0", null)
+        val s = state()
+        s.insertSnippet(deep)
+        assertEquals("a a a a", s.activeModel!!.text())
+        assertNull(s.message)
+    }
+
+    // ----- Replace All while a snippet is being walked -------------------------------------------
+
+    private val mirroredFirst = Snippets.parse(
+        """{ "m": { "prefix": "mm", "body": "${'$'}1 | X | ${'$'}{1:aa}${'$'}0" } }""",
+    ).single()
+
+    @Test
+    fun replaceAllWhileAMirroredStopIsActiveLandsEveryReplacementOnItsMatch() {
+        val s = state()
+        val view = viewFor(s)
+        s.insertSnippet(mirroredFirst)
+        val m = s.activeModel!!
+        assertEquals("aa | X | aa", m.text())
+        assertEquals("the stop is the last aa", Sel(9, 11), m.selection)
+        assertTrue(view.snippetActive)
+
+        s.find.query = "aa"
+        s.find.replacement = "long"
+        s.replaceAll()
+        assertEquals("long | X | long", m.text())
+        assertEquals("Replaced 2 occurrences", s.message)
+        assertFalse("the walk ended before the batch", view.snippetActive)
     }
 
     private fun assertThrowsAny(block: () -> Unit) {

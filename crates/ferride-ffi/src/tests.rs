@@ -1109,7 +1109,7 @@ fn a_snippet_that_would_expand_without_bound_is_an_error_not_an_expansion() {
     else {
         panic!("expected a refusal");
     };
-    assert!(msg.starts_with("The snippet is too large to insert: "), "{msg}");
+    assert!(msg.starts_with("it "), "a readable reason: {msg}");
 }
 
 #[test]

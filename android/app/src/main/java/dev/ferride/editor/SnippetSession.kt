@@ -14,8 +14,14 @@ internal class SnippetSession private constructor(
     private val regionStart: Int,
     private var regionEnd: Int,
 ) {
-    /** `[start, end)` in document offsets. */
-    class Span(var start: Int, var end: Int)
+    /**
+     * `[start, end)` in document offsets. [id] is the span's number in the body's source order (a
+     * span that opens earlier has a lower one) and [parent] the span that encloses it: ranges that
+     * are empty or equal can't tell their order or nesting apart by position alone.
+     */
+    class Span(var start: Int, var end: Int, val id: Int = 0) {
+        var parent: Span? = null
+    }
 
     /** One tab stop; the first span is the one Tab selects, the rest mirror it. */
     class Stop(val index: Int, val spans: MutableList<Span>, val choices: List<String>) {
@@ -94,7 +100,7 @@ internal class SnippetSession private constructor(
             val stop = stops[current]
             val inPrimary = p >= stop.primary.start && p + edit.removed <= stop.primary.end
             regionEnd = newEnd
-            apply(p, edit.removed, edit.inserted) { span -> span === stop.primary }
+            apply(p, edit.removed, edit.inserted, stop.primary)
             if (!stop.alive) return false
             if (inPrimary) syncMirrors(m)
         }
@@ -140,21 +146,25 @@ internal class SnippetSession private constructor(
 
     /**
      * Moves every span through the replacement of `[p, p + removed)` by [inserted]
-     * characters. [own] spans are the ones the edit belongs to (what the user is
-     * typing into): they grow when it touches their edge and survive being
-     * replaced whole; any other span
-     * the edit overwrites (or cuts) is dropped.
+     * characters. [own] is the span the edit belongs to (what the user is typing
+     * into, or the mirror being rewritten): it grows when the edit touches its
+     * edge and survives being replaced whole, and so do the spans that enclose it
+     * (an edit in `${2:${3:x}}`'s inner stop is an edit of stop 2 as well). Any other
+     * span the edit overwrites (or cuts) is dropped.
      */
-    private fun apply(p: Int, removed: Int, inserted: Int, own: (Span) -> Boolean) {
+    private fun apply(p: Int, removed: Int, inserted: Int, own: Span) {
         val e = p + removed
         val d = inserted - removed
+        val enclosing = HashSet<Span>()
+        var up = own.parent
+        while (up != null && enclosing.add(up)) up = up.parent
         for (stop in stops) {
             if (!stop.alive) continue
             val primary = stop.primary
             val spans = stop.spans.iterator()
             while (spans.hasNext()) {
                 val span = spans.next()
-                if (!move(span, p, e, d, inserted, own(span))) {
+                if (!move(span, p, e, d, inserted, own, span in enclosing)) {
                     if (span === primary) {
                         stop.alive = false
                         break
@@ -166,13 +176,27 @@ internal class SnippetSession private constructor(
     }
 
     /** One span through one edit; false when the edit destroyed it. */
-    private fun move(span: Span, p: Int, e: Int, d: Int, inserted: Int, own: Boolean): Boolean {
+    private fun move(span: Span, p: Int, e: Int, d: Int, inserted: Int, own: Span, encloses: Boolean): Boolean {
         val s = span.start
         val t = span.end
+        // The edit is the span's own (or inside what encloses its own): the span grows with it.
+        val grows = span === own || encloses
         if (p == e) { // an insertion
             when {
-                p < s || (p == s && !own) -> { span.start += d; span.end += d }
-                p > t || (p == t && !own) -> {}
+                p < s -> { span.start += d; span.end += d }
+                p > t -> {}
+                s == t -> {
+                    // An empty span at the insertion: it stays before the text when it comes before the
+                    // span being typed into in the body (`$2$1`: typing in 1 leaves 2 in front of it),
+                    // else it follows the text.
+                    when {
+                        grows -> span.end += d
+                        span.id < own.id -> {}
+                        else -> { span.start += d; span.end += d }
+                    }
+                }
+                p == s -> if (grows) span.end += d else { span.start += d; span.end += d }
+                p == t -> if (grows) span.end += d
                 else -> span.end += d
             }
             return true
@@ -180,7 +204,7 @@ internal class SnippetSession private constructor(
         when {
             e <= s -> { span.start += d; span.end += d }
             p >= t -> {}
-            p == s && e == t -> if (own) span.end = p + inserted else return false
+            p == s && e == t -> if (grows) span.end = p + inserted else return false
             p >= s && e <= t -> span.end += d
             else -> return false // covers the span or cuts across its edge
         }
@@ -194,6 +218,7 @@ internal class SnippetSession private constructor(
         val text = m.textRange(stop.primary.start, stop.primary.end)
         var anchor = m.selection.anchor
         var head = m.selection.head
+        var rewrote = false
         // Last to first, so the offsets of the ones still to do stay valid.
         for (mirror in stop.spans.drop(1).sortedByDescending { it.start }) {
             val s = mirror.start
@@ -206,16 +231,21 @@ internal class SnippetSession private constructor(
             val inserted = m.replaceJoined(s, e, text) - s
             onMirrorReplaced?.invoke(s, e, inserted)
             val d = inserted - (e - s)
-            apply(s, e - s, inserted) { it === mirror }
+            apply(s, e - s, inserted, mirror)
             regionEnd += d
+            rewrote = true
             fun shifts(at: Int): Boolean = at >= e && !(after && s == e && at == e)
             if (shifts(anchor)) anchor += d
             if (shifts(head)) head += d
         }
-        m.selection = Sel(anchor, head)
+        // The caret the user sees is also the one Redo gives back: the model recorded the one the last
+        // mirror's write mapped, which can sit on the other side of text typed at the same offset.
+        if (rewrote) m.setSelectionAfterEdit(Sel(anchor, head))
     }
 
     companion object {
+        private const val FALLBACK_ID = 1_000_000
+
         /**
          * The session for [expanded], inserted at [base] (the model reported
          * [insertedLength] characters). The model may have converted line endings
@@ -227,13 +257,20 @@ internal class SnippetSession private constructor(
             val actual = m.textRange(base, (base + insertedLength).coerceAtMost(m.length))
             val map = snippetOffsets(expanded.text, actual)
             fun at(offset: Int): Int = base + map[offset.coerceIn(0, expanded.text.length)]
+            val byId = HashMap<Int, Span>()
+            val parents = ArrayList<Pair<Span, Int>>()
+            var spare = FALLBACK_ID // a body expanded without places: ids in creation order
             val stops = expanded.stops.map { stop ->
-                Stop(
-                    stop.index,
-                    stop.ranges.map { Span(at(it.first), at(it.last + 1)) }.toMutableList(),
-                    stop.choices,
-                )
+                val spans = stop.ranges.mapIndexed { i, range ->
+                    val place = stop.places.getOrNull(i)
+                    Span(at(range.first), at(range.last + 1), place?.id ?: spare++).also { span ->
+                        byId[span.id] = span
+                        if (place != null && place.parent >= 0) parents += span to place.parent
+                    }
+                }
+                Stop(stop.index, spans.toMutableList(), stop.choices)
             }
+            for ((span, parentId) in parents) span.parent = byId[parentId]
             return SnippetSession(stops, base, base + insertedLength).also { it.snapshot(m) }
         }
     }

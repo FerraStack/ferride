@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -406,16 +407,19 @@ private fun CompletionPopup(
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            // Every row is a 48 dp target of its own: rows share no tap area.
+                            .heightIn(min = MinTouchTarget)
+                            .testTag("completion-row")
                             // One TalkBack stop per row ("fn, Snippet: Function"), announced as selected when highlighted.
                             .semantics(mergeDescendants = true) { this.selected = selected }
-                            .background(if (selected) c.menuSelectionBackground else c.menuBackground)
+                            .background(RowColors.completionBackground(selected, c))
                             .clickable { onSelect(item) }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             item.label,
-                            color = if (selected) c.menuSelectionForeground else c.menuForeground,
+                            color = RowColors.completionLabel(selected, c),
                             fontSize = 13.sp,
                             fontFamily = FontFamily.Monospace,
                             maxLines = 1,
@@ -427,8 +431,7 @@ private fun CompletionPopup(
                             Spacer(Modifier.width(10.dp))
                             Text(
                                 detail,
-                                // Full strength on the selected row: a dimmed foreground falls under 4.5:1 on the blue fill.
-                                color = if (selected) c.menuSelectionForeground else c.descriptionForeground,
+                                color = RowColors.completionDetail(selected, c),
                                 fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

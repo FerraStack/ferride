@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -147,7 +148,16 @@ fun CommandPalette(state: WorkbenchState, maxWidth: Dp, autoFocus: Boolean = tru
                 )
             }
             LazyColumn(Modifier.heightIn(max = 440.dp).padding(top = 4.dp)) {
-                itemsIndexed(items) { i, item -> PaletteRow(item, selected = i == 0, files = mode == PaletteMode.Files, c = c) }
+                itemsIndexed(items) { i, item ->
+                    PaletteRow(
+                        item,
+                        selected = i == 0,
+                        files = mode == PaletteMode.Files,
+                        c = c,
+                        // A pick (Insert Snippet, Language Mode…) is tapped: each row is a 48 dp target of its own.
+                        touch = mode == PaletteMode.QuickPick,
+                    )
+                }
                 if (items.isEmpty()) {
                     item {
                         Text(
@@ -170,12 +180,13 @@ fun CommandPalette(state: WorkbenchState, maxWidth: Dp, autoFocus: Boolean = tru
 }
 
 @Composable
-private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: WorkbenchColors) {
-    // The grey of a description is for the plain row: on the selection fill it is under 4.5:1 in both themes.
-    val secondary = if (selected) c.inputForeground else c.descriptionForeground
+private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: WorkbenchColors, touch: Boolean = false) {
+    val secondary = RowColors.pickerSecondary(selected, c)
     Row(
         Modifier.fillMaxWidth()
-            .background(if (selected) c.listActiveSelectionBackground else c.quickInputBackground, RoundedCornerShape(4.dp))
+            .heightIn(min = if (touch) MinTouchTarget else 0.dp)
+            .testTag("palette-row")
+            .background(RowColors.pickerBackground(selected, c), RoundedCornerShape(4.dp))
             .clickable { item.run() }
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -193,7 +204,7 @@ private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: 
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 highlighted(item, c),
-                color = c.inputForeground,
+                color = RowColors.pickerLabel(c),
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

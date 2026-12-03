@@ -109,9 +109,7 @@ pub fn expand_snippet(
         },
         &lookup,
     )
-    .map_err(|e| FerrideError::InvalidArgument {
-        msg: format!("The snippet is too large to insert: {e}"),
-    })?;
+    .map_err(|e| FerrideError::InvalidArgument { msg: e.to_string() })?;
     let offset = |n: usize| i32::try_from(n).unwrap_or(i32::MAX);
     Ok(SnippetExpansion {
         text: e.text,

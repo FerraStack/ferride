@@ -21,6 +21,7 @@ import dev.ferride.editor.EditorModel
 import dev.ferride.editor.Sel
 import dev.ferride.editor.Snippet
 import dev.ferride.editor.Snippets
+import dev.ferride.editor.readableMessage
 import dev.ferride.editor.snippetOffsets
 import dev.ferride.scm.CredentialStore
 import dev.ferride.scm.InMemoryCredentialStore
@@ -1135,6 +1136,10 @@ class WorkbenchState(
         val m = activeModel ?: return
         val matches = find.matches(m.text())
         if (matches.isEmpty()) return
+        // The matches are positions in the text as it is now: a snippet that is still being walked would
+        // rewrite its mirrors between the edits and shift every later position (as it does for Format
+        // Document, the walk ends before the batch; the text stays as it is).
+        editor?.endSnippet()
         // Back to front so offsets stay valid.
         matches.asReversed().forEach { r -> editor?.replaceRange(r.first, r.last + 1, find.replacement) }
         message = "Replaced ${matches.size} occurrences"
@@ -1694,7 +1699,7 @@ class WorkbenchState(
                 message = "Imported $count snippet${if (count == 1) "" else "s"} for ${Languages.displayName(language)}"
                 log("Imported $fileName as the $language snippets ($count)")
             }
-            .onFailure { message = "Couldn't import $fileName: ${it.message}" }
+            .onFailure { message = "Couldn't import $fileName: ${it.readableMessage()}" }
     }
 
     /** The editor selected a snippet tab stop (see [LspManager.onSnippetStop]). */
@@ -1755,7 +1760,13 @@ class WorkbenchState(
             clipboard = runCatching { getClipboard() }.getOrNull().orEmpty(),
             workspaceFolder = backend.root.takeIf { it.startsWith('/') }.orEmpty(),
         )
-        val expanded = Snippets.expand(snippet.body, indent, tabText, variables)
+        // A body past the expansion limits is refused before anything is written: the document stays as it is.
+        val expanded = runCatching { Snippets.expand(snippet.body, indent, tabText, variables) }
+            .getOrElse {
+                message = "Can't insert \"${snippet.name}\": ${it.readableMessage()}"
+                lsp.dismissCompletion()
+                return
+            }
         val editor = editor
         if (editor != null) {
             model.selection = Sel(start, end)

@@ -84,6 +84,11 @@ interface EditorModel {
      * undo step, so one Undo (and one Redo) covers both (a snippet's mirrored copies).
      */
     fun replaceJoined(start: Int, end: Int, text: String): Int
+    /**
+     * Sets the selection as the one the edit just made (and the edits joined to it) leaves: Redo of
+     * that step restores it, where [selection] alone would be forgotten by the next Undo/Redo.
+     */
+    fun setSelectionAfterEdit(sel: Sel)
     /** Types at every selection (multi-cursor ready). */
     fun insert(text: String, typing: Boolean)
     /** Newline with auto-indent. */
@@ -174,6 +179,8 @@ class RustEditorModel(private val doc: Document, override val fileName: String) 
 
     override fun replaceJoined(start: Int, end: Int, text: String): Int =
         doc.replaceJoined(start, end, text).end
+
+    override fun setSelectionAfterEdit(sel: Sel) = doc.setSelectionAfterEdit(sel.anchor, sel.head)
 
     override fun insert(text: String, typing: Boolean) {
         doc.insert(text, typing)

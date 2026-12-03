@@ -2,6 +2,7 @@ package dev.ferride.workbench
 
 import dev.ferride.editor.Snippet
 import dev.ferride.editor.Snippets
+import java.io.File
 import java.util.Calendar
 
 /**
@@ -34,11 +35,13 @@ class SnippetStore(
 
     /**
      * Installs [json] (a VS Code snippets file) as the user's snippets of [language] and reloads, so the
-     * picker and the completion popup offer them at once. Returns how many snippets it holds; a file that
-     * isn't a snippets file throws and changes nothing.
+     * picker and the completion popup offer them at once. Returns how many snippets it holds. The whole
+     * file is checked first ([Snippets.parseStrict]): a file that isn't made of snippets (an unrelated
+     * JSON file, a body that isn't text, no entries) throws and changes nothing, so the snippets that
+     * work are never replaced by a wrong file.
      */
     fun install(language: String, json: String): Int {
-        val count = Snippets.parse(json).size
+        val count = Snippets.parseStrict(json).size
         writeUser(language, json)
         reload()
         return count
@@ -51,6 +54,19 @@ class SnippetStore(
         runCatching { read()?.let(Snippets::parse).orEmpty() }
             .onFailure { onError(file, it.message ?: it.toString()) }
             .getOrDefault(emptyList())
+}
+
+/**
+ * Keeps the user's snippet files in [dir] as `<language>.json`. A file it replaces stays beside it as
+ * `<language>.json.bak`; the new text is written to a temporary file first and renamed into place.
+ */
+fun userSnippetWriter(dir: File): (language: String, text: String) -> Unit = { language, text ->
+    dir.mkdirs()
+    val target = File(dir, "$language.json")
+    if (target.isFile) target.copyTo(File(dir, "$language.json.bak"), overwrite = true)
+    val tmp = File(dir, "$language.json.tmp")
+    tmp.writeText(text)
+    if (!tmp.renameTo(target)) error("couldn't replace $language.json")
 }
 
 /**

@@ -36,6 +36,7 @@ import dev.ferride.workbench.SampleProject
 import dev.ferride.workbench.RecentFolder
 import dev.ferride.workbench.SettingsStore
 import dev.ferride.workbench.SnippetStore
+import dev.ferride.workbench.userSnippetWriter
 import dev.ferride.workbench.WorkbenchState
 import dev.ferride.workbench.WorkspaceBackend
 import dev.ferride.workbench.WorkspaceHost
@@ -155,15 +156,7 @@ class FerrideViewModel(app: Application) : AndroidViewModel(app) {
         builtIn = { file -> runCatching { app.assets.open("snippets/$file.json").bufferedReader().use { it.readText() } }.getOrNull() },
         user = { language -> File(app.filesDir, "snippets/$language.json").takeIf { it.isFile }?.readText() },
         onError = { file, message -> Log.w("Ferride", "Ignoring $file: $message") },
-        writeUser = { language, text ->
-            val dir = File(app.filesDir, "snippets").apply { mkdirs() }
-            val target = File(dir, "$language.json")
-            // The file it replaces stays beside it as <language>.json.bak.
-            if (target.isFile) target.copyTo(File(dir, "$language.json.bak"), overwrite = true)
-            val tmp = File(dir, "$language.json.tmp")
-            tmp.writeText(text)
-            if (!tmp.renameTo(target)) error("couldn't replace $language.json")
-        },
+        writeUser = userSnippetWriter(File(app.filesDir, "snippets")),
     )
 
     val state: WorkbenchState = WorkbenchState(

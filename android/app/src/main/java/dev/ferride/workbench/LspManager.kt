@@ -669,6 +669,9 @@ class LspManager(
         val model = tab.model?.takeIf { !it.isClosed } ?: return
         if (state.activeTab !== tab || start < 0 || end > model.length) return
         val shown = model.textRange(start, end)
+        // A request for suggestions that is still out was made for the text before this stop: its reply
+        // would replace these options with items for another place, so it is retired first.
+        retireServerRequest()
         completionPopup = CompletionPopupState(
             path = tab.path,
             anchorOffset = start,

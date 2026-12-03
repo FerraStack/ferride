@@ -693,6 +693,49 @@ class LspManagerTest {
 
     // ----- a late answer from the server ---------------------------------------------------------
 
+    private val choiceAfterAStop = Snippets.parse(
+        """{ "c": { "prefix": "cc", "body": "${'$'}{1:q}${'$'}{2|,x|}${'$'}0" } }""",
+    ).single()
+
+    @Test
+    fun aLateServerAnswerDoesNotReplaceTheOptionsOfAChoiceStop() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ ->
+            FakeLspSession().apply { nextCompletions = listOf(LspCompletion("query", "fn", "query()")) }
+        }
+        val state = rustStateWithServer(launcher, io)
+        val view = viewFor(state)
+        val model = state.activeModel!!
+        model.selection = Sel.caret(model.length)
+        state.insertSnippet(choiceAfterAStop)
+        assertEquals("q", view.selectedText())
+        view.moveCursor(dev.ferride.editor.EditorActions.Direction.Right, false) // the caret after `q`
+        assertTrue(view.snippetActive)
+
+        // No snippet starts with "q": the popup holds nothing but the request, which the test holds.
+        state.lsp.triggerCompletion()
+        assertTrue(state.lsp.completionPopup!!.loading)
+        assertTrue(state.lsp.completionPopup!!.filteredItems.isEmpty())
+
+        assertTrue(view.tab()) // on to the choice stop: its options open
+        val choice = state.lsp.completionPopup!!
+        assertTrue(choice.isChoice)
+        assertEquals(2, choice.filteredItems.size)
+
+        io.runPending() // the held answer for "q" arrives
+        val after = state.lsp.completionPopup
+        assertNotNull("the options are still there", after)
+        assertTrue("and are still the choice's, not the server's rows", after!!.isChoice)
+        assertTrue(after.filteredItems.none { it.label == "query" })
+        assertEquals(2, after.filteredItems.size)
+
+        // The option is still actionable: picking the second one writes it into the stop.
+        assertTrue(state.lsp.acceptCompletion(after.filteredItems[1]))
+        assertEquals("fn main() {}\nqx", model.text())
+        assertNull(state.lsp.completionPopup)
+        state.closeLspNow()
+    }
+
     private val fenced = Snippets.parse(
         """{ "fenced": { "prefix": "fenced codeblock", "body": "```${'$'}0```", "description": "Fenced code block" } }""",
     )

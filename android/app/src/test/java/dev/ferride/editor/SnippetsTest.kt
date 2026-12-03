@@ -439,4 +439,88 @@ class SnippetsTest {
         view.keyboard().commitText("v", 1)
         assertEquals("the mirror no longer follows", "v = name\n", model.text())
     }
+
+    // ----- stops that share a boundary: their order in the body, and what is inside what -----------
+
+    @Test
+    fun anEmptyStopBeforeTheOneBeingTypedIntoStaysInFrontOfTheText() {
+        val (view, model) = editor("tail")
+        model.selection = Sel.caret(0)
+        view.insertSnippet(Snippets.expand("\$2\$1\$0"))
+        view.keyboard().commitText("a", 1) // stop 1
+        assertEquals("atail", model.text())
+        view.indent() // Tab: stop 2, which comes first in the body
+        assertEquals("stop 2 is still in front of what was typed", Sel.caret(0), model.selection)
+        view.keyboard().commitText("b", 1)
+        assertEquals("ba" + "tail", model.text())
+        view.indent() // $0, after both
+        assertEquals(Sel.caret(2), model.selection)
+    }
+
+    @Test
+    fun anEmptyStopAfterTheOneBeingTypedIntoFollowsTheText() {
+        val (view, model) = editor("tail")
+        model.selection = Sel.caret(0)
+        view.insertSnippet(Snippets.expand("\$1\$2\$0"))
+        view.keyboard().commitText("a", 1)
+        view.indent()
+        assertEquals(Sel.caret(1), model.selection)
+        view.keyboard().commitText("b", 1)
+        assertEquals("ab" + "tail", model.text())
+    }
+
+    @Test
+    fun replacingTheInnerStopKeepsTheEnclosingStopSoShiftTabLandsOnIt() {
+        val (view, model) = editor()
+        view.insertSnippet(Snippets.expand("\${1:a} \${2:\${3:x}} = \$2\$0"))
+        assertEquals("a x = x\n", model.text())
+        view.indent() // stop 2: the same text as stop 3, which it encloses
+        view.indent() // stop 3
+        assertEquals("x", view.selected())
+        view.keyboard().commitText("yy", 1)
+        assertEquals("both copies show the new text", "a yy = yy\n", model.text())
+        assertTrue(view.press(KeyEvent.KEYCODE_TAB, shift = true))
+        assertEquals("Shift+Tab goes to stop 2, not past it to stop 1", Sel(2, 4), model.selection)
+        assertTrue(view.press(KeyEvent.KEYCODE_TAB, shift = true))
+        assertEquals("then stop 1", Sel(0, 1), model.selection)
+        assertTrue(view.press(KeyEvent.KEYCODE_TAB))
+        assertEquals("and forward again: stop 2", Sel(2, 4), model.selection)
+        assertTrue(view.snippetActive)
+    }
+
+    @Test
+    fun replacingTheEnclosingStopStillDropsTheStopInsideIt() {
+        val (view, model) = editor()
+        view.insertSnippet(Snippets.expand("\${1:a} \${2:\${3:x}}\$0"))
+        view.indent() // stop 2
+        view.keyboard().commitText("zz", 1) // replaces stop 2 whole, stop 3 with it
+        view.indent()
+        assertEquals("stop 3 is gone: straight to the final cursor", "a zz".length, model.selection.head)
+        assertFalse(view.snippetActive)
+    }
+
+    // ----- Undo and Redo of a mirrored edit -----------------------------------------------------
+
+    @Test
+    fun redoPutsTheCaretWhereTheUserHadItNotAfterTheMirror() {
+        val (view, model) = editorOver(RustEditorModel.create("tail", "a.rs"))
+        model.selection = Sel.caret(0)
+        view.insertSnippet(Snippets.expand("\$1\$1\$0"))
+        view.keyboard().commitText("a", 1)
+        assertEquals("aatail", model.text())
+        assertEquals("the caret is after the typed text, before its mirror", Sel.caret(1), model.selection)
+
+        view.undo()
+        assertEquals("tail", model.text())
+        view.redo()
+        assertEquals("aatail", model.text())
+        assertEquals("Redo gives the same caret back", Sel.caret(1), model.selection)
+
+        // Undo and Redo again: still the same.
+        view.undo()
+        assertEquals("tail", model.text())
+        view.redo()
+        assertEquals("aatail", model.text())
+        assertEquals(Sel.caret(1), model.selection)
+    }
 }
