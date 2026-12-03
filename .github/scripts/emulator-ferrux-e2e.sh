@@ -278,17 +278,33 @@ run_palette_command "Open%sFerrux%sHome"
 sleep 3
 run_palette_command "Show%sExplorer"
 # The Ferrux home is listed over a binder call that can answer after the Explorer is already on screen (an empty
-# "FERRUX HOME" tree). Give it a moment, then ask the Explorer's own Refresh button a few times before giving up.
-for refresh in 1 2 3; do
-  for _ in $(seq 1 8); do
-    if ui_dump | grep -Fq "e2e_pty_verified.txt"; then break 2; fi
-    sleep 1
-  done
-  if read -r rx ry < <(ui_dump | center_of_desc "Refresh Explorer") && [ -n "${rx:-}" ]; then
-    log "Ferrux home not listed yet, refreshing the Explorer ($refresh)"
-    adb shell input tap "$rx" "$ry"
-  fi
+# "FERRUX HOME" tree), so give it up to 24 s. It has to list on its own: a manual Refresh used to be tapped here until the
+# file showed up, which hid a regression where Open Ferrux Home never lists by itself. Now a Refresh is only a diagnosis
+# after the failure, and the run fails either way.
+listed=false
+for _ in $(seq 1 24); do
+  if ui_dump | grep -Fq "e2e_pty_verified.txt"; then listed=true; break; fi
+  sleep 1
 done
+if [ "$listed" != true ]; then
+  reason="Ferrux Home did not list e2e_pty_verified.txt on its own within 24 s"
+  if read -r rx ry < <(ui_dump | center_of_desc "Refresh Explorer") && [ -n "${rx:-}" ]; then
+    adb shell input tap "$rx" "$ry"
+    sleep 5
+    if ui_dump | grep -Fq "e2e_pty_verified.txt"; then
+      reason="$reason; it listed only after a manual Refresh Explorer tap (the automatic listing is broken)"
+    else
+      reason="$reason; a manual Refresh Explorer tap did not list it either"
+    fi
+  else
+    reason="$reason; the Explorer has no Refresh button on screen"
+  fi
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    echo "### Ferrux E2E: Open Ferrux Home did not auto-list" >> "$GITHUB_STEP_SUMMARY"
+    echo "$reason" >> "$GITHUB_STEP_SUMMARY"
+  fi
+  fail "$reason"
+fi
 expect_text "e2e_pty_verified.txt" "Ferrux Home explorer lists file created in Terminal PTY"
 adb exec-out screencap -p > "$OUT/e2e_ferrux_home.png"
 log "ok: Open Ferrux Home connected and listed PTY-created file"
