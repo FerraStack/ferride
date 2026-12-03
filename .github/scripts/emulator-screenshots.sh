@@ -416,11 +416,37 @@ audit_find_ime() {
   expect_text 'main.rs' 'the workbench still shows the active editor after Back'
 }
 
-# Attribute $3 of the first node whose content-desc is exactly $2, read from the uiautomator dump in $1.
+# Attribute $3 (text or focused) of the text field labelled $2, read from the uiautomator dump in $1. Compose puts the
+# label ("Find", "Replace") on a View that sits inside the field and the text and focus on the android.widget.EditText
+# around it, so take the smallest EditText whose bounds contain the labelled node's centre.
 dump_attr() {
   awk -v RS='<node ' -v label="$2" -v attr="$3" '
-    index($0, "content-desc=\"" label "\"") && match($0, " " attr "=\"[^\"]*\"") {
-      v = substr($0, RSTART + 1, RLENGTH - 1); sub(/^[^"]*"/, "", v); sub(/"$/, "", v); print v; exit
+    {
+      if (!match($0, /bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"/)) next
+      b = substr($0, RSTART, RLENGTH); gsub(/[^0-9]+/, " ", b); split(b, a, " ")
+      if (index($0, "class=\"android.widget.EditText\"")) {
+        n++; left[n] = a[1]; top[n] = a[2]; right[n] = a[3]; bottom[n] = a[4]
+        v = ""
+        if (match($0, / text="[^"]*"/)) v = substr($0, RSTART + 7, RLENGTH - 8)
+        else if (match($0, / text=\x27[^\x27]*\x27/)) v = substr($0, RSTART + 7, RLENGTH - 8)
+        txt[n] = v
+        f = ""
+        if (match($0, / focused="[^"]*"/)) f = substr($0, RSTART + 10, RLENGTH - 11)
+        foc[n] = f
+      }
+      if (index($0, "content-desc=\"" label "\"")) { cx = (a[1] + a[3]) / 2; cy = (a[2] + a[4]) / 2; seen = 1 }
+    }
+    END {
+      if (!seen) exit
+      # The code editor is an EditText too, and its bounds cover the whole editor area: the innermost one is the field.
+      best = 0; area = 0
+      for (i = 1; i <= n; i++) {
+        if (left[i] <= cx && cx <= right[i] && top[i] <= cy && cy <= bottom[i]) {
+          size = (right[i] - left[i]) * (bottom[i] - top[i])
+          if (!best || size < area) { best = i; area = size }
+        }
+      }
+      if (best) print (attr == "text" ? txt[best] : foc[best])
     }' <<<"$1"
 }
 # The display rotation (0 portrait, 1 landscape) the dump was taken in.
