@@ -16,6 +16,7 @@ mkdir -p "$out"
 fail() {
   echo "::error::Release build: $1"
   adb exec-out screencap -p > "$out/release_failure.png" || true
+  adb shell uiautomator dump /sdcard/ui_failure.xml > /dev/null 2>&1 && adb pull /sdcard/ui_failure.xml "$out/release_failure.xml" > /dev/null 2>&1 || true
   adb logcat -d -t 600 > "$out/release_logcat.txt" || true
   exit 1
 }
@@ -182,11 +183,6 @@ use_imported_snippet() {
   alive "inserting the imported snippet"
   expect_part "imported $2" "the imported snippet is in the editor"
   adb exec-out screencap -p > "$out/$1_inserted.png"
-  # Leave the snippet and start a new line, so the next insertion is on a line of its own.
-  adb shell input keyevent 111
-  adb shell input keyevent 123
-  adb shell input keyevent 66
-  sleep 1
 }
 
 # A Rust file is open, so the import has a language and Insert Snippet lists Rust snippets.
