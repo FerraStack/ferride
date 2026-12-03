@@ -95,7 +95,11 @@ internal fun SemanticsNodeInteraction.assertWholeText(allowEllipsis: Boolean = f
     val layouts = mutableListOf<TextLayoutResult>()
     performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
     val result = layouts.single()
-    assertTrue("text should not overflow: ${result.layoutInput.text}", allowEllipsis || !result.hasVisualOverflow)
+    val measured = "size=${result.size} paragraph=${result.multiParagraph.width}x${result.multiParagraph.height} " +
+        "lines=${result.lineCount} exceededMaxLines=${result.multiParagraph.didExceedMaxLines} " +
+        "overflowW=${result.didOverflowWidth} overflowH=${result.didOverflowHeight} node=${node.size} " +
+        "constraints=${result.layoutInput.constraints} fontScale=${result.layoutInput.density.fontScale}"
+    assertTrue("text should not overflow: ${result.layoutInput.text} [$measured]", allowEllipsis || !result.hasVisualOverflow)
     val position = node.positionInRoot
     val clip = node.boundsInRoot
     for (line in 0 until result.lineCount) {
