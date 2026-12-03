@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -30,22 +28,15 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -70,45 +61,17 @@ fun FindWidget(
     matchCount: Int,
     maxWidth: Dp,
     modifier: Modifier = Modifier,
-    /** Overrides the detected keyboard state (tests, where the window has no real IME insets). */
-    imeVisible: Boolean? = null,
 ) {
     val c = LocalWorkbenchColors.current
     val f = state.find
     // The caller keeps 14 dp to the editor's right edge. On a narrow window (or at a large font, where the
     // single row would not fit either) the controls move under the field and wrap instead of squeezing it.
     val compact = maxWidth - 14.dp < FIND_WIDE_MIN_WIDTH || LocalDensity.current.fontScale > 1.15f
-    // The compact and wide layouts compose their own text fields, so what makes a field "the same one"
-    // (selection, focus, the IME) lives here, above the branch, and is restored when the branch switches.
+    // Both layouts share one tree: the two fields sit at the same place in the composition whichever way the window
+    // is sized, so crossing the breakpoint (a rotation) keeps the very same text field nodes. Focus, the IME
+    // connection and the selection are never torn down and restored; only the controls around the fields move.
     val findSession = remember { FieldSession() }
     val replaceSession = remember { FieldSession() }
-    var focused by remember { mutableStateOf<FieldSession?>(null) }
-    val compactNow by rememberUpdatedState(compact)
-    val keyboard = LocalSoftwareKeyboardController.current
-    // Whether the keyboard was up while the current layout was stable. A layout switch re-creates the focused
-    // field and the IME may hide on its own while that happens, so the value is only refreshed in a stable layout.
-    val imeNow = imeVisible ?: WindowInsets.isImeVisible
-    val ime = remember { ImeMemory() }
-    SideEffect {
-        if (ime.compact == null || ime.compact == compact) {
-            ime.visible = imeNow
-            ime.compact = compact
-        }
-    }
-    fun track(session: FieldSession, branchCompact: Boolean): (Boolean) -> Unit = { gained ->
-        // A field leaving composition because the layout switched also reports a lost focus; that one is not the user's choice.
-        if (gained) focused = session else if (focused === session && branchCompact == compactNow) focused = null
-    }
-    LaunchedEffect(compact) {
-        focused?.let {
-            val wasUp = ime.visible
-            runCatching { it.requester.requestFocus() }
-            // Focus and selection come back; the keyboard only if it was up. A keyboard the user dismissed with Back
-            // stays dismissed (focusing a text field would otherwise raise it again).
-            if (wasUp) keyboard?.show() else keyboard?.hide()
-        }
-        ime.compact = compact
-    }
     Row(
         modifier
             .widthIn(max = minOf(440.dp, maxWidth - 12.dp))
@@ -125,68 +88,59 @@ fun FindWidget(
             size = 28.dp,
             iconSize = 16.dp,
         ) { f.replaceVisible = !f.replaceVisible }
-        if (compact) {
-            Column(Modifier.weight(1f)) {
-                FindField(f.query, "Find", findSession, track(findSession, true), Modifier.fillMaxWidth(), onSearch = { state.findNext() }, fill = true) {
+        Column(if (compact) Modifier.weight(1f) else Modifier.weight(1f, fill = false)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FindField(
+                    f.query,
+                    "Find",
+                    findSession,
+                    if (compact) Modifier.fillMaxWidth() else Modifier.weight(1f, fill = false).widthIn(min = 120.dp, max = 220.dp),
+                    onSearch = { state.findNext() },
+                    fill = compact,
+                ) {
                     f.query = it
                     f.current = -1
                 }
+                if (!compact) FindControls(state, matchCount)
+            }
+            if (compact) {
                 FlowRow(
                     Modifier.fillMaxWidth().testTag("find-controls"),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) { FindControls(state, matchCount) }
-                if (f.replaceVisible) {
-                    Spacer(Modifier.height(4.dp))
-                    FindField(f.replacement, "Replace", replaceSession, track(replaceSession, true), Modifier.fillMaxWidth(), onSearch = { state.replaceCurrent() }, fill = true) {
+            }
+            if (f.replaceVisible) {
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FindField(
+                        f.replacement,
+                        "Replace",
+                        replaceSession,
+                        if (compact) Modifier.fillMaxWidth() else Modifier.weight(1f, fill = false).widthIn(min = 120.dp, max = 220.dp),
+                        onSearch = { state.replaceCurrent() },
+                        fill = compact,
+                    ) {
                         f.replacement = it
                     }
+                    if (!compact) ReplaceActions(state)
+                }
+                if (compact) {
                     FlowRow(
                         Modifier.fillMaxWidth().testTag("replace-actions"),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                         itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextAction("Replace") { state.replaceCurrent() }
-                        TextAction("All") { state.replaceAll() }
-                    }
-                }
-            }
-        } else {
-            Column(Modifier.weight(1f, fill = false)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FindField(
-                        f.query,
-                        "Find",
-                        findSession,
-                        track(findSession, false),
-                        Modifier.weight(1f, fill = false).widthIn(min = 120.dp, max = 220.dp),
-                        onSearch = { state.findNext() },
-                    ) {
-                        f.query = it
-                        f.current = -1
-                    }
-                    FindControls(state, matchCount)
-                }
-                if (f.replaceVisible) {
-                    Spacer(Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        FindField(
-                            f.replacement,
-                            "Replace",
-                            replaceSession,
-                            track(replaceSession, false),
-                            Modifier.weight(1f, fill = false).widthIn(min = 120.dp, max = 220.dp),
-                            onSearch = { state.replaceCurrent() },
-                        ) {
-                            f.replacement = it
-                        }
-                        TextAction("Replace") { state.replaceCurrent() }
-                        TextAction("All") { state.replaceAll() }
-                    }
+                    ) { ReplaceActions(state) }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ReplaceActions(state: WorkbenchState) {
+    TextAction("Replace") { state.replaceCurrent() }
+    TextAction("All") { state.replaceAll() }
 }
 
 /** Option toggles, the match counter and the previous/next/close buttons. */
@@ -225,7 +179,6 @@ private fun FindField(
     value: String,
     placeholder: String,
     session: FieldSession,
-    onFocus: (Boolean) -> Unit,
     modifier: Modifier,
     onSearch: () -> Unit,
     fill: Boolean = false,
@@ -256,23 +209,14 @@ private fun FindField(
             // it used to do nothing.
             keyboardActions = KeyboardActions(onSearch = { onSearch() }),
             modifier = (if (fill) Modifier.fillMaxWidth() else Modifier)
-                .semantics { contentDescription = placeholder }
-                .focusRequester(session.requester)
-                .onFocusChanged { onFocus(it.isFocused) },
+                .semantics { contentDescription = placeholder },
         )
     }
 }
 
-/** The keyboard state remembered for the layout it was taken in ([compact] is null until the first composition). */
-private class ImeMemory {
-    var visible = false
-    var compact: Boolean? = null
-}
-
-/** A Find or Replace field's selection and focus handle, kept while the layout around it changes. */
+/** A Find or Replace field's selection, kept across recompositions of the widget. */
 private class FieldSession {
     var value by mutableStateOf(TextFieldValue())
-    val requester = FocusRequester()
 }
 
 @Composable

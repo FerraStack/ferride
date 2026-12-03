@@ -513,9 +513,12 @@ private fun LanguagesView(state: WorkbenchState) {
             val spec = state.lsp.serverSpecFor(lang.id)
             val status = state.lsp.statusForLanguage(lang.id)
             val serverName = spec?.displayName ?: lang.server
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().testTag("language-row-${lang.id}").padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Box(
-                    Modifier.size(36.dp).background(c.inputBackground, RoundedCornerShape(4.dp)),
+                    Modifier.size(36.dp).testTag("language-badge").background(c.inputBackground, RoundedCornerShape(4.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     FileIcon(lang.iconFile, background = c.inputBackground.compositeOver(c.sideBarSurface()))

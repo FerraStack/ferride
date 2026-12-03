@@ -170,6 +170,22 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     private val imm get() = context.getSystemService(InputMethodManager::class.java)
 
+    /**
+     * True while a modal surface (the Explorer context menu) is open. The view may keep native focus, and the
+     * software keyboard may stay up, but nothing the keyboard sends, no hardware key and no external edit reaches the
+     * document: the input connection answers every call as a no-op and the key handlers swallow what they get.
+     * Leaving the state restarts the input so the keyboard reconnects to a live connection.
+     */
+    var inputInert: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            clearComposing()
+            hideSelectionControls()
+            imeSink.restartInput(this)
+            invalidate()
+        }
+
     /** Where selection/extracted-text/cursor-anchor updates go (a recorder in tests). */
     var imeSink: ImeSink = ImmSink { imm }
 
@@ -1542,6 +1558,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     // ----- hardware keys -----------------------------------------------------------------------
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (inputInert) return true
         val m = liveModel ?: return super.onKeyDown(keyCode, event)
         if (onInterceptKeyDown?.invoke(keyCode, event) == true) return true
         hideSelectionControls()

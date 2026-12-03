@@ -139,6 +139,8 @@ private fun CodeEditor(state: WorkbenchState, tab: EditorTab, model: EditorModel
                 view.onSyntaxUpdated = { tab.revision++ }
                 view.onInterceptKeyDown = { keyCode, event -> state.onEditorKeyDown(keyCode, event) }
                 view.onFocus = { focused -> state.editorFocused = focused }
+                // The Explorer context menu is modal: the focused native editor must not take keyboard input behind it.
+                view.inputInert = state.contextMenu != null
                 view.findMatches = matches
                 view.currentMatch = state.find.current
                 view.squiggles = squiggles

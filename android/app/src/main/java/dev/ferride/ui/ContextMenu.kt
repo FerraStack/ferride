@@ -18,11 +18,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -40,6 +43,9 @@ import androidx.compose.ui.unit.sp
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.workbench.ContextMenuItem
 import dev.ferride.workbench.ContextMenuRequest
+
+/** Marks a row's label, so it is told apart from the keybinding on its right ("Delete" is both). */
+internal const val MENU_LABEL_TAG = "context-menu-label"
 
 /**
  * A VS Code context menu (`menu.*` colors, separators between groups,
@@ -120,6 +126,9 @@ private fun MenuRow(item: ContextMenuItem, highlighted: Boolean, onClick: () -> 
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val active = (pressed || highlighted) && item.enabled
+    // The keyboard cursor never rests on a row that is scrolled out of view: a tall menu scrolls to it, wrapping included.
+    val reveal = remember { BringIntoViewRequester() }
+    LaunchedEffect(highlighted) { if (highlighted) reveal.bringIntoView() }
     val fg = when {
         !item.enabled -> c.descriptionForeground
         active -> c.menuSelectionForeground
@@ -128,6 +137,7 @@ private fun MenuRow(item: ContextMenuItem, highlighted: Boolean, onClick: () -> 
     Row(
         Modifier
             .fillMaxWidth()
+            .bringIntoViewRequester(reveal)
             .heightIn(min = 36.dp)
             .clip(RoundedCornerShape(3.dp))
             .background(if (active) c.menuSelectionBackground else Color.Transparent)
@@ -136,7 +146,7 @@ private fun MenuRow(item: ContextMenuItem, highlighted: Boolean, onClick: () -> 
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(item.label, color = fg, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Text(item.label, color = fg, fontSize = 13.sp, modifier = Modifier.weight(1f).testTag(MENU_LABEL_TAG))
         item.keybinding?.let {
             Box(Modifier.width(16.dp))
             Text(it, color = fg.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1)

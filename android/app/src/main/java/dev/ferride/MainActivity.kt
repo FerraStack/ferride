@@ -38,6 +38,7 @@ import dev.ferride.workbench.RustTerminalLauncher
 import dev.ferride.workbench.RustWorkspaceBackend
 import dev.ferride.workbench.SampleProject
 import dev.ferride.workbench.SettingsStore
+import dev.ferride.ui.routeKeyEvent
 import dev.ferride.workbench.WorkbenchState
 import dev.ferride.workbench.WorkspaceBackend
 import dev.ferride.workbench.WorkspaceHost
@@ -254,8 +255,6 @@ class MainActivity : ComponentActivity() {
     }
 
     /** VS Code keybindings for hardware keyboards go through the command registry first. */
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (vm.state.dispatchKey(event)) return true
-        return super.dispatchKeyEvent(event)
-    }
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        routeKeyEvent(vm.state, event) { super.dispatchKeyEvent(event) }
 }

@@ -401,6 +401,86 @@ audit_find_ime() {
   expect_text 'main.rs' 'the workbench still shows the active editor after Back'
 }
 
+# Attribute $3 of the first node whose content-desc is exactly $2, read from the uiautomator dump in $1.
+dump_attr() {
+  awk -v RS='<node ' -v label="$2" -v attr="$3" '
+    index($0, "content-desc=\"" label "\"") && match($0, " " attr "=\"[^\"]*\"") {
+      v = substr($0, RSTART + 1, RLENGTH - 1); sub(/^[^"]*"/, "", v); sub(/"$/, "", v); print v; exit
+    }' <<<"$1"
+}
+# The display rotation (0 portrait, 1 landscape) the dump was taken in.
+dump_rotation() {
+  grep -o 'rotation="[0-9]"' <<<"$1" | head -1 | tr -dc '0-9' || true
+}
+
+# The Find or Replace field has to be the same live field after a rotation: $1 is focused and $2 is not, the display has
+# the rotation $3, and the field holds $4 (so the caret survived: see the typed character landing where it was left).
+assert_field_state() {
+  local field="$1" other="$2" rotation="$3" text="$4" desc="$5" dump="" i
+  for i in $(seq 1 10); do
+    dump="$(ui_dump)"
+    if [ "$(dump_rotation "$dump")" = "$rotation" ] && [ "$(dump_attr "$dump" "$field" focused)" = true ] &&
+      [ "$(dump_attr "$dump" "$other" focused)" != true ] && [ "$(dump_attr "$dump" "$field" text)" = "$text" ]; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "::error::$desc: expected rotation $rotation, $field focused (and not $other) holding '$text'; got rotation '$(dump_rotation "$dump")', focused '$(dump_attr "$dump" "$field" focused)', text '$(dump_attr "$dump" "$field" text)'"
+  adb exec-out screencap -p > "$out/failure.png" || true
+  printf '%s\n' "$dump" > "$out/failure-ui.xml" || true
+  exit 1
+}
+
+# Find and Replace across a real rotation (the wide breakpoint) in both directions, with the keyboard shown and then
+# dismissed. For each field: focus, the display rotation, the keyboard state and the caret are checked after each
+# rotation, and a character is typed without tapping the field again: it must land at the caret the user left.
+audit_find_focus_across_rotation() {
+  local theme="$1" field other seed want keyboard rotation
+  for field in Find Replace; do
+    if [ "$field" = Find ]; then
+      other=Replace
+      seed=main
+      want=maXin
+    else
+      other=Find
+      seed=Table
+      want=TabXle
+    fi
+    adb shell input keycombination 113 36 # Ctrl+H (Replace): both fields are showing
+    tap_field "$field"
+    wait_for_ime true
+    adb shell input keycombination 113 29 # Ctrl+A, then delete: start from an empty field
+    adb shell input keyevent 67
+    adb shell input text "$seed"
+    adb shell input keyevent 21 # caret two characters before the end
+    adb shell input keyevent 21
+    assert_field_state "$field" "$other" 0 "$seed" "$field holds its seed text before the rotations"
+    for keyboard in shown dismissed; do
+      if [ "$keyboard" = dismissed ]; then
+        adb shell input keyevent 4 # the first Back hides the keyboard and keeps Find open
+        wait_for_ime false
+      fi
+      for rotation in 1 0; do
+        set_rotation "$rotation"
+        assert_field_state "$field" "$other" "$rotation" "$seed" "$field keeps focus after rotating to $rotation with the keyboard $keyboard"
+        if [ "$keyboard" = shown ]; then
+          wait_for_ime true
+        else
+          wait_for_ime false
+        fi
+        adb exec-out screencap -p > "$out/emulator_audit_find_${field}_rotation${rotation}_${keyboard}_${theme}.png"
+        adb shell input text X # no tap first: it goes to the field that kept focus, at the caret that was left
+        assert_field_state "$field" "$other" "$rotation" "$want" "$field takes the typed character at its caret after rotating to $rotation (keyboard $keyboard)"
+        adb shell input keyevent 67
+        assert_field_state "$field" "$other" "$rotation" "$seed" "$field is back to its seed text after delete (rotation $rotation, keyboard $keyboard)"
+      done
+    done
+    adb shell input keyevent 4 # with the keyboard already dismissed, Back closes Find
+    expect_no_text "content-desc=\"$field\"" "Back closes Find after the rotation checks for $field"
+    alive "Find focus across rotation ($field)"
+  done
+}
+
 # "l t r b" of the first node whose content-desc or text is exactly $1.
 node_bounds() {
   ui_dump | awk -v RS='<node ' -v label="$1" '
@@ -442,10 +522,12 @@ audit_symbols_ime() {
 audit_launch no "Ferride Dark Modern"
 adb exec-out screencap -p > "$out/emulator_audit_dark_app_light_os.png"
 audit_find_ime dark
+audit_find_focus_across_rotation dark
 audit_symbols_ime dark
 audit_launch yes "Ferride Light Modern"
 adb exec-out screencap -p > "$out/emulator_audit_light_app_dark_os.png"
 audit_find_ime light
+audit_find_focus_across_rotation light
 audit_symbols_ime light
 
 # Dark-typed custom theme whose independently supplied chrome color is light.

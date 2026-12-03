@@ -1,6 +1,8 @@
 package dev.ferride.ui
 
 import androidx.activity.ComponentActivity
+import dev.ferride.workbench.CompletionPopupState
+import dev.ferride.workbench.HoverPopupState
 import dev.ferride.workbench.PanelTab
 import dev.ferride.workbench.Diagnostic
 import dev.ferride.workbench.ContextMenuRequest
@@ -24,7 +26,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -45,6 +49,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -88,27 +93,46 @@ import org.robolectric.annotation.GraphicsMode
 
 internal fun hasRole(role: Role) = SemanticsMatcher.expectValue(SemanticsProperties.Role, role)
 
-/** Check rendered line geometry against unclipped text bounds, not just whether a bit of the node is visible. */
+/**
+ * True when the layout cut the text short: it ran out of lines or a line ends in an ellipsis.
+ *
+ * Not `hasVisualOverflow`: that compares the node's size with the width the paragraph was laid out at, which is the
+ * parent's maximum width. A one-line label narrower than its parent therefore always reported an "overflow" (measured:
+ * "Searching…" is 171 px wide in an 852 px constraint, no line cut, no ellipsis), so it could not tell a whole label
+ * from a clipped one. What is checked here is what the reader loses: lines, characters, and (below) pixels.
+ */
+internal fun TextLayoutResult.isCutShort(): Boolean =
+    multiParagraph.didExceedMaxLines || (0 until lineCount).any { isLineEllipsized(it) }
+
+/**
+ * Check rendered line geometry against unclipped text bounds, not just whether a bit of the node is visible: no
+ * line is cut by the text box on any side, no line is ellipsized or dropped (unless [allowEllipsis]), the text box is
+ * not shorter than the paragraph, and the box lies inside the window.
+ */
 internal fun SemanticsNodeInteraction.assertWholeText(allowEllipsis: Boolean = false): Rect {
     assertIsDisplayed()
     val node = fetchSemanticsNode()
     val layouts = mutableListOf<TextLayoutResult>()
     performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
     val result = layouts.single()
+    val label = result.layoutInput.text
     val measured = "size=${result.size} paragraph=${result.multiParagraph.width}x${result.multiParagraph.height} " +
         "lines=${result.lineCount} exceededMaxLines=${result.multiParagraph.didExceedMaxLines} " +
-        "overflowW=${result.didOverflowWidth} overflowH=${result.didOverflowHeight} node=${node.size} " +
-        "constraints=${result.layoutInput.constraints} fontScale=${result.layoutInput.density.fontScale}"
-    assertTrue("text should not overflow: ${result.layoutInput.text} [$measured]", allowEllipsis || !result.hasVisualOverflow)
+        "overflowH=${result.didOverflowHeight} node=${node.size} constraints=${result.layoutInput.constraints} " +
+        "fontScale=${result.layoutInput.density.fontScale}"
+    assertTrue("text is cut short (ellipsis or dropped lines): $label [$measured]", allowEllipsis || !result.isCutShort())
+    assertFalse("text box is shorter than its lines: $label [$measured]", result.didOverflowHeight)
     val position = node.positionInRoot
     val clip = node.boundsInRoot
     for (line in 0 until result.lineCount) {
-        val label = result.layoutInput.text
-        assertTrue("$label left is clipped", position.x + result.getLineLeft(line) >= clip.left - 1)
-        assertTrue("$label right is clipped", position.x + result.getLineRight(line) <= clip.right + 1)
-        assertTrue("$label top is clipped", position.y + result.getLineTop(line) >= clip.top - 1)
-        assertTrue("$label bottom is clipped", position.y + result.getLineBottom(line) <= clip.bottom + 1)
+        assertTrue("$label left is clipped [$measured]", position.x + result.getLineLeft(line) >= clip.left - 1)
+        assertTrue("$label right is clipped [$measured]", position.x + result.getLineRight(line) <= clip.right + 1)
+        assertTrue("$label top is clipped [$measured]", position.y + result.getLineTop(line) >= clip.top - 1)
+        assertTrue("$label bottom is clipped [$measured]", position.y + result.getLineBottom(line) <= clip.bottom + 1)
     }
+    val window = generateSequence(node) { it.parent }.last().boundsInRoot
+    assertTrue("$label $clip is cut by the window $window", clip.left >= window.left - 1 && clip.right <= window.right + 1 &&
+        clip.top >= window.top - 1 && clip.bottom <= window.bottom + 1)
     return clip
 }
 
@@ -142,7 +166,7 @@ internal fun contrastRatio(a: Color, b: Color): Float {
 internal fun SemanticsNodeInteraction.isEllipsized(): Boolean {
     val layouts = mutableListOf<TextLayoutResult>()
     performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-    return layouts.single().hasVisualOverflow
+    return layouts.single().isCutShort()
 }
 
 private const val NARROW = "w320dp-h720dp-port-xhdpi"
@@ -436,7 +460,8 @@ class UiAuditScreenshotTest {
         assertTrue("menu must fit with a safe margin: $menu inside $root", menu.left >= root.left + margin &&
             menu.top >= root.top + margin && menu.right <= root.right - margin && menu.bottom <= root.bottom - margin)
         for (label in listOf("New File…", "New Folder…", "Copy Path", "Copy Relative Path", "Rename…", "Delete")) {
-            val bounds = text(label).assertWholeText()
+            // The label inside the menu row: "Delete" is also the row's keybinding, so a bare text lookup finds two nodes.
+            val bounds = compose.onNode(hasText(label) and hasTestTag(MENU_LABEL_TAG), useUnmergedTree = true).assertWholeText()
             assertTrue("$label falls outside the menu", bounds.left >= menu.left && bounds.right <= menu.right &&
                 bounds.top >= menu.top && bounds.bottom <= menu.bottom)
         }
@@ -647,10 +672,24 @@ class UiAuditScreenshotTest {
 
         compose.onNodeWithContentDescription("Next Match").performClick()
         compose.runOnIdle { assertTrue("Next Match reaches a match", state.find.current >= 0) }
-        val hits = { state.activeModel!!.text().split("counts").size - 1 }
-        val before = hits()
+        // Find ignores case, so the current match can be "Counts" in the doc comment: assert on Find's own matches and on
+        // the exact range that was replaced, not on a case-sensitive substring count.
+        lateinit var textBefore: String
+        lateinit var currentRange: IntRange
+        compose.runOnIdle {
+            textBefore = state.activeModel!!.text()
+            currentRange = state.findMatchesInActive()[state.find.current]
+        }
+        val matchesBefore = compose.runOnIdle { state.findMatchesInActive().size }
         compose.onNode(hasText("Replace") and hasClickAction()).performClick()
-        compose.runOnIdle { assertEquals("Replace edits the current match", before - 1, hits()) }
+        compose.runOnIdle {
+            assertEquals(
+                "Replace edits exactly the current match",
+                textBefore.replaceRange(currentRange.first, currentRange.last + 1, "x"),
+                state.activeModel!!.text(),
+            )
+            assertEquals("one match fewer", matchesBefore - 1, state.findMatchesInActive().size)
+        }
         val tabsBefore = state.tabs.size
         compose.onNodeWithContentDescription("Close Find").performClick()
         compose.runOnIdle {
@@ -679,11 +718,12 @@ class UiAuditScreenshotTest {
         val colors = if (dark) DarkModern else LightModern
         val topInset = 24.dp
         val bottomInset = 48.dp
+        val request = ContextMenuRequest(300f, 40f, items)
         compose.setContent {
             CompositionLocalProvider(LocalWorkbenchColors provides colors) {
                 Box(Modifier.fillMaxSize().background(colors.editorBackground)) {
                     ContextMenuOverlay(
-                        ContextMenuRequest(300f, 40f, items),
+                        request,
                         onDismiss = {},
                         safe = WindowInsets(top = topInset, bottom = bottomInset),
                     )
@@ -710,6 +750,32 @@ class UiAuditScreenshotTest {
         capture("ui_menu_safe_inset_scrolled", dark)
         last.performClick()
         compose.runOnIdle { assertEquals(listOf("Action 14"), picked) }
+
+        // The keyboard cursor: each step, wrapping included, leaves the highlighted row whole inside the visible menu.
+        fun assertHighlightedRowVisible(label: String, direction: String) {
+            compose.waitForIdle()
+            val row = compose.onNode(hasText(label) and hasRole(Role.Button))
+            row.assertIsSelected()
+            val viewport = compose.onNodeWithTag("context-menu").fetchSemanticsNode().boundsInRoot
+            val rowBounds = row.fetchSemanticsNode().boundsInRoot
+            val labelBounds = text(label).assertWholeText()
+            assertTrue("$direction: $label row $rowBounds must be whole inside the menu $viewport",
+                rowBounds.top >= viewport.top - 1 && rowBounds.bottom <= viewport.bottom + 1)
+            assertTrue("$direction: $label ($labelBounds) must be whole inside the safe area ($safeTop..$safeBottom)",
+                labelBounds.top >= safeTop - 1 && labelBounds.bottom <= safeBottom + 1 &&
+                    labelBounds.top >= viewport.top - 1 && labelBounds.bottom <= viewport.bottom + 1)
+        }
+        compose.runOnIdle { request.move(-1) } // Up from the first row wraps to the last one, far below the fold
+        assertHighlightedRowVisible("Action 14", "wrap up")
+        compose.runOnIdle { request.move(1) } // Down from the last row wraps back to the first
+        assertHighlightedRowVisible("Action 1", "wrap down")
+        repeat(9) { compose.runOnIdle { request.move(1) } } // and walks down one row at a time
+        assertHighlightedRowVisible("Action 10", "walking down")
+        compose.runOnIdle { request.move(-1) }
+        assertHighlightedRowVisible("Action 9", "walking up")
+        picked.clear()
+        compose.runOnIdle { request.activeItem()!!.onClick() }
+        compose.runOnIdle { assertEquals("Enter activates the row that is on screen", listOf("Action 9"), picked) }
     }
 
     @Test @Config(qualifiers = LANDSCAPE)
@@ -946,8 +1012,15 @@ class UiAuditScreenshotTest {
         return layouts.single().layoutInput.style.color
     }
 
-    private fun assertRenderedBadge(label: String, frame: PixelMap, node: SemanticsNode, expected: Color) {
-        val painted = renderedBackdrop(frame, node)
+    /** The text node of the badge held by [box] (the box itself carries no text). */
+    private fun badgeLabelNode(box: SemanticsNode): SemanticsNode {
+        fun find(n: SemanticsNode): SemanticsNode? =
+            if (n.config.getOrNull(SemanticsProperties.Text) != null) n else n.children.firstNotNullOfOrNull { find(it) }
+        return find(box) ?: error("the badge box ${box.boundsInRoot} holds no lettering")
+    }
+
+    private fun assertRenderedBadge(label: String, frame: PixelMap, node: SemanticsNode, expected: Color, sample: Offset? = null) {
+        val painted = sample?.let { frame[it.x.toInt(), it.y.toInt()] } ?: renderedBackdrop(frame, node)
         val tolerance = 3f / 255f
         assertEquals("$label red", expected.red, painted.red, tolerance)
         assertEquals("$label green", expected.green, painted.green, tolerance)
@@ -1059,6 +1132,60 @@ class UiAuditScreenshotTest {
     @Test @Config(qualifiers = "w411dp-h800dp-port-xhdpi")
     fun quickOpenOpposedThemeDark() = quickOpenKeepsOrdinaryTextReadable(dark = true)
 
+    /**
+     * The fuzzy-matched letters of a Quick Open title are marked in bold with the row's own ink. A highlight colour of
+     * its own (the focus border) is as light as a translucent row in some themes and erased the letters it marked.
+     * Non-empty query, resolved span colours, and the pixels the letters sit on.
+     */
+    private fun quickOpenMatchedLettersStayReadable(dark: Boolean) {
+        val base = if (dark) DarkModern else LightModern
+        val theme = base.copy(
+            name = "Pale Focus ${if (dark) "Dark" else "Light"}",
+            quickInputBackground = Color(0x1AFFFFFF),
+            focusBorder = Color(0xFFD0D0D0),
+        )
+        val backend = FakeWorkspaceBackend(initialFiles = linkedMapOf("src/alpha.rs" to "fn a() {}\n", "src/beta.rs" to "fn b() {}\n"))
+        show(
+            dark,
+            backend = backend,
+            openFirst = null,
+            settings = """{ "window.autoDetectColorScheme": false, "workbench.colorTheme": "${theme.name}" }""",
+            extraThemes = listOf(theme),
+        ) {
+            it.openPalette(PaletteMode.Files)
+            it.paletteQuery = "alpha"
+        }
+        compose.waitForIdle()
+        compose.waitUntil(5000) { compose.onAllNodes(hasText("alpha.rs", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        val frame = compose.onRoot().captureToImage().toPixelMap()
+        val title = compose.onNode(hasText("alpha.rs"), useUnmergedTree = true).fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        title.config.getOrNull(SemanticsActions.GetTextLayoutResult)!!.action!!(layouts)
+        val layout = layouts.single()
+        val bold = layout.layoutInput.text.spanStyles.filter { it.item.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold }
+        assertTrue("the query highlights letters of the title: ${layout.layoutInput.text.spanStyles}", bold.isNotEmpty())
+        assertEquals("every letter of 'alpha' is marked", "alpha", bold.joinToString("") { layout.layoutInput.text.text.substring(it.start, it.end) })
+        val surface = theme.paletteRowSurface(selected = true)
+        val b = title.boundsInRoot
+        val backdrop = frame[(b.left - 2f).toInt().coerceAtLeast(0), b.center.y.toInt()]
+        assertEquals("selected row red", surface.red, backdrop.red, 3f / 255f)
+        assertEquals("selected row green", surface.green, backdrop.green, 3f / 255f)
+        assertEquals("selected row blue", surface.blue, backdrop.blue, 3f / 255f)
+        val baseInk = layout.layoutInput.style.color
+        bold.forEach { span ->
+            val resolved = if (span.item.color == Color.Unspecified) baseInk else span.item.color
+            val ratio = contrastRatio(resolved, backdrop)
+            assertTrue("matched letters ink $resolved on $backdrop has contrast $ratio", ratio >= BADGE_MIN_CONTRAST)
+        }
+        capture("ui_quick_open_matched_letters", dark)
+    }
+
+    @Test @Config(qualifiers = "w900dp-h700dp-land-xhdpi")
+    fun quickOpenMatchedLettersStayReadableLight() = quickOpenMatchedLettersStayReadable(dark = false)
+
+    @Test @Config(qualifiers = "w900dp-h700dp-land-xhdpi")
+    fun quickOpenMatchedLettersStayReadableDark() = quickOpenMatchedLettersStayReadable(dark = true)
+
     private fun translucentTabsBreadcrumbsAndLanguages(dark: Boolean) {
         val theme = showGlass(dark) {
             it.openFile("${it.backend.root}/web/app.ts", preview = false)
@@ -1077,14 +1204,20 @@ class UiAuditScreenshotTest {
         )
         assertRenderedBadge("breadcrumb", frame, editorBadges[1], theme.editorContentSurface())
 
-        // Every Languages row's badge sits in a box painted with the input background over the side bar.
-        val languageBadges = compose.onAllNodes(SemanticsMatcher("short badge label in the side bar") { node ->
-            val label = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
-            label != null && label in rawBadgeByLabel && node.boundsInRoot.left in (60 * density)..editorLeft
-        }, useUnmergedTree = true).fetchSemanticsNodes()
-        assertTrue("the Languages list shows badges", languageBadges.isNotEmpty())
-        languageBadges.forEach {
-            assertRenderedBadge("languages box", frame, it, theme.inputBackground.compositeOver(theme.sideBarSurface()))
+        // Every Languages row has a 36 dp box painted with the input background over the side bar, holding the badge in a
+        // narrower, unpainted icon box. Find the boxes by their row (a language *name* such as "C" shares its text with a
+        // badge label but sits outside any box), sample the padding between the box edge and the icon, and check the
+        // badge's own ink against what is really painted there.
+        val rootBounds = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val rows = compose.onAllNodesWithTag("language-badge", useUnmergedTree = true).fetchSemanticsNodes()
+            .filter { it.boundsInRoot.top >= rootBounds.top && it.boundsInRoot.bottom <= rootBounds.bottom }
+        assertTrue("the Languages list shows badge boxes", rows.size >= 3)
+        rows.forEach { box ->
+            val b = box.boundsInRoot
+            assertTrue("a Languages badge box is 36 dp wide: $b", kotlin.math.abs(b.width - 36 * density) <= 1f)
+            val badge = badgeLabelNode(box)
+            val sample = Offset(b.left + 3 * density, b.center.y)
+            assertRenderedBadge("languages box", frame, badge, theme.inputBackground.compositeOver(theme.sideBarSurface()), sample)
         }
         capture("ui_badges_translucent_tabs_languages", dark)
     }
@@ -1094,4 +1227,72 @@ class UiAuditScreenshotTest {
 
     @Test @Config(qualifiers = "w900dp-h700dp-land-xhdpi")
     fun translucentTabsBreadcrumbsAndLanguagesDark() = translucentTabsBreadcrumbsAndLanguages(dark = true)
+
+    // ----- UI-023/UI-024: the completion popup's loading and empty states and the hover card, each with its close button -----
+
+    private fun popupFrame(dark: Boolean, name: String, hover: Boolean, loading: Boolean, message: String, dismiss: String) {
+        val state = show(dark)
+        val path = state.activeTab!!.path
+        compose.runOnIdle {
+            if (hover) {
+                state.lsp.showHoverForTest(HoverPopupState(path, 0, message))
+            } else {
+                state.lsp.showCompletionForTest(
+                    CompletionPopupState(path = path, anchorOffset = 0, caretOffset = 0, prefix = "", items = emptyList(), loading = loading),
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNode(hasText(message)).assertIsDisplayed()
+        val density = compose.activity.resources.displayMetrics.density
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val button = compose.onNode(hasContentDescription(dismiss) and hasRole(Role.Button))
+        button.assertIsDisplayed()
+        val b = button.fetchSemanticsNode().boundsInRoot
+        assertTrue("$dismiss ${b.width / density} x ${b.height / density} dp must be a 32 dp target", b.width >= 32 * density - 1 && b.height >= 32 * density - 1)
+        assertTrue("$dismiss $b stays inside the window $root", b.left >= root.left && b.right <= root.right && b.top >= root.top && b.bottom <= root.bottom)
+        val shown = compose.onNode(hasText(message)).fetchSemanticsNode().boundsInRoot
+        assertTrue("the message $shown stays inside the window $root", shown.left >= root.left && shown.right <= root.right)
+        capture(name, dark)
+    }
+
+    private val loadingMessage = "Loading suggestions…"
+    private val emptyMessage = "No suggestions"
+    private val hoverMessage = "fn main()"
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun completionLoadingPhoneLight() = popupFrame(false, "ui_completion_loading_phone", false, true, loadingMessage, "Dismiss suggestions")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun completionLoadingPhoneDark() = popupFrame(true, "ui_completion_loading_phone", false, true, loadingMessage, "Dismiss suggestions")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun completionEmptyPhoneLight() = popupFrame(false, "ui_completion_empty_phone", false, false, emptyMessage, "Dismiss suggestions")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun completionEmptyPhoneDark() = popupFrame(true, "ui_completion_empty_phone", false, false, emptyMessage, "Dismiss suggestions")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun hoverCardPhoneLight() = popupFrame(false, "ui_hover_phone", true, false, hoverMessage, "Dismiss hover")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun hoverCardPhoneDark() = popupFrame(true, "ui_hover_phone", true, false, hoverMessage, "Dismiss hover")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun completionLoadingTabletLight() = popupFrame(false, "ui_completion_loading_tablet", false, true, loadingMessage, "Dismiss suggestions")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun completionLoadingTabletDark() = popupFrame(true, "ui_completion_loading_tablet", false, true, loadingMessage, "Dismiss suggestions")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun completionEmptyTabletLight() = popupFrame(false, "ui_completion_empty_tablet", false, false, emptyMessage, "Dismiss suggestions")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun completionEmptyTabletDark() = popupFrame(true, "ui_completion_empty_tablet", false, false, emptyMessage, "Dismiss suggestions")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun hoverCardTabletLight() = popupFrame(false, "ui_hover_tablet", true, false, hoverMessage, "Dismiss hover")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun hoverCardTabletDark() = popupFrame(true, "ui_hover_tablet", true, false, hoverMessage, "Dismiss hover")
 }

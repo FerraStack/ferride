@@ -2,6 +2,7 @@ package dev.ferride.ui
 
 import android.content.res.Configuration
 import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.longClick
@@ -36,7 +38,9 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -62,6 +66,8 @@ import androidx.core.view.WindowCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import dev.ferride.core.FileNode
+import dev.ferride.editor.CodeEditorView
+import dev.ferride.editor.Sel
 import dev.ferride.core.LspCompletion
 import dev.ferride.scm.FakeScmProvider
 import dev.ferride.scm.FakeScmRepo
@@ -285,6 +291,32 @@ class UiAuditTest {
         "a.rs", "a.py", "a.ts", "a.tsx", "a.js", "a.jsx", "a.json", "a.md", "a.toml", "a.c", "a.h", "a.cpp",
         "a.go", "a.java", "a.kt", "a.html", "a.css", "a.yaml", "a.sh", "a.sql", "a.txt", ".bashrc", "Cargo.lock",
     )
+
+    /**
+     * A rendered frame stores 8-bit channels, and a surface stacked from translucent coats can land a few steps from the
+     * float composite. The badge ink must still reach 4.5:1 against every such neighbour of the surface it was picked for
+     * (the selected Quick Open row measured 4.4954:1 on pixels (183, 207, 224)).
+     */
+    @Test
+    fun badgeInkReachesTheRatioOnTheRenderedPixelsAfterEightBitRounding() {
+        fun byte(v: Float) = Math.round(v * 255f).coerceIn(0, 255)
+        fun quantized(c: Color, dr: Int, dg: Int, db: Int) = Color(
+            (byte(c.red) + dr).coerceIn(0, 255), (byte(c.green) + dg).coerceIn(0, 255), (byte(c.blue) + db).coerceIn(0, 255),
+        )
+        val surfaces = listOf(
+            Color(183, 207, 224), Color(0xFFFFFFFF), Color(0xFF000000), Color(0xFF1E1E1E), Color(0xFF3E3E42),
+            Color(0xFFB7CFE0), Color(0xFF282828), Color(0xFFE5E5E5), Color(0xFF9A9A9A), Color(0xFF6C6C6C),
+        )
+        val steps = listOf(-3, 0, 3)
+        for (surface in surfaces) for (name in badgeNames) {
+            val ink = badgeColorOn(fileBadge(name).second, surface)
+            val drawn = quantized(ink, 0, 0, 0)
+            for (dr in steps) for (dg in steps) for (db in steps) {
+                val ratio = contrast(drawn, quantized(surface, dr, dg, db))
+                assertTrue("$name on $surface shifted by ($dr, $dg, $db) has contrast $ratio", ratio >= BADGE_MIN_CONTRAST)
+            }
+        }
+    }
 
     private fun assertBadgesReadable(theme: dev.ferride.theme.WorkbenchColors, selected: Boolean) {
         val surface = explorerRowSurface(theme, selected)
@@ -565,23 +597,37 @@ class UiAuditTest {
         start[0].assertHasClickAction()
     }
 
-    /** A running or starting server offers Stop and Restart, both real buttons with a click action. */
+    private fun inLanguageRow(id: String, label: String) =
+        hasText(label) and hasRole(Role.Button) and hasAnyAncestor(hasTestTag("language-row-$id"))
+
+    /**
+     * A running or starting server offers Stop and Restart (and no Start) in its own row. Every other language is still
+     * stopped: its row offers Start only, which is also what keeps the first assertion from passing on the wrong row.
+     */
     private fun languageServerActionsWhile(status: dev.ferride.workbench.LspServerStatus) {
         val backend = FakeWorkspaceBackend(ferruxProvider = { dev.ferride.core.FerruxStatus.Ready("Ferrux (API v1)") })
         val state = WorkbenchState(backend, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
         state.start("src/main.rs")
         state.showView(SideView.Languages)
         val language = state.activeTab!!.model!!.language
+        assertEquals("rust", language)
         val spec = state.lsp.serverSpecFor(language)!!
         state.lsp.statuses[spec.key] = status
         compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
         compose.waitForIdle()
         for (label in listOf("Stop", "Restart")) {
-            val action = compose.onAllNodes(hasText(label) and hasRole(Role.Button))
-            assertTrue("a $status server offers a $label button", action.fetchSemanticsNodes().isNotEmpty())
-            action[0].assertHasClickAction()
+            val action = compose.onNode(inLanguageRow(language, label))
+            action.assertExists("a $status $language server offers a $label button")
+            action.assertHasClickAction()
         }
-        compose.onAllNodes(hasText("Start") and hasRole(Role.Button)).assertCountEquals(0)
+        compose.onAllNodes(inLanguageRow(language, "Start")).assertCountEquals(0)
+
+        // C is the next row and its server was never started.
+        val stopped = "c"
+        assertEquals(dev.ferride.workbench.LspServerStatus.Stopped, state.lsp.statusForLanguage(stopped))
+        compose.onNode(inLanguageRow(stopped, "Start")).assertHasClickAction()
+        compose.onAllNodes(inLanguageRow(stopped, "Stop")).assertCountEquals(0)
+        compose.onAllNodes(inLanguageRow(stopped, "Restart")).assertCountEquals(0)
     }
 
     @Test
@@ -775,6 +821,100 @@ class UiAuditTest {
         }
     }
 
+    /** A modified Enter, Tab or arrow is a chord, not the plain key: the modal menu swallows it and does nothing. */
+    @Test
+    fun modifiedKeysNeitherMoveNorActivateTheMenu() {
+        val state = menuOverARealWorkbench()
+        val text = state.activeModel!!.text()
+        val tabs = state.tabs.size
+        val dialogs = listOf(state.deleteRequest, state.explorerEdit)
+        menuRow("New File…").assertIsSelected()
+        val chords = listOf(
+            KeyEvent.KEYCODE_ENTER to KeyEvent.META_CTRL_ON,
+            KeyEvent.KEYCODE_ENTER to KeyEvent.META_ALT_ON,
+            KeyEvent.KEYCODE_ENTER to KeyEvent.META_META_ON,
+            KeyEvent.KEYCODE_ENTER to KeyEvent.META_SHIFT_ON,
+            KeyEvent.KEYCODE_NUMPAD_ENTER to KeyEvent.META_CTRL_ON,
+            KeyEvent.KEYCODE_DPAD_CENTER to KeyEvent.META_ALT_ON,
+            KeyEvent.KEYCODE_TAB to KeyEvent.META_CTRL_ON,
+            KeyEvent.KEYCODE_TAB to KeyEvent.META_ALT_ON,
+            KeyEvent.KEYCODE_TAB to KeyEvent.META_META_ON,
+            KeyEvent.KEYCODE_TAB to (KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON),
+            KeyEvent.KEYCODE_DPAD_DOWN to KeyEvent.META_CTRL_ON,
+            KeyEvent.KEYCODE_DPAD_DOWN to KeyEvent.META_SHIFT_ON,
+            KeyEvent.KEYCODE_DPAD_UP to KeyEvent.META_ALT_ON,
+        )
+        for ((code, meta) in chords) {
+            assertTrue("${KeyEvent.keyCodeToString(code)} with meta $meta is swallowed", press(state, code, meta))
+            compose.runOnIdle {
+                assertNotNull("the menu stays open after ${KeyEvent.keyCodeToString(code)} with meta $meta", state.contextMenu)
+                assertEquals("the highlighted row does not move", 0, state.contextMenu!!.active)
+                assertEquals(text, state.activeModel!!.text())
+                assertEquals(tabs, state.tabs.size)
+                assertEquals(dialogs, listOf(state.deleteRequest, state.explorerEdit))
+            }
+            menuRow("New File…").assertIsSelected()
+        }
+        // The plain keys still work right after the chords.
+        assertTrue(press(state, KeyEvent.KEYCODE_TAB))
+        menuRow("New Folder…").assertIsSelected()
+        assertTrue(press(state, KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON))
+        menuRow("New File…").assertIsSelected()
+    }
+
+    /**
+     * UI-026 with a software keyboard: the native editor keeps focus and its input connection stays open when a long press
+     * opens the Explorer menu, so the keyboard could still type into the file behind it. The connection is inert while the
+     * menu is open (every text call is a no-op, key events sent by the keyboard are swallowed) and live again afterwards.
+     */
+    @Test
+    fun longPressOpenedMenuLeavesTheFocusedEditorsInputConnectionInert() {
+        val state = workbench()
+        state.start("src/main.rs")
+        state.showView(SideView.Explorer)
+        compose.setContent { FerrideWorkbench(state, imeVisible = true, hardwareKeyboard = false) }
+        compose.waitForIdle()
+        val view = state.editor as CodeEditorView
+        compose.runOnUiThread { view.requestFocus() }
+        compose.waitForIdle()
+        val ic = compose.runOnUiThread { view.onCreateInputConnection(EditorInfo()) }
+        val model = state.activeModel!!
+        compose.runOnUiThread { assertTrue("the editor holds native focus", view.hasFocus()); model.selection = Sel.caret(0) }
+        val text = model.text()
+
+        compose.onNode(hasText("src") and hasRole(Role.Button)).performTouchInput { longClick() }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertNotNull("the long press opens the menu", state.contextMenu)
+            assertTrue("native focus stays on the editor", view.hasFocus())
+            assertTrue(view.inputInert)
+            // The keyboard path: nothing it sends reaches the file, and it is told so.
+            assertFalse(ic.commitText("Z", 1))
+            assertFalse(ic.setComposingText("Zq", 1))
+            assertFalse(ic.setComposingRegion(0, 2))
+            assertFalse(ic.deleteSurroundingText(0, 4))
+            assertFalse(ic.setSelection(2, 4))
+            assertFalse(ic.performEditorAction(EditorInfo.IME_ACTION_DONE))
+            assertTrue("a key event from the keyboard is swallowed", ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+            assertEquals("", ic.getTextBeforeCursor(5, 0))
+            assertEquals("", ic.getTextAfterCursor(5, 0))
+            // The hardware path: the activity's key routing takes every key first, and the view itself ignores a key it is given.
+            assertTrue(state.dispatchKey(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_B, 0)))
+            assertTrue(view.onKeyDown(KeyEvent.KEYCODE_C, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_C)))
+            assertEquals("the file behind the menu is untouched", text, model.text())
+            assertEquals(Sel.caret(0), model.selection)
+        }
+
+        // Closing the menu gives the keyboard a live connection again.
+        compose.runOnIdle { state.contextMenu = null }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertFalse(view.inputInert)
+            assertTrue(ic.commitText("Z", 1))
+            assertEquals("Z" + text, model.text())
+        }
+    }
+
     /** UI-026: a workbench toast neither takes the outside tap nor is announced while the modal menu is open. */
     @Test
     fun toastStaysInertWhileTheContextMenuIsOpen() {
@@ -838,10 +978,11 @@ class UiAuditTest {
     }
 
     /**
-     * Crosses the wide breakpoint with real focus, a real (non-end) selection and the keyboard either up or dismissed:
-     * focus and selection come back, a dismissed keyboard stays dismissed, a visible one stays visible.
+     * Crosses the wide breakpoint in both directions with real focus and a real (non-end) selection. The field is the same
+     * node on both sides, so the widget never touches the keyboard: no show, no hide, nothing raised again that the user
+     * dismissed, and typing lands in the field without focusing it again.
      */
-    private fun findKeepsFocusAcrossTheBreakpoint(field: String, keyboardUp: Boolean) {
+    private fun findKeepsFocusAcrossTheBreakpoint(field: String) {
         val state = workbench()
         state.start("src/main.rs")
         state.find.replaceVisible = true
@@ -849,7 +990,7 @@ class UiAuditTest {
         val keyboard = RecordingKeyboard()
         compose.setContent {
             CompositionLocalProvider(LocalWorkbenchColors provides DarkModern, LocalSoftwareKeyboardController provides keyboard) {
-                FindWidget(state, 0, width, imeVisible = keyboardUp)
+                FindWidget(state, 0, width)
             }
         }
         compose.waitForIdle()
@@ -859,23 +1000,18 @@ class UiAuditTest {
         input.assertIsFocused()
         select(field, 1, 2)
         assertEquals(TextRange(1, 2), selectionOf(field))
+        val other = if (field == "Find") "Replace" else "Find"
 
-        for ((target, label) in listOf(640.dp to "wide", 360.dp to "compact")) {
-            keyboard.shown = 0
-            keyboard.hidden = 0
+        for ((target, label) in listOf(640.dp to "wide", 360.dp to "compact", 640.dp to "wide again")) {
             compose.runOnIdle { width = target }
             compose.waitForIdle()
             compose.onNodeWithContentDescription(field).assertIsFocused()
+            compose.onNodeWithContentDescription(other).assertIsNotFocused()
             assertEquals("$label: the selection survives the layout switch", TextRange(1, 2), selectionOf(field))
-            if (keyboardUp) {
-                assertTrue("$label: a visible keyboard stays up", keyboard.shown > 0)
-                assertEquals(0, keyboard.hidden)
-            } else {
-                assertEquals("$label: a dismissed keyboard is not raised again", 0, keyboard.shown)
-                assertTrue("$label: focus restored without leaving the keyboard up", keyboard.hidden > 0)
-            }
+            assertEquals("$label: the keyboard is not raised", 0, keyboard.shown)
+            assertEquals("$label: the keyboard is not dismissed", 0, keyboard.hidden)
         }
-        // Typing replaces the selected "b" in the middle of the text, in the field that kept focus.
+        // Typing replaces the selected "b" in the middle of the text, in the field that kept focus, with no new tap.
         compose.onNodeWithContentDescription(field).performTextInput("X")
         compose.onNodeWithContentDescription(field).assertTextEquals("aXc")
         compose.runOnIdle {
@@ -884,16 +1020,10 @@ class UiAuditTest {
     }
 
     @Test
-    fun findFieldKeepsFocusSelectionAndAVisibleKeyboardAcrossTheWideBreakpoint() = findKeepsFocusAcrossTheBreakpoint("Find", keyboardUp = true)
+    fun findFieldKeepsFocusAndSelectionAcrossTheWideBreakpoint() = findKeepsFocusAcrossTheBreakpoint("Find")
 
     @Test
-    fun findFieldKeepsFocusSelectionAndADismissedKeyboardAcrossTheWideBreakpoint() = findKeepsFocusAcrossTheBreakpoint("Find", keyboardUp = false)
-
-    @Test
-    fun replaceFieldKeepsFocusSelectionAndAVisibleKeyboardAcrossTheWideBreakpoint() = findKeepsFocusAcrossTheBreakpoint("Replace", keyboardUp = true)
-
-    @Test
-    fun replaceFieldKeepsFocusSelectionAndADismissedKeyboardAcrossTheWideBreakpoint() = findKeepsFocusAcrossTheBreakpoint("Replace", keyboardUp = false)
+    fun replaceFieldKeepsFocusAndSelectionAcrossTheWideBreakpoint() = findKeepsFocusAcrossTheBreakpoint("Replace")
 
     @Test
     fun settingsCheckboxExposesRoleAndTogglesViaSemantics() {

@@ -76,27 +76,37 @@ class ScmScreenshotTest {
         compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
         compose.waitForIdle()
         compose.runOnIdle { afterContent(state) }
-        compose.waitForIdle()
-        if (wholeScreen) {
-            compose.onNodeWithText("Sign in to example.invalid").assertIsDisplayed()
-            val label = "Remember on this device"
-            val checkbox = compose.onNode(hasText(label) and hasRole(Role.Checkbox))
-            checkbox.assertIsOn()
-            // The toggleable row reserves a 48 dp target of its own, clear of the token field above it.
-            val density = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().resources.displayMetrics.density
-            val row = compose.onNodeWithTag("scm-remember-row").fetchSemanticsNode().boundsInRoot
-            assertTrue("remember row is ${row.height / density} dp tall", row.height >= 48 * density - 1)
-            val token = compose.onNodeWithContentDescription("Personal access token").fetchSemanticsNode().boundsInRoot
-            assertTrue("token field $token must end above the row $row", token.bottom <= row.top + 1)
-            // Tap the text itself, not the checkbox glyph.
-            val labelNode = compose.onNodeWithText(label, useUnmergedTree = true)
-            labelNode.performTouchInput { click() }
-            checkbox.assertIsOff()
-            labelNode.performTouchInput { click() }
-            checkbox.assertIsOn()
+        // A dialog window keeps Compose from ever going idle on the phone (its layout and focus work and the field's cursor
+        // blink keep scheduling frames), so the clock is driven by hand while it is up: `waitForIdle` then waits for
+        // composition and layout only. Every action below is followed by an explicit advance.
+        if (wholeScreen) compose.mainClock.autoAdvance = false
+        try {
+            if (wholeScreen) compose.mainClock.advanceTimeBy(500) else compose.waitForIdle()
+            if (wholeScreen) {
+                compose.onNodeWithText("Sign in to example.invalid").assertIsDisplayed()
+                val label = "Remember on this device"
+                val checkbox = compose.onNode(hasText(label) and hasRole(Role.Checkbox))
+                checkbox.assertIsOn()
+                // The toggleable row reserves a 48 dp target of its own, clear of the token field above it.
+                val density = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().resources.displayMetrics.density
+                val row = compose.onNodeWithTag("scm-remember-row").fetchSemanticsNode().boundsInRoot
+                assertTrue("remember row is ${row.height / density} dp tall", row.height >= 48 * density - 1)
+                val token = compose.onNodeWithContentDescription("Personal access token").fetchSemanticsNode().boundsInRoot
+                assertTrue("token field $token must end above the row $row", token.bottom <= row.top + 1)
+                // Tap the text itself, not the checkbox glyph.
+                val labelNode = compose.onNodeWithText(label, useUnmergedTree = true)
+                labelNode.performTouchInput { click() }
+                compose.mainClock.advanceTimeBy(200)
+                checkbox.assertIsOff()
+                labelNode.performTouchInput { click() }
+                compose.mainClock.advanceTimeBy(200)
+                checkbox.assertIsOn()
+            }
+            val path = "build/outputs/roborazzi/${name}_${if (dark) "dark" else "light"}.png"
+            if (wholeScreen) captureScreenRoboImage(path) else compose.onRoot().captureRoboImage(path)
+        } finally {
+            compose.mainClock.autoAdvance = true
         }
-        val path = "build/outputs/roborazzi/${name}_${if (dark) "dark" else "light"}.png"
-        if (wholeScreen) captureScreenRoboImage(path) else compose.onRoot().captureRoboImage(path)
     }
 
     private fun view(s: WorkbenchState) {

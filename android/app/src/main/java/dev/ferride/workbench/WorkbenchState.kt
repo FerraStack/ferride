@@ -1367,13 +1367,17 @@ class WorkbenchState(
     fun onKeyEvent(event: KeyEvent): Boolean {
         // The context menu is modal: it owns the keyboard, and no key reaches the workbench behind it.
         contextMenu?.let { menu ->
-            if (event.action == KeyEvent.ACTION_DOWN) when (event.keyCode) {
+            // Only the plain key does what the menu says (Shift+Tab is the one modified key, going backwards). A chord such
+            // as Ctrl+Enter or Alt+Tab is swallowed like any other key: it neither moves nor activates a row.
+            val modified = event.isCtrlPressed || event.isAltPressed || event.isMetaPressed
+            val plain = !modified && !event.isShiftPressed
+            if (event.action == KeyEvent.ACTION_DOWN && !modified) when (event.keyCode) {
                 KeyEvent.KEYCODE_ESCAPE -> contextMenu = null
                 KeyEvent.KEYCODE_TAB -> menu.move(if (event.isShiftPressed) -1 else 1)
-                KeyEvent.KEYCODE_DPAD_DOWN -> menu.move(1)
-                KeyEvent.KEYCODE_DPAD_UP -> menu.move(-1)
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (plain) menu.move(1)
+                KeyEvent.KEYCODE_DPAD_UP -> if (plain) menu.move(-1)
                 KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER ->
-                    if (event.repeatCount == 0) menu.activeItem()?.let { contextMenu = null; it.onClick() }
+                    if (plain && event.repeatCount == 0) menu.activeItem()?.let { contextMenu = null; it.onClick() }
             }
             return true
         }

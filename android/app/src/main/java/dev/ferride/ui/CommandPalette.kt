@@ -203,7 +203,7 @@ private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: 
         // squeezed to half the row by a weighted spacer).
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                highlighted(item, c, dim),
+                highlighted(item, dim),
                 color = ink,
                 fontSize = 13.sp,
                 maxLines = 1,
@@ -226,13 +226,17 @@ private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: 
     }
 }
 
-/** `Category: ` dimmed, then the label with fuzzy-matched characters in bold. */
-private fun highlighted(item: PaletteItem, c: WorkbenchColors, dim: Color): AnnotatedString = buildAnnotatedString {
+/**
+ * `Category: ` dimmed, then the label with fuzzy-matched characters in bold. The matched letters keep the row's ink
+ * (already checked against the surface the row paints): a separate highlight colour such as the focus border can be
+ * as light as a translucent row and erase the letters it is meant to mark.
+ */
+private fun highlighted(item: PaletteItem, dim: Color): AnnotatedString = buildAnnotatedString {
     item.category?.let { cat ->
         withStyle(SpanStyle(color = dim)) { append("$cat: ") }
     }
     val bold = item.matches.toSet()
     item.label.forEachIndexed { i, ch ->
-        if (i in bold) withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = c.focusBorder)) { append(ch) } else append(ch)
+        if (i in bold) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(ch) } else append(ch)
     }
 }
