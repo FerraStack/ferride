@@ -106,6 +106,7 @@ fun EditorArea(state: WorkbenchState, modifier: Modifier = Modifier) {
 
 @Composable
 private fun EditorGroupView(state: WorkbenchState, group: EditorGroup, modifier: Modifier) {
+    val c = LocalWorkbenchColors.current
     Column(modifier) {
         val tab = group.activeTab
         if (group.tabs.isNotEmpty()) TabStrip(state, group)
