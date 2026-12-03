@@ -247,45 +247,50 @@ private fun CredentialDialog(prompt: CredentialPrompt) {
         onDismissRequest = { prompt.cancel() },
         containerColor = c.quickInputBackground,
         title = { Text("Sign in to $host", color = c.inputForeground, fontSize = 16.sp) },
-        text = {
-            Column(Modifier.width(dialogWidth)) {
-                // Focusable so it, not the Username field, takes the dialog window's initial focus (outside
-                // touch mode Android focuses the first focusable): no keyboard pops up, no endless cursor blink.
-                Text(
-                    "Git needs a username and a personal access token for ${prompt.url}",
-                    color = c.descriptionForeground,
-                    fontSize = 13.sp,
-                    modifier = Modifier.focusable(),
-                )
-                Spacer(Modifier.height(10.dp))
-                // No auto focus: the dialog opens while a network call waits; the user taps the field (and the keyboard opens).
-                QuickField(prompt.username, "Username", { prompt.username = it }, autoFocus = false) {}
-                Spacer(Modifier.height(8.dp))
-                QuickField(prompt.token, "Personal access token", { prompt.token = it }, autoFocus = false, password = true) {
-                    if (prompt.token.isNotBlank()) prompt.submit()
-                }
-                // The label toggles the box too (the whole row is the 48 dp target). The toggleable row
-                // has no Material minimum size of its own, so it reserves 48 dp itself.
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("scm-remember-row").toggleable(
-                        value = prompt.remember,
-                        role = Role.Checkbox,
-                        onValueChange = { prompt.remember = it },
-                    ),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(
-                        prompt.remember,
-                        null,
-                        colors = CheckboxDefaults.colors(checkedColor = c.focusBorder),
-                    )
-                    Text("Remember on this device", color = c.inputForeground, fontSize = 13.sp)
-                }
-            }
-        },
+        text = { CredentialDialogContent(prompt, dialogWidth) },
         confirmButton = { TextButton({ prompt.submit() }, enabled = prompt.token.isNotBlank()) { Text("Sign in") } },
         dismissButton = { TextButton({ prompt.cancel() }) { Text("Cancel") } },
     )
+}
+
+/** The sign-in dialog's body, apart from its window so that a test can lay it out and drive it without one. */
+@Composable
+internal fun CredentialDialogContent(prompt: CredentialPrompt, dialogWidth: Dp = 280.dp) {
+    val c = LocalWorkbenchColors.current
+    Column(Modifier.width(dialogWidth)) {
+        // Focusable so it, not the Username field, takes the dialog window's initial focus (outside
+        // touch mode Android focuses the first focusable): no keyboard pops up, no endless cursor blink.
+        Text(
+            "Git needs a username and a personal access token for ${prompt.url}",
+            color = c.descriptionForeground,
+            fontSize = 13.sp,
+            modifier = Modifier.focusable(),
+        )
+        Spacer(Modifier.height(10.dp))
+        // No auto focus: the dialog opens while a network call waits; the user taps the field (and the keyboard opens).
+        QuickField(prompt.username, "Username", { prompt.username = it }, autoFocus = false) {}
+        Spacer(Modifier.height(8.dp))
+        QuickField(prompt.token, "Personal access token", { prompt.token = it }, autoFocus = false, password = true) {
+            if (prompt.token.isNotBlank()) prompt.submit()
+        }
+        // The label toggles the box too (the whole row is the 48 dp target). The toggleable row
+        // has no Material minimum size of its own, so it reserves 48 dp itself.
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("scm-remember-row").toggleable(
+                value = prompt.remember,
+                role = Role.Checkbox,
+                onValueChange = { prompt.remember = it },
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(
+                prompt.remember,
+                null,
+                colors = CheckboxDefaults.colors(checkedColor = c.focusBorder),
+            )
+            Text("Remember on this device", color = c.inputForeground, fontSize = 13.sp)
+        }
+    }
 }
 
 /** VS Code's progress notification (bottom right): title, git's phase, a bar, and Cancel. */

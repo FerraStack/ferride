@@ -5,6 +5,8 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.CompositionLocalProvider
@@ -63,6 +65,10 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.WindowCompat
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import dev.ferride.scm.CredentialPrompt
+import java.util.concurrent.CompletableFuture
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import dev.ferride.core.FileNode
@@ -1024,6 +1030,48 @@ class UiAuditTest {
 
     @Test
     fun replaceFieldKeepsFocusAndSelectionAcrossTheWideBreakpoint() = findKeepsFocusAcrossTheBreakpoint("Replace")
+
+    // ----- UI-0xx: the sign-in dialog's "Remember on this device" control ------------------------------------
+
+    /**
+     * The control is driven on the dialog's content: the dialog window itself never lets Compose go idle on a phone-sized
+     * window (every test query waits for idle), and the whole-screen frames of the dialog are `ScmScreenshotTest`'s.
+     */
+    private fun rememberControl(dark: Boolean) {
+        val prompt = CredentialPrompt("https://example.invalid/sample.git", CompletableFuture()).apply { username = "sample-user" }
+        val colors = if (dark) DarkModern else LightModern
+        compose.setContent {
+            CompositionLocalProvider(LocalWorkbenchColors provides colors) {
+                Box(Modifier.background(colors.quickInputBackground).padding(24.dp)) { CredentialDialogContent(prompt) }
+            }
+        }
+        compose.waitForIdle()
+        val label = "Remember on this device"
+        val checkbox = compose.onNode(hasText(label) and hasRole(Role.Checkbox))
+        checkbox.assertIsDisplayed().assertIsOn()
+        val density = compose.activity.resources.displayMetrics.density
+        val row = compose.onNodeWithTag("scm-remember-row").fetchSemanticsNode().boundsInRoot
+        assertTrue("the remember row is ${row.height / density} dp tall", row.height >= 48 * density - 1)
+        val token = compose.onNodeWithContentDescription("Personal access token").fetchSemanticsNode().boundsInRoot
+        assertTrue("the token field $token ends above the remember row $row", token.bottom <= row.top + 1)
+        // Tap the text itself, not the checkbox glyph: the label toggles the control.
+        val labelNode = compose.onNodeWithText(label, useUnmergedTree = true)
+        labelNode.assertIsDisplayed()
+        labelNode.performTouchInput { click() }
+        compose.waitForIdle()
+        checkbox.assertIsOff()
+        compose.runOnIdle { assertFalse(prompt.remember) }
+        labelNode.performTouchInput { click() }
+        compose.waitForIdle()
+        checkbox.assertIsOn()
+        compose.runOnIdle { assertTrue(prompt.remember) }
+    }
+
+    @Test
+    fun credentialDialogRememberControlIsVisibleClearOfTheTokenFieldAndToggledByItsLabelLight() = rememberControl(dark = false)
+
+    @Test
+    fun credentialDialogRememberControlIsVisibleClearOfTheTokenFieldAndToggledByItsLabelDark() = rememberControl(dark = true)
 
     @Test
     fun settingsCheckboxExposesRoleAndTogglesViaSemantics() {

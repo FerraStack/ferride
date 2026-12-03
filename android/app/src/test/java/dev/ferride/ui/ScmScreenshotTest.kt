@@ -1,19 +1,7 @@
 package dev.ferride.ui
 
-import android.os.Looper
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.click
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isRoot
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -29,11 +17,9 @@ import dev.ferride.workbench.WorkbenchState
 import java.util.concurrent.CompletableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -79,43 +65,16 @@ class ScmScreenshotTest {
         compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
         compose.waitForIdle()
         compose.runOnIdle { afterContent(state) }
-        // A dialog window keeps Compose from ever going idle on the phone (its layout and focus work and the field's cursor
-        // blink keep scheduling frames), so the clock is driven by hand while it is up: `waitForIdle` then waits for
-        // composition and layout only. Every action below is followed by an explicit advance.
-        if (wholeScreen) compose.mainClock.autoAdvance = false
+        // A dialog window keeps Compose from ever going idle on the phone (the layout of its window never settles), and every
+        // Compose test query waits for idle: so while the dialog is up the clock is driven by hand, nothing queries it, and
+        // the whole-screen capture is the evidence. What the dialog's controls do is tested on its content, without the
+        // window: `UiAuditTest.credentialDialogRememberControl*`.
         try {
             if (wholeScreen) {
-                val title = "Sign in to example.invalid"
-                // With the clock driven by hand nothing runs the looper and the frames the dialog window needs for its first
-                // layout: run both until the dialog's own root is in the semantics tree.
-                var shown = false
-                for (step in 0 until 60) {
-                    if (shown) break
-                    shadowOf(Looper.getMainLooper()).idle()
-                    compose.mainClock.advanceTimeByFrame()
-                    shown = compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty()
-                }
+                compose.mainClock.autoAdvance = false
                 compose.mainClock.advanceTimeBy(500)
-                assertTrue("the dialog never reached the semantics tree, roots: ${compose.onAllNodes(isRoot()).fetchSemanticsNodes().size}", shown)
-                val titleBounds = compose.onNodeWithText(title).fetchSemanticsNode().boundsInRoot
-                assertTrue("the dialog title has a size: $titleBounds", titleBounds.width > 0f && titleBounds.height > 0f)
-                val label = "Remember on this device"
-                val checkbox = compose.onNode(hasText(label) and hasRole(Role.Checkbox))
-                checkbox.assertIsOn()
-                // The toggleable row reserves a 48 dp target of its own, clear of the token field above it.
-                val density = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().resources.displayMetrics.density
-                val row = compose.onNodeWithTag("scm-remember-row").fetchSemanticsNode().boundsInRoot
-                assertTrue("remember row is ${row.height / density} dp tall", row.height >= 48 * density - 1)
-                val token = compose.onNodeWithContentDescription("Personal access token").fetchSemanticsNode().boundsInRoot
-                assertTrue("token field $token must end above the row $row", token.bottom <= row.top + 1)
-                // Tap the text itself, not the checkbox glyph.
-                val labelNode = compose.onNodeWithText(label, useUnmergedTree = true)
-                labelNode.performTouchInput { click() }
-                compose.mainClock.advanceTimeBy(200)
-                checkbox.assertIsOff()
-                labelNode.performTouchInput { click() }
-                compose.mainClock.advanceTimeBy(200)
-                checkbox.assertIsOn()
+            } else {
+                compose.waitForIdle()
             }
             val path = "build/outputs/roborazzi/${name}_${if (dark) "dark" else "light"}.png"
             if (wholeScreen) captureScreenRoboImage(path) else compose.onRoot().captureRoboImage(path)
