@@ -118,7 +118,19 @@ class SplitFocusTest {
         val got1 = editorOf(1).requestFocus()
         compose.waitForIdle()
         log.append("view1.requestFocus=").append(got1).append(' ').append(focusState()).append('\n')
+        fun name(v: android.view.View?) = when {
+            v == null -> "none"
+            v === editorOf(0) -> "view0"
+            v === editorOf(1) -> "view1"
+            else -> v.javaClass.simpleName
+        }
+        val decor = editorOf(0).rootView
+        val listener = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { o, n ->
+            log.append("  focus ").append(name(o)).append(" -> ").append(name(n)).append('\n')
+        }
+        decor.viewTreeObserver.addOnGlobalFocusChangeListener(listener)
         state.focusGroup(0)
+        log.append("  pending right after focusGroup=").append(state.editorFocusPending).append('\n')
         compose.waitForIdle()
         log.append("after focusGroup(0) ").append(focusState()).append('\n')
         val got0 = editorOf(0).requestFocus()
