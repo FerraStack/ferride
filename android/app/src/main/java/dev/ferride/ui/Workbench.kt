@@ -198,7 +198,9 @@ fun FerrideWorkbench(
                         delay(4000)
                         if (state.message == msg) state.message = null
                     }
-                    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 80.dp), contentAlignment = Alignment.BottomCenter) {
+                    // Above the status and activity bars, and above the symbols row (45 dp) when it is shown.
+                    val above = if (showSymbols) 80.dp + 45.dp else 80.dp
+                    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = above), contentAlignment = Alignment.BottomCenter) {
                         Text(
                             msg,
                             color = colors.inputForeground,

@@ -104,14 +104,17 @@ for f in rust.json python.json; do
   adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Download/$f" > /dev/null 2>&1 || true
 done
 
-# Takes a screenshot, then looks for $1 on screen, until it is there: the message of an import stays up
-# for four seconds, and the picture taken just before the dump that found it shows it.
+# Looks for $1 on screen until it is there, and takes the screenshot at once: the message of an import
+# stays up for four seconds. (The dump writes an apostrophe as &apos;: $1 has none.)
 expect_text_shot() {
   local want="$1" shot="$2" i
-  for i in 1 2 3 4 5 6; do
-    adb exec-out screencap -p > "$out/$shot.png"
-    ui_dump | grep -Fq "$want" && return 0
+  for i in 1 2 3 4 5 6 7 8; do
+    if ui_dump | grep -Fq "$want"; then
+      adb exec-out screencap -p > "$out/$shot.png"
+      return 0
+    fi
   done
+  adb exec-out screencap -p > "$out/${shot}_failure.png" || true
   fail "expected \"$want\" on screen: $3"
 }
 
@@ -177,14 +180,14 @@ sleep 2
 expect_text "Rust" "status bar language after opening main.rs"
 
 import_through_picker rust.json "Imported 1 snippet for Rust" emulator_release_import_ok_dark
-import_through_picker python.json "Couldn't import python.json" emulator_release_import_refused_dark
+import_through_picker python.json "import python.json:" emulator_release_import_refused_dark
 use_imported_snippet emulator_release_import_usable_dark
 
 adb shell cmd uimode night no
 sleep 4
 alive "switching to the light theme"
 import_through_picker rust.json "Imported 1 snippet for Rust" emulator_release_import_ok_light
-import_through_picker python.json "Couldn't import python.json" emulator_release_import_refused_light
+import_through_picker python.json "import python.json:" emulator_release_import_refused_light
 use_imported_snippet emulator_release_import_usable_light
 echo "snippet import through the document picker: OK"
 
