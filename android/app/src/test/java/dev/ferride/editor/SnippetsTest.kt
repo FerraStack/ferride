@@ -546,7 +546,7 @@ class SnippetsTest {
         val (view, model) = editor()
         view.insertSnippet(Snippets.expand("\${1:\$2ab}\$0"))
         assertEquals("ab", view.selected())
-        model.selection = Sel(1, 2) // only the b is replaced: the parent isn't
+        view.select(1, 2) // only the b is replaced: the parent isn't (through the view, as a touch selection)
         view.keyboard().commitText("c", 1)
         assertEquals("ac\n", model.text())
         view.indent()
