@@ -3,8 +3,17 @@
 
 use super::*;
 
+/// `expand` for bodies that are within the limits (the limits have their own cases at the end).
+fn expand(body: &str, options: ExpandOptions<'_>, variables: &dyn Fn(&str) -> Option<String>) -> Expanded {
+    super::expand(body, options, variables).unwrap()
+}
+
 fn plain(body: &str) -> Expanded {
     expand(body, ExpandOptions::default(), &|_| None)
+}
+
+fn refused(body: &str) -> ExpandError {
+    super::expand(body, ExpandOptions::default(), &|_| None).unwrap_err()
 }
 
 /// The text a UTF-16 range covers.
@@ -91,6 +100,7 @@ fn text_without_stops_ends_with_the_final_cursor() {
         [TabStop {
             index: 0,
             ranges: vec![5..5],
+            places: vec![Place { id: 0, parent: None }],
             choices: vec![]
         }]
     );
@@ -652,4 +662,187 @@ fn the_rust_println_snippet_keeps_its_braces_inside_the_placeholder() {
     assert_eq!(e.text, "println!(\"{value:?}\");");
     assert_eq!(slice(&e, &stop(&e, 1).ranges[0]), "{value:?}");
     assert_eq!(slice(&e, &stop(&e, 2).ranges[0]), "value");
+}
+
+// ----- limits -----------------------------------------------------------------------------------
+
+/// `${1:$2$2}${2:$3$3}…${n:x}`: stop `i` shows stop `i + 1` twice, so stop 1 alone is 2^(n-1) copies.
+fn chained(n: usize) -> String {
+    let mut body = String::new();
+    for i in 1..n {
+        let next = i + 1;
+        body.push_str(&format!("${{{i}:${next}${next}}}"));
+    }
+    body.push_str(&format!("${{{n}:x}}"));
+    body
+}
+
+#[test]
+fn defaults_that_show_each_other_twice_are_refused_instead_of_rendered() {
+    assert_eq!(
+        plain(&chained(8)).text,
+        "x".repeat(255),
+        "a small chain: 128 + 64 + … + 1 copies"
+    );
+    // 27 links, about 300 bytes: 2^26 copies of stop 27 for stop 1 alone, 2^27 for the body.
+    let body = chained(27);
+    assert!(body.len() < 400);
+    assert_eq!(refused(&body), ExpandError::TooManyRanges);
+}
+
+#[test]
+fn placeholders_nested_too_deep_are_refused() {
+    let nested = |n: usize| {
+        let open: String = (1..=n).map(|i| format!("${{{i}:")).collect();
+        format!("{open}x{}", "}".repeat(n))
+    };
+    assert_eq!(plain(&nested(MAX_DEPTH)).text, "x");
+    assert_eq!(refused(&nested(MAX_DEPTH + 1)), ExpandError::TooDeep);
+    assert_eq!(refused(&nested(100_000)), ExpandError::TooDeep);
+}
+
+#[test]
+fn defaults_that_refer_down_a_long_chain_are_refused() {
+    // `${1:$2}${2:$3}…`: each stop shows the next one, so the nesting is as long as the chain.
+    let chain = |n: usize| {
+        let links: String = (1..n).map(|i| format!("${{{i}:${}}}", i + 1)).collect();
+        format!("{links}${{{n}:x}}")
+    };
+    assert_eq!(
+        plain(&chain(10)).text,
+        "x".repeat(10),
+        "every stop shows the last one's text"
+    );
+    assert_eq!(refused(&chain(MAX_DEPTH * 4)), ExpandError::TooDeep);
+}
+
+#[test]
+fn text_beyond_the_output_limit_is_refused() {
+    let at_limit = |_: &str| Some("x".repeat(MAX_OUTPUT));
+    assert_eq!(
+        expand("$CLIPBOARD", ExpandOptions::default(), &at_limit)
+            .text
+            .len(),
+        MAX_OUTPUT
+    );
+    let over = |_: &str| Some("x".repeat(MAX_OUTPUT + 1));
+    let e = super::expand("$CLIPBOARD", ExpandOptions::default(), &over).unwrap_err();
+    assert_eq!(e, ExpandError::TooLong);
+}
+
+#[test]
+fn more_ranges_than_the_limit_are_refused() {
+    assert_eq!(plain(&"$1".repeat(MAX_RANGES)).stops[0].ranges.len(), MAX_RANGES);
+    assert_eq!(refused(&"$1".repeat(MAX_RANGES + 1)), ExpandError::TooManyRanges);
+}
+
+#[test]
+fn more_steps_than_the_limit_are_refused() {
+    // Known variables without a value make no range and no text: only steps.
+    assert_eq!(
+        refused(&"$CLIPBOARD".repeat(MAX_STEPS + 1)),
+        ExpandError::TooComplex
+    );
+}
+
+#[test]
+fn a_refusal_names_what_was_exceeded() {
+    for e in [
+        ExpandError::TooDeep,
+        ExpandError::TooLong,
+        ExpandError::TooManyRanges,
+        ExpandError::TooComplex,
+    ] {
+        assert!(e.to_string().starts_with("it "), "{e}");
+    }
+}
+
+// ----- the order and nesting of ranges -----------------------------------------------------------
+
+#[test]
+fn ranges_know_their_place_in_the_body() {
+    let e = plain("$2$1$0");
+    let id = |n: u32| stop(&e, n).places[0].id;
+    assert!(id(2) < id(1) && id(1) < id(0), "source order, not stop order");
+
+    let e = plain("${1:$2}");
+    assert_eq!(stop(&e, 2).places[0].parent, Some(stop(&e, 1).places[0].id));
+    assert_eq!(stop(&e, 1).places[0].parent, None);
+
+    // `${2:${3:x}}`: stop 2 and stop 3 are the same text, and 3 is inside 2, in both copies.
+    let e = plain("${1:a} ${2:${3:x}} = $2$0");
+    let (two, three) = (stop(&e, 2), stop(&e, 3));
+    assert_eq!(two.ranges, three.ranges);
+    assert_eq!(three.places[0].parent, Some(two.places[0].id));
+    assert_eq!(three.places[1].parent, Some(two.places[1].id));
+    assert_eq!(two.places[0].parent, None);
+    assert_eq!(two.places[1].parent, None);
+    for s in &e.stops {
+        assert_eq!(s.places.len(), s.ranges.len());
+    }
+}
+
+// ----- importing a file -------------------------------------------------------------------------
+
+#[test]
+fn an_import_is_refused_whole_unless_every_entry_is_a_snippet() {
+    let ok =
+        r#"{ "a": { "prefix": ["x"], "body": ["one", "two"], "description": "d" }, "b": { "body": "y" } }"#;
+    let list = parse_snippets_strict(ok).unwrap();
+    assert_eq!(
+        list.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    assert_eq!(list[0].body, "one\ntwo");
+    assert_eq!(list[0].prefixes, ["x"]);
+    assert!(list[1].prefixes.is_empty());
+
+    let too_deep = format!(r#"{{ "a": {{ "prefix": "x", "body": "{}" }} }}"#, chained(27));
+    let refused_files = [
+        (
+            "an unrelated settings file",
+            r#"{ "editor.tabSize": 4 }"#.to_owned(),
+        ),
+        (
+            "a body line that is not text",
+            r#"{ "a": { "body": ["one", 2] } }"#.to_owned(),
+        ),
+        (
+            "a prefix that is not text",
+            r#"{ "a": { "prefix": ["x", 1], "body": "y" } }"#.to_owned(),
+        ),
+        (
+            "a prefix of another kind",
+            r#"{ "a": { "prefix": 3, "body": "y" } }"#.to_owned(),
+        ),
+        (
+            "a description that is not text",
+            r#"{ "a": { "body": "y", "description": 1 } }"#.to_owned(),
+        ),
+        ("no body", r#"{ "a": { "prefix": "x" } }"#.to_owned()),
+        ("a body of another kind", r#"{ "a": { "body": 7 } }"#.to_owned()),
+        (
+            "one entry that is not an object",
+            r#"{ "a": { "body": "x" }, "b": 3 }"#.to_owned(),
+        ),
+        ("no entries", "{}".to_owned()),
+        ("a list", "[1]".to_owned()),
+        ("not JSON", "{ nope".to_owned()),
+        ("a body that can't be expanded", too_deep),
+    ];
+    for (what, source) in &refused_files {
+        assert!(parse_snippets_strict(source).is_err(), "{what} is refused");
+    }
+    // The reader of the files the user keeps still skips what it can't use.
+    let lenient = parse_snippets(r#"{ "a": { "body": ["one", 2] }, "b": 3 }"#).unwrap();
+    assert_eq!(lenient.len(), 1);
+    assert_eq!(lenient[0].body, "one");
+}
+
+#[test]
+fn a_refused_import_says_which_snippet_and_why() {
+    let e = parse_snippets_strict(r#"{ "ok": { "body": "x" }, "Broken one": { "body": ["a", 2] } }"#)
+        .unwrap_err();
+    let text = e.to_string();
+    assert!(text.contains("Broken one") && text.contains("not text"), "{text}");
 }

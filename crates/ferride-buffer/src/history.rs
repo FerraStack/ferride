@@ -99,6 +99,14 @@ impl History {
         }
     }
 
+    /// Makes `sels` the selection that redoing the last undo step restores (what the user sees after
+    /// that step and everything joined to it).
+    pub fn set_last_selections_after(&mut self, sels: Selections) {
+        if let Some(last) = self.undo.last_mut() {
+            last.selections_after = sels;
+        }
+    }
+
     /// Stops the current typing run from absorbing further edits.
     pub fn seal(&mut self) {
         if let Some(last) = self.undo.last_mut() {

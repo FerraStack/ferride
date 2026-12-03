@@ -30,7 +30,8 @@ pub use scm::{
     ScmRefLabel, ScmRepository, ScmWordRange, scm_clone, scm_discover, scm_init, scm_line_changes,
 };
 pub use snippets::{
-    SnippetDef, SnippetExpansion, SnippetRange, SnippetStop, SnippetVariable, expand_snippet, parse_snippets,
+    SnippetDef, SnippetExpansion, SnippetPlace, SnippetRange, SnippetStop, SnippetVariable, expand_snippet,
+    parse_snippets, parse_snippets_strict,
 };
 pub use theme::{TokenStyle, TokenTheme, scope_stack};
 pub use workspace::{

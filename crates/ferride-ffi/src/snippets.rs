@@ -27,7 +27,17 @@ pub struct SnippetRange {
 pub struct SnippetStop {
     pub index: i32,
     pub ranges: Vec<SnippetRange>,
+    /// One per range (same order): where it sits in the body.
+    pub places: Vec<SnippetPlace>,
     pub choices: Vec<String>,
+}
+
+/// Where a range sits in the body: `id` is its number in source order (an enclosing range opens
+/// before the ones inside it) and `parent` the `id` of the range that encloses it, -1 for none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct SnippetPlace {
+    pub id: i32,
+    pub parent: i32,
 }
 
 /// A snippet body ready to insert. Offsets are UTF-16 into `text`; the stops
@@ -62,15 +72,34 @@ pub fn parse_snippets(json: String) -> Result<Vec<SnippetDef>, FerrideError> {
         .collect())
 }
 
+/// Parses a snippets file to import it: the whole file or nothing. Anything that is not a snippet
+/// (an unrelated JSON file, a body line that is not text, a body that expands past the limits) is
+/// an error naming the entry, so a wrong file never replaces working snippets.
+#[uniffi::export]
+pub fn parse_snippets_strict(json: String) -> Result<Vec<SnippetDef>, FerrideError> {
+    let list = snippets::parse_snippets_strict(&json)
+        .map_err(|e| FerrideError::InvalidArgument { msg: e.to_string() })?;
+    Ok(list
+        .into_iter()
+        .map(|s| SnippetDef {
+            name: s.name,
+            prefixes: s.prefixes,
+            body: s.body,
+            description: s.description,
+        })
+        .collect())
+}
+
 /// Expands a snippet body. `indent` follows every newline; `tab` replaces a
-/// body line's leading tabs.
+/// body line's leading tabs. A body that would expand past the limits (nesting, text, ranges, steps)
+/// is an error that says which one, and nothing is expanded.
 #[uniffi::export]
 pub fn expand_snippet(
     body: String,
     indent: String,
     tab: String,
     variables: Vec<SnippetVariable>,
-) -> SnippetExpansion {
+) -> Result<SnippetExpansion, FerrideError> {
     let lookup = |name: &str| variables.iter().find(|v| v.name == name).map(|v| v.value.clone());
     let e = snippets::expand(
         &body,
@@ -79,9 +108,12 @@ pub fn expand_snippet(
             tab: &tab,
         },
         &lookup,
-    );
+    )
+    .map_err(|e| FerrideError::InvalidArgument {
+        msg: format!("The snippet is too large to insert: {e}"),
+    })?;
     let offset = |n: usize| i32::try_from(n).unwrap_or(i32::MAX);
-    SnippetExpansion {
+    Ok(SnippetExpansion {
         text: e.text,
         stops: e
             .stops
@@ -96,8 +128,16 @@ pub fn expand_snippet(
                         end: offset(r.end),
                     })
                     .collect(),
+                places: s
+                    .places
+                    .into_iter()
+                    .map(|p| SnippetPlace {
+                        id: i32::try_from(p.id).unwrap_or(i32::MAX),
+                        parent: p.parent.map_or(-1, |id| i32::try_from(id).unwrap_or(i32::MAX)),
+                    })
+                    .collect(),
                 choices: s.choices,
             })
             .collect(),
-    }
+    })
 }

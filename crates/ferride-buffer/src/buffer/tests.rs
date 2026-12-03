@@ -197,6 +197,36 @@ fn a_joined_edit_undoes_and_redoes_with_the_edit_it_follows() {
 }
 
 #[test]
+fn redo_restores_the_selection_set_after_a_joined_edit() {
+    // A snippet's `$1$1`: type `a`, and its mirror is written at the same offset, which maps the
+    // caret to the far side of the mirror. The editor puts the caret back after the typed text.
+    let mut b = Buffer::new("");
+    b.apply(vec![Edit::insert(0, "a")], EditKind::Typing).unwrap();
+    b.apply(vec![Edit::insert(1, "a")], EditKind::Joined).unwrap();
+    assert_eq!(
+        b.selections().primary(),
+        Selection::caret(2),
+        "mapped through the mirror"
+    );
+    b.set_selection_after_edit(Selection::caret(1));
+    assert_eq!(b.selections().primary(), Selection::caret(1));
+    b.undo().unwrap();
+    assert_eq!(b.text(), "");
+    assert_eq!(b.selections().primary(), Selection::caret(0));
+    b.redo().unwrap();
+    assert_eq!(b.text(), "aa");
+    assert_eq!(
+        b.selections().primary(),
+        Selection::caret(1),
+        "Redo puts the caret where it was"
+    );
+    // It is still one step, and typing goes on in a new one.
+    b.undo().unwrap();
+    assert_eq!(b.text(), "");
+    assert!(!b.can_undo());
+}
+
+#[test]
 fn a_joined_edit_with_nothing_before_it_is_its_own_step() {
     let mut b = Buffer::new("ab");
     b.apply(vec![Edit::new(0..1, "x")], EditKind::Joined).unwrap();

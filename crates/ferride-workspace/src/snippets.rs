@@ -26,6 +26,10 @@
 //! with no value (`$CLIPBOARD` without a clipboard) falls back to its default or
 //! to nothing. Variable transforms (`${NAME/regex/format/flags}`) are not applied:
 //! the whole form is consumed and the plain variable is used.
+//!
+//! Expansion is bounded ([`MAX_DEPTH`], [`MAX_OUTPUT`], [`MAX_RANGES`], [`MAX_STEPS`]): a body
+//! whose defaults refer to each other can ask for an exponential amount of text, and it is refused
+//! with an [`ExpandError`] instead of being rendered.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -53,6 +57,9 @@ pub enum SnippetError {
     Json(#[from] serde_json::Error),
     #[error("a snippets file must be a JSON object")]
     NotAnObject,
+    /// An import found something that is not a snippet (see [`parse_snippets_strict`]).
+    #[error("{0}")]
+    Invalid(String),
 }
 
 /// Parses a VS Code snippets file. Entries without a usable body are skipped;
@@ -96,6 +103,64 @@ pub fn parse_snippets(source: &str) -> Result<Vec<Snippet>, SnippetError> {
             })
         })
         .collect())
+}
+
+/// Parses a snippets file for import: all or nothing. Unlike [`parse_snippets`], which skips what it
+/// can't use (a file the user edits by hand keeps working), an import that holds anything other than
+/// snippets is refused whole, so a wrong file never replaces working snippets: the file must be an
+/// object with at least one entry, every entry an object with a `body` (a string or an array of
+/// strings), a `prefix` (a string or an array of strings) and a `description` (a string) when it has
+/// them, and every body must expand within the limits.
+pub fn parse_snippets_strict(source: &str) -> Result<Vec<Snippet>, SnippetError> {
+    let cleaned = clean_jsonc(source);
+    let Value::Object(entries) = serde_json::from_str(&cleaned)? else {
+        return Err(SnippetError::NotAnObject);
+    };
+    if entries.is_empty() {
+        return Err(SnippetError::Invalid("the file holds no snippets".into()));
+    }
+    let bad = |name: &str, what: &str| SnippetError::Invalid(format!("\"{name}\" {what}"));
+    let mut list = Vec::with_capacity(entries.len());
+    for (name, entry) in entries {
+        let Value::Object(entry) = &entry else {
+            return Err(bad(&name, "is not a snippet (an object with a body)"));
+        };
+        let body = match entry.get("body") {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Array(lines)) => lines
+                .iter()
+                .map(|line| line.as_str())
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| bad(&name, "has a body line that is not text"))?
+                .join("\n"),
+            _ => return Err(bad(&name, "has no body (text or an array of lines)")),
+        };
+        let prefixes: Vec<String> = match entry.get("prefix") {
+            None => Vec::new(),
+            Some(Value::String(p)) => vec![p.clone()],
+            Some(Value::Array(ps)) => ps
+                .iter()
+                .map(|p| p.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| bad(&name, "has a prefix that is not text"))?,
+            Some(_) => return Err(bad(&name, "has a prefix that is not text")),
+        };
+        let description = match entry.get("description") {
+            None => None,
+            Some(Value::String(d)) => Some(d.clone()),
+            Some(_) => return Err(bad(&name, "has a description that is not text")),
+        };
+        if let Err(e) = expand(&body, ExpandOptions::default(), &|_| None) {
+            return Err(bad(&name, &format!("can't be expanded: {e}")));
+        }
+        list.push(Snippet {
+            name,
+            prefixes: prefixes.into_iter().filter(|p| !p.is_empty()).collect(),
+            body,
+            description: description.filter(|d| !d.is_empty()),
+        });
+    }
+    Ok(list)
 }
 
 /// Drops a BOM, comments and trailing commas (outside strings) so `serde_json` can read it.
@@ -194,9 +259,56 @@ pub struct TabStop {
     pub index: u32,
     /// UTF-16 ranges into [`Expanded::text`]; the first is the one Tab selects, the others are mirrors.
     pub ranges: Vec<Range<usize>>,
+    /// Where each range sits in the body, one per range (same order).
+    pub places: Vec<Place>,
     /// The options of `${1|a,b|}`, empty otherwise.
     pub choices: Vec<String>,
 }
+
+/// The place of one range in the body: its number in source order (a range that opens earlier in the
+/// body has a lower `id`, and an enclosing range opens before the ones inside it) and the `id` of the
+/// range that encloses it. Ranges that are empty or equal can't tell their order or nesting apart
+/// by position alone, which the editor needs when text is typed at their shared boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    pub id: usize,
+    pub parent: Option<usize>,
+}
+
+/// Why a body was not expanded: it would need more than the limits allow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExpandError {
+    /// Placeholders nested (or defaults that refer to other stops) more than [`MAX_DEPTH`] deep.
+    TooDeep,
+    /// More than [`MAX_OUTPUT`] UTF-16 units of text.
+    TooLong,
+    /// More than [`MAX_RANGES`] ranges.
+    TooManyRanges,
+    /// More than [`MAX_STEPS`] pieces of the body rendered.
+    TooComplex,
+}
+
+impl std::fmt::Display for ExpandError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooDeep => write!(f, "it nests more than {MAX_DEPTH} levels deep"),
+            Self::TooLong => write!(f, "it expands to more than {MAX_OUTPUT} characters"),
+            Self::TooManyRanges => write!(f, "it expands to more than {MAX_RANGES} tab stop places"),
+            Self::TooComplex => write!(f, "it needs more than {MAX_STEPS} steps to expand"),
+        }
+    }
+}
+
+impl std::error::Error for ExpandError {}
+
+/// The deepest nesting of placeholders, and of stops that show another stop's default.
+pub const MAX_DEPTH: usize = 32;
+/// The most text (UTF-16 units) a body may expand to.
+pub const MAX_OUTPUT: usize = 1 << 20;
+/// The most tab stop ranges (places a stop appears) a body may expand to.
+pub const MAX_RANGES: usize = 4096;
+/// The most pieces of the body one expansion renders (a mirror renders its stop's default again).
+pub const MAX_STEPS: usize = 100_000;
 
 #[derive(Debug, Clone)]
 enum Node {
@@ -212,14 +324,16 @@ enum Node {
 
 /// Expands `body`. `variables` answers `$NAME`: `None` or an empty string means
 /// unset, which falls back to the default of `${NAME:default}` (or nothing).
+/// A body that would exceed the limits ([`MAX_DEPTH`], [`MAX_OUTPUT`], [`MAX_RANGES`],
+/// [`MAX_STEPS`]) is refused before it is rendered whole.
 pub fn expand(
     body: &str,
     options: ExpandOptions<'_>,
     variables: &dyn Fn(&str) -> Option<String>,
-) -> Expanded {
+) -> Result<Expanded, ExpandError> {
     let chars: Vec<char> = body.chars().collect();
     let mut pos = 0;
-    let nodes = parse_nodes(&chars, &mut pos, false);
+    let nodes = parse_nodes(&chars, &mut pos, false, 0)?;
     let mut defaults = HashMap::new();
     collect_defaults(&nodes, &mut defaults);
     let next_synthetic = max_index(&nodes).saturating_add(1);
@@ -233,9 +347,16 @@ pub fn expand(
         len16: 0,
         at_line_start: false,
         stops: BTreeMap::new(),
+        places: BTreeMap::new(),
         choices: BTreeMap::new(),
         next_synthetic,
         unknown: HashMap::new(),
+        next_id: 0,
+        open: Vec::new(),
+        depth: 0,
+        steps: 0,
+        range_count: 0,
+        error: None,
     };
     r.render(&nodes, false);
     r.finish()
@@ -243,8 +364,12 @@ pub fn expand(
 
 // ----- parsing -------------------------------------------------------------------------------
 
-/// Parses until an unescaped `}` when `nested` (left unconsumed), else to the end.
-fn parse_nodes(c: &[char], i: &mut usize, nested: bool) -> Vec<Node> {
+/// Parses until an unescaped `}` when `nested` (left unconsumed), else to the end. `depth` is how
+/// many placeholders enclose this text; more than [`MAX_DEPTH`] is refused.
+fn parse_nodes(c: &[char], i: &mut usize, nested: bool, depth: usize) -> Result<Vec<Node>, ExpandError> {
+    if depth > MAX_DEPTH {
+        return Err(ExpandError::TooDeep);
+    }
     let mut nodes = Vec::new();
     let mut text = String::new();
     let flush = |text: &mut String, nodes: &mut Vec<Node>| {
@@ -269,7 +394,7 @@ fn parse_nodes(c: &[char], i: &mut usize, nested: bool) -> Vec<Node> {
             '$' if c.get(*i + 1) == Some(&'{') => {
                 let start = *i;
                 *i += 2;
-                let node = parse_braced(c, i);
+                let node = parse_braced(c, i, depth)?;
                 match node {
                     Some(node) => {
                         flush(&mut text, &mut nodes);
@@ -295,17 +420,17 @@ fn parse_nodes(c: &[char], i: &mut usize, nested: bool) -> Vec<Node> {
         }
     }
     flush(&mut text, &mut nodes);
-    nodes
+    Ok(nodes)
 }
 
 /// After `${`: a placeholder, choice, tab stop or variable. `None` when it is none of these.
-fn parse_braced(c: &[char], i: &mut usize) -> Option<Node> {
+fn parse_braced(c: &[char], i: &mut usize, depth: usize) -> Result<Option<Node>, ExpandError> {
     if c.get(*i).is_some_and(char::is_ascii_digit) {
         let n = read_number(c, i);
-        return Some(match c.get(*i) {
+        return Ok(Some(match c.get(*i) {
             Some(':') => {
                 *i += 1;
-                let children = parse_nodes(c, i, true);
+                let children = parse_nodes(c, i, true, depth + 1)?;
                 close_brace(c, i);
                 Node::Placeholder(n, children)
             }
@@ -320,21 +445,21 @@ fn parse_braced(c: &[char], i: &mut usize) -> Option<Node> {
                 close_brace(c, i);
                 Node::Tabstop(n)
             }
-        });
+        }));
     }
     if !c.get(*i).is_some_and(|n| is_name_start(*n)) {
-        return None;
+        return Ok(None);
     }
     let name = read_name(c, i);
     let default = if c.get(*i) == Some(&':') {
         *i += 1;
-        Some(parse_nodes(c, i, true))
+        Some(parse_nodes(c, i, true, depth + 1)?)
     } else {
         skip_transform(c, i);
         None
     };
     close_brace(c, i);
-    Some(Node::Variable { name, default })
+    Ok(Some(Node::Variable { name, default }))
 }
 
 fn close_brace(c: &[char], i: &mut usize) {
@@ -540,19 +665,38 @@ struct Renderer<'a> {
     /// Only a body line's leading tabs become the editor's indentation.
     at_line_start: bool,
     stops: BTreeMap<u32, Vec<Range<usize>>>,
+    /// The [`Place`] of every range in `stops`, in the same order.
+    places: BTreeMap<u32, Vec<Place>>,
     choices: BTreeMap<u32, Vec<String>>,
     /// The next number for an unknown variable's synthetic stop.
     next_synthetic: u32,
     /// Unknown variable name -> its synthetic stop and the text it shows.
     unknown: HashMap<String, (u32, String)>,
+    /// The next [`Place::id`].
+    next_id: usize,
+    /// The ids of the ranges being written right now, innermost last.
+    open: Vec<usize>,
+    /// How many `render` calls are inside each other.
+    depth: usize,
+    /// How many pieces of the body were rendered.
+    steps: usize,
+    /// How many ranges were added.
+    range_count: usize,
+    /// The first limit that was exceeded; the rest of the work is skipped.
+    error: Option<ExpandError>,
 }
 
 impl<'a> Renderer<'a> {
-    fn finish(mut self) -> Expanded {
+    fn finish(mut self) -> Result<Expanded, ExpandError> {
+        if let Some(e) = self.error {
+            return Err(e);
+        }
         let end = self.len16;
-        self.stops
-            .entry(0)
-            .or_insert_with(|| std::iter::once(end..end).collect());
+        if !self.stops.contains_key(&0) {
+            let id = self.next_id;
+            self.stops.insert(0, vec![end..end]);
+            self.places.insert(0, vec![Place { id, parent: None }]);
+        }
         let mut order: Vec<u32> = self.stops.keys().copied().filter(|n| *n > 0).collect();
         order.push(0);
         let stops = order
@@ -560,66 +704,108 @@ impl<'a> Renderer<'a> {
             .map(|index| TabStop {
                 index,
                 ranges: self.stops.remove(&index).unwrap_or_default(),
+                places: self.places.remove(&index).unwrap_or_default(),
                 choices: self.choices.remove(&index).unwrap_or_default(),
             })
             .collect();
-        Expanded {
+        Ok(Expanded {
             text: self.out,
             stops,
+        })
+    }
+
+    /// Records the first limit that was exceeded.
+    fn fail(&mut self, e: ExpandError) {
+        self.error.get_or_insert(e);
+    }
+
+    /// Counts one piece of the body; false once the expansion has failed (stop rendering).
+    fn step(&mut self) -> bool {
+        if self.error.is_some() {
+            return false;
         }
+        self.steps += 1;
+        if self.steps > MAX_STEPS {
+            self.fail(ExpandError::TooComplex);
+            return false;
+        }
+        true
+    }
+
+    /// Starts a range at the current position: its place in the body, and the one it is inside.
+    fn open_span(&mut self) -> Place {
+        let id = self.next_id;
+        self.next_id += 1;
+        let parent = self.open.last().copied();
+        self.open.push(id);
+        Place { id, parent }
     }
 
     /// `mirror` is true while writing the text of a mirror: every stop met there is another
     /// occurrence of a stop that has its own placeholder, never the one Tab selects.
     fn render(&mut self, nodes: &'a [Node], mirror: bool) {
+        if self.depth > MAX_DEPTH {
+            self.fail(ExpandError::TooDeep);
+            return;
+        }
+        self.depth += 1;
         for node in nodes {
-            match node {
-                Node::Text(t) => self.text(t),
-                Node::Tabstop(n) => {
-                    let start = self.len16;
-                    self.mirror_text(*n);
-                    self.add_range(*n, start, false);
-                }
-                Node::Placeholder(n, children) => {
-                    let start = self.len16;
-                    if mirror {
-                        // Another copy of a stop that has its own placeholder: it shows that stop's
-                        // canonical text, not this copy's own default (`${2:z} ${1:a${2:b}} $1`).
-                        self.mirror_text(*n);
-                        self.add_range(*n, start, false);
-                    } else if !(children.is_empty() && self.defaults.contains_key(n))
-                        && self.defined.insert(*n)
-                    {
-                        self.active.insert(*n);
-                        self.render(children, false);
-                        self.active.remove(n);
-                        self.add_range(*n, start, true);
-                    } else {
-                        self.mirror_text(*n);
-                        self.add_range(*n, start, false);
-                    }
-                }
-                Node::Choice(n, options) => {
-                    let start = self.len16;
-                    if !mirror && self.defined.insert(*n) {
-                        self.verbatim(options.first().map_or("", String::as_str));
-                        self.add_range(*n, start, true);
-                        self.choices.insert(*n, options.clone());
-                    } else {
-                        self.mirror_text(*n);
-                        self.add_range(*n, start, false);
-                    }
-                }
-                Node::Variable { name, default } => match (self.variables)(name).filter(|v| !v.is_empty()) {
-                    Some(value) => self.verbatim(&value),
-                    None if is_known_variable(name) => {
-                        if let Some(children) = default {
-                            self.render(children, mirror);
-                        }
-                    }
-                    None => self.unknown_variable(name, default.as_deref(), mirror),
-                },
+            if !self.step() {
+                break;
             }
+            self.render_node(node, mirror);
+        }
+        self.depth -= 1;
+    }
+
+    fn render_node(&mut self, node: &'a Node, mirror: bool) {
+        match node {
+            Node::Text(t) => self.text(t),
+            Node::Tabstop(n) => {
+                let start = self.len16;
+                let place = self.open_span();
+                self.mirror_text(*n);
+                self.add_range(*n, start, false, place);
+            }
+            Node::Placeholder(n, children) => {
+                let start = self.len16;
+                let place = self.open_span();
+                if mirror {
+                    // Another copy of a stop that has its own placeholder: it shows that stop's
+                    // canonical text, not this copy's own default (`${2:z} ${1:a${2:b}} $1`).
+                    self.mirror_text(*n);
+                    self.add_range(*n, start, false, place);
+                } else if self.claims(*n, children) {
+                    self.active.insert(*n);
+                    self.render(children, false);
+                    self.active.remove(n);
+                    self.add_range(*n, start, true, place);
+                } else {
+                    self.mirror_text(*n);
+                    self.add_range(*n, start, false, place);
+                }
+            }
+            Node::Choice(n, options) => {
+                let start = self.len16;
+                let place = self.open_span();
+                if !mirror && self.defined.insert(*n) {
+                    self.verbatim(options.first().map_or("", String::as_str));
+                    self.add_range(*n, start, true, place);
+                    self.choices.insert(*n, options.clone());
+                } else {
+                    self.mirror_text(*n);
+                    self.add_range(*n, start, false, place);
+                }
+            }
+            Node::Variable { name, default } => match (self.variables)(name).filter(|v| !v.is_empty()) {
+                Some(value) => self.verbatim(&value),
+                None if is_known_variable(name) => {
+                    if let Some(children) = default {
+                        self.render(children, mirror);
+                    }
+                }
+                None => self.unknown_variable(name, default.as_deref(), mirror),
+            },
         }
     }
 
@@ -628,10 +814,11 @@ impl<'a> Renderer<'a> {
     fn unknown_variable(&mut self, name: &'a str, default: Option<&'a [Node]>, mirror: bool) {
         let known = self.unknown.get(name).cloned();
         let start = self.len16;
+        let place = self.open_span();
         match known {
             Some((index, text)) => {
                 self.verbatim(&text);
-                self.add_range(index, start, false);
+                self.add_range(index, start, false, place);
             }
             None => {
                 let from = self.out.len();
@@ -641,7 +828,7 @@ impl<'a> Renderer<'a> {
                 }
                 let index = self.next_synthetic;
                 self.next_synthetic = index.saturating_add(1);
-                self.add_range(index, start, true);
+                self.add_range(index, start, true, place);
                 let text = self.out[from..].to_owned();
                 self.unknown.insert(name.to_owned(), (index, text));
             }
@@ -661,18 +848,43 @@ impl<'a> Renderer<'a> {
         self.active.remove(&n);
     }
 
-    fn add_range(&mut self, n: u32, start: usize, primary: bool) {
+    /// Whether this placeholder of `n` is the one that holds the stop (the first one with a default,
+    /// not an empty `${n:}` that a later default follows); it is then marked as defined.
+    fn claims(&mut self, n: u32, children: &[Node]) -> bool {
+        !(children.is_empty() && self.defaults.contains_key(&n)) && self.defined.insert(n)
+    }
+
+    /// Ends the range [`Renderer::open_span`] started at `start`.
+    fn add_range(&mut self, n: u32, start: usize, primary: bool, place: Place) {
+        self.open.pop();
+        self.range_count += 1;
+        if self.range_count > MAX_RANGES {
+            self.fail(ExpandError::TooManyRanges);
+        }
         let range = start..self.len16;
         let ranges = self.stops.entry(n).or_default();
+        let places = self.places.entry(n).or_default();
         if primary {
             ranges.insert(0, range);
+            places.insert(0, place);
         } else {
             ranges.push(range);
+            places.push(place);
+        }
+    }
+
+    /// Fails once the text outgrows [`MAX_OUTPUT`].
+    fn check_output(&mut self) {
+        if self.len16 > MAX_OUTPUT {
+            self.fail(ExpandError::TooLong);
         }
     }
 
     /// Body text: newlines gain the indentation, leading tabs become the editor's tab.
     fn text(&mut self, t: &str) {
+        if self.error.is_some() {
+            return;
+        }
         for ch in t.chars() {
             match ch {
                 '\n' => {
@@ -693,14 +905,16 @@ impl<'a> Renderer<'a> {
                 }
             }
         }
+        self.check_output();
     }
 
     /// Text that is inserted as it is (variable values, choice options).
     fn verbatim(&mut self, t: &str) {
-        if !t.is_empty() {
+        if !t.is_empty() && self.error.is_none() {
             self.out.push_str(t);
             self.len16 += t.encode_utf16().count();
             self.at_line_start = false;
+            self.check_output();
         }
     }
 

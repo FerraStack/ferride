@@ -1079,7 +1079,7 @@ fn snippets_parse_and_expand_with_utf16_offsets() {
         name: "TM_FILENAME".into(),
         value: "a.rs".into(),
     }];
-    let e = expand_snippet(list[0].body.clone(), "  ".into(), "    ".into(), vars);
+    let e = expand_snippet(list[0].body.clone(), "  ".into(), "    ".into(), vars).unwrap();
     assert_eq!(e.text, "😀 name a.rs\n      ");
     let indexes: Vec<_> = e.stops.iter().map(|s| s.index).collect();
     assert_eq!(indexes, [1, 0]);
@@ -1087,11 +1087,67 @@ fn snippets_parse_and_expand_with_utf16_offsets() {
     assert_eq!(e.stops[0].ranges, [SnippetRange { start: 3, end: 7 }]);
     let end = i32::try_from(e.text.encode_utf16().count()).unwrap();
     assert_eq!(e.stops[1].ranges, [SnippetRange { start: end, end }]);
+    assert_eq!(e.stops[0].places, [SnippetPlace { id: 0, parent: -1 }]);
+    assert_eq!(e.stops[1].places, [SnippetPlace { id: 1, parent: -1 }]);
 
     assert!(matches!(
         parse_snippets("[]".into()),
         Err(FerrideError::InvalidArgument { .. })
     ));
+}
+
+#[test]
+fn a_snippet_that_would_expand_without_bound_is_an_error_not_an_expansion() {
+    // 27 defaults that each show the next one twice: ~300 bytes that ask for 2^27 copies.
+    let mut body = String::new();
+    for i in 1..27 {
+        body.push_str(&format!("${{{i}:${}${}}}", i + 1, i + 1));
+    }
+    body.push_str("${27:x}");
+    assert!(body.len() < 400);
+    let Err(FerrideError::InvalidArgument { msg }) = expand_snippet(body, String::new(), "\t".into(), vec![])
+    else {
+        panic!("expected a refusal");
+    };
+    assert!(msg.starts_with("The snippet is too large to insert: "), "{msg}");
+}
+
+#[test]
+fn an_import_is_all_or_nothing() {
+    let ok = parse_snippets_strict(r#"{ "a": { "prefix": "x", "body": "y" } }"#.into()).unwrap();
+    assert_eq!(ok.len(), 1);
+    for bad in [
+        r#"{ "editor.tabSize": 4 }"#,
+        r#"{ "a": { "body": ["one", 2] } }"#,
+        "{}",
+        "[1]",
+    ] {
+        assert!(
+            matches!(
+                parse_snippets_strict(bad.into()),
+                Err(FerrideError::InvalidArgument { .. })
+            ),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn redo_after_a_joined_replace_restores_the_caret_the_editor_chose() {
+    let doc = Document::new(String::new(), None);
+    doc.replace(0, 0, "a".into(), true).unwrap();
+    doc.replace_joined(1, 1, "a".into()).unwrap();
+    assert_eq!(
+        doc.selection(),
+        SelectionRange { anchor: 2, head: 2 },
+        "mapped through the mirror"
+    );
+    doc.set_selection_after_edit(1, 1);
+    doc.undo();
+    assert_eq!(doc.text(), "");
+    doc.redo();
+    assert_eq!(doc.text(), "aa");
+    assert_eq!(doc.selection(), SelectionRange { anchor: 1, head: 1 });
 }
 
 #[test]

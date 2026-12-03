@@ -673,6 +673,14 @@ impl Document {
         inner.buffer.set_selection(sel);
     }
 
+    /// Replaces all selections with a single one as the end result of the edit just made (and the
+    /// edits joined to it): Redo restores this selection. See `Buffer::set_selection_after_edit`.
+    pub fn set_selection_after_edit(&self, anchor: i32, head: i32) {
+        let mut inner = self.lock();
+        let sel = Selection::new(inner.snap(anchor), inner.snap(head));
+        inner.buffer.set_selection_after_edit(sel);
+    }
+
     /// Adds a cursor/selection (multi-cursor) and makes it primary.
     pub fn add_selection(&self, anchor: i32, head: i32) {
         let mut inner = self.lock();
