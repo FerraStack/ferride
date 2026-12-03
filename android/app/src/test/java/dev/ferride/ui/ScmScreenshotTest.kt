@@ -1,7 +1,6 @@
 package dev.ferride.ui
 
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
