@@ -129,7 +129,7 @@ private fun EditorGroupView(state: WorkbenchState, group: EditorGroup, modifier:
                 SideEffect { state.disposeRetired(null, group) }
             }
             model != null -> {
-                Breadcrumbs(state, tab)
+                Breadcrumbs(state, group, tab)
                 // Open Preview to the Side: the rendered file next to its editor on wide windows.
                 // The editor stays at one call site in every layout, so opening or
                 // closing the preview keeps the same view (and its scroll position).
@@ -181,21 +181,24 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
     val squiggles = state.diagnostics[tab.path].orEmpty().map { d ->
         Squiggle(model.offsetAt(d.line, d.startColumn), model.offsetAt(d.endLine, d.endColumn), d.severity)
     }
-    val style = editorStyle(c, state.settings, state.wordWrap, state.minimapEnabled)
-    // Sticky scroll follows the outline: every symbol spanning several lines.
+    // Sticky scroll follows the outline of this editor's own document (the other group may show another file).
     val stickyScopes = if (state.settings.stickyScroll) {
-        state.activeSymbols().filter { it.endLine > it.startLine }.map { it.startLine..it.endLine }
+        state.symbolsFor(model).filter { it.endLine > it.startLine }.map { it.startLine..it.endLine }
     } else {
         emptyList()
     }
     var selectionUi by remember { mutableStateOf<SelectionUi?>(null) }
     val viewRef = remember { arrayOfNulls<CodeEditorView>(1) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
+        // The defaults follow this editor's own width, not the window's: half a wide window is a narrow pane.
+        val paneWidth = maxWidth.value
+        SideEffect { group.paneWidthDp = paneWidth }
+        val style = editorStyle(c, state.settings, state.wordWrapFor(paneWidth), state.minimapFor(paneWidth))
         AndroidView(
             factory = { ctx ->
                 CodeEditorView(ctx).also {
-                    // Scroll positions live in the workbench, so they outlive this view.
-                    it.anchors = state.scrollAnchors
+                    // Scroll positions live in the workbench (one set per group), so they outlive this view.
+                    it.anchors = group.scrollAnchors
                     viewRef[0] = it
                 }
             },
@@ -224,6 +227,15 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                 view.accessibilityLabel = "${tab.name}, editor"
                 view.onSelectionUi = { selectionUi = it }
                 group.editor = view
+                if (focusedGroup) {
+                    // The focused group's editor owns the document's selection (Status Bar, LSP, Find read it),
+                    // and takes the keyboard when the group changed while an editor had it.
+                    view.claimSelection()
+                    if (state.editorFocusPending) {
+                        state.editorFocusPending = false
+                        view.requestFocus()
+                    }
+                }
             },
             onRelease = { view ->
                 view.onSyntaxUpdated = null
@@ -248,7 +260,7 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
             SelectionToolbar(ui, onAction = { viewRef[0]?.onSelectionToolbarAction(it) })
             BackHandler { viewRef[0]?.hideSelectionControls() }
         }
-        val completion = state.lsp.completionPopup?.takeIf { it.path == tab.path }
+        val completion = state.lsp.completionPopup?.takeIf { it.path == tab.path && focusedGroup }
         if (completion != null) {
             val anchor = viewRef[0]?.caretPopupAnchor(completion.anchorOffset) ?: (0f to 48f)
             val linePx = viewRef[0]?.textLineHeightPx ?: 48f
@@ -263,7 +275,7 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
             )
             BackHandler { state.lsp.dismissCompletion() }
         } else {
-            val hover = state.lsp.hoverPopup?.takeIf { it.path == tab.path }
+            val hover = state.lsp.hoverPopup?.takeIf { it.path == tab.path && focusedGroup }
             if (hover != null) {
                 val anchor = viewRef[0]?.caretPopupAnchor(hover.offset) ?: (0f to 48f)
                 val linePx = viewRef[0]?.textLineHeightPx ?: 48f
@@ -292,7 +304,8 @@ private fun TabStrip(state: WorkbenchState, group: EditorGroup) {
     val focusedGroup = group === state.activeGroup
     Row(Modifier.fillMaxWidth().height(38.dp).background(c.editorGroupHeaderBackground)) {
         LazyRow(state = listState, modifier = Modifier.weight(1f).fillMaxHeight()) {
-            itemsIndexed(group.tabs, key = { _, t -> t.path }) { index, t ->
+            // Two tabs of one path (merged copies that both hold unsaved edits) still need distinct keys.
+            itemsIndexed(group.tabs, key = { i, t -> if (group.tabs.count { it.path == t.path } > 1) "${t.path}#$i" else t.path }) { index, t ->
                 EditorTabItem(
                     t,
                     active = index == group.activeIndex,
@@ -334,6 +347,8 @@ private fun TabStrip(state: WorkbenchState, group: EditorGroup) {
         }
         if (tab?.kind == TabKind.Settings) {
             BarIcon(Icons.Outlined.DataObject, "Open Settings (JSON)", c.tabActiveForeground, size = 38.dp, iconSize = 18.dp) {
+                // The JSON opens next to the Settings page that asked for it, in this group.
+                state.focusGroup(state.groups.indexOf(group))
                 state.commands.execute(CommandIds.OPEN_SETTINGS_JSON)
             }
         }
@@ -407,7 +422,7 @@ private fun EditorTabItem(tab: EditorTab, active: Boolean, focusedGroup: Boolean
 }
 
 @Composable
-private fun Breadcrumbs(state: WorkbenchState, tab: EditorTab) {
+private fun Breadcrumbs(state: WorkbenchState, group: EditorGroup, tab: EditorTab) {
     val c = LocalWorkbenchColors.current
     tab.revision // follow the caret
     val parts = when (tab.kind) {
@@ -415,8 +430,10 @@ private fun Breadcrumbs(state: WorkbenchState, tab: EditorTab) {
         else -> listOf(state.backend.name) + tab.path.removePrefix(state.backend.root).trimStart('/').split('/')
     }
     // VS Code's symbol segments: the symbols enclosing the caret, outermost first.
-    val symbols = if (tab.kind == TabKind.File) state.activeSymbols() else emptyList()
-    val caret = tab.model?.takeIf { !it.isClosed }?.selection?.head ?: -1
+    val symbols = if (tab.kind == TabKind.File) state.symbolsFor(tab.model) else emptyList()
+    // This group's own caret: a file split in two has one caret per editor.
+    val caret = (group.editor as? CodeEditorView)?.shownSelection()?.head
+        ?: tab.model?.takeIf { !it.isClosed }?.selection?.head ?: -1
     val chain = state.symbolChainAt(symbols, caret)
     val scroll = rememberScrollState()
     LaunchedEffect(chain, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
@@ -434,7 +451,7 @@ private fun Breadcrumbs(state: WorkbenchState, tab: EditorTab) {
         chain.forEachIndexed { k, i ->
             val s = symbols[i]
             Row(
-                Modifier.clickable(onClickLabel = "Go to ${s.name}") { state.revealSymbol(s) },
+                Modifier.clickable(onClickLabel = "Go to ${s.name}") { state.revealSymbol(s, group) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CodiconIcon(SymbolIcons.glyph(s.kind), SymbolIcons.color(s.kind, c.isDark, c.breadcrumbForeground), size = 14.dp)

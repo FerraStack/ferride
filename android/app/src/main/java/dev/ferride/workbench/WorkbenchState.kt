@@ -2,6 +2,7 @@ package dev.ferride.workbench
 
 import android.view.KeyEvent
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -61,6 +62,14 @@ class EditorGroup {
     val activeTab: EditorTab? get() = tabs.getOrNull(activeIndex)
     /** The editor view showing this group's active tab (set by the UI). */
     var editor: EditorActions? = null
+    /**
+     * Where this group's editor was scrolled, as a source position (top line), by model: an editor
+     * view that is rebuilt (a preview tab took its place, the window rotated) resumes on the same line.
+     * Each group keeps its own, so a file split in two remembers two positions.
+     */
+    internal val scrollAnchors = HashMap<EditorModel, TopAnchor>()
+    /** The width of this group's editor in dp, as measured by the UI (0 until it is). */
+    var paneWidthDp by mutableFloatStateOf(0f)
 }
 
 /** A folder on the Welcome page's Recent list (newest first). */
@@ -413,18 +422,25 @@ class WorkbenchState(
         val symbols: List<DocumentSymbol>,
     )
 
-    private var symbolCache: SymbolCache? = null
+    /** One entry per document recently asked for: a split shows two (each group reads its own file's symbols). */
+    private val symbolCaches = LinkedHashMap<EditorModel, SymbolCache>()
 
-    /** Symbols of the active editor, recomputed when its text or syntax tree changes. */
-    fun activeSymbols(): List<DocumentSymbol> {
-        val m = activeModel?.takeIf { !it.isClosed } ?: return emptyList()
+    /** Symbols of [model], recomputed when its text or syntax tree changes. */
+    fun symbolsFor(model: EditorModel?): List<DocumentSymbol> {
+        val m = model?.takeIf { !it.isClosed } ?: return emptyList()
         val v = m.version
         val sv = m.syntaxVersion
-        symbolCache?.let { if (it.model === m && it.version == v && it.syntaxVersion == sv) return it.symbols }
+        symbolCaches[m]?.let { if (it.version == v && it.syntaxVersion == sv) return it.symbols }
         val list = runCatching { m.symbols() }.getOrDefault(emptyList())
-        symbolCache = SymbolCache(m, v, sv, list)
+        symbolCaches.keys.removeAll { it.isClosed }
+        symbolCaches.remove(m)
+        while (symbolCaches.size >= SYMBOL_CACHE_MAX) symbolCaches.remove(symbolCaches.keys.first())
+        symbolCaches[m] = SymbolCache(m, v, sv, list)
         return list
     }
+
+    /** Symbols of the active editor (Outline, Go to Symbol). */
+    fun activeSymbols(): List<DocumentSymbol> = symbolsFor(activeModel)
 
     /** "Circle/area": the names from the outermost symbol down to [index]. */
     fun symbolPath(symbols: List<DocumentSymbol>, index: Int): String {
@@ -452,11 +468,15 @@ class WorkbenchState(
         return chain
     }
 
-    /** Selects a symbol's name in the editor and scrolls to it (Outline, `@`, breadcrumbs). */
-    fun revealSymbol(symbol: DocumentSymbol) {
+    /**
+     * Selects a symbol's name in the editor and scrolls to it (Outline, `@`, breadcrumbs). A breadcrumb
+     * passes its own [group]: the tap focuses that group and reveals in its editor.
+     */
+    fun revealSymbol(symbol: DocumentSymbol, group: EditorGroup = activeGroup) {
         paletteOpen = false
         if (!sideBarDocked) sideBarVisible = false
-        editor?.select(symbol.nameStart, symbol.nameEnd)
+        focusGroup(groups.indexOf(group))
+        group.editor?.select(symbol.nameStart, symbol.nameEnd)
     }
 
     val colors: WorkbenchColors
@@ -468,11 +488,18 @@ class WorkbenchState(
             }
         }
 
-    /** `editor.wordWrap`: the user's value, else on for compact windows (phones). */
-    val wordWrap: Boolean get() = settings.wordWrap ?: compactWindow
+    /** An editor narrower than a compact window (phone portrait) is as cramped as one: unknown width follows the window. */
+    private fun narrowPane(paneWidthDp: Float) = if (paneWidthDp > 0f) paneWidthDp < NARROW_PANE_DP else compactWindow
 
-    /** `editor.minimap.enabled`: the user's value, else on for wide windows and off on phones. */
-    val minimapEnabled: Boolean get() = settings.minimap ?: !compactWindow
+    /** `editor.wordWrap` for an editor [paneWidthDp] wide: the user's value, else on for narrow panes (phones, split halves). */
+    fun wordWrapFor(paneWidthDp: Float): Boolean = settings.wordWrap ?: narrowPane(paneWidthDp)
+
+    /** `editor.minimap.enabled` for an editor [paneWidthDp] wide: the user's value, else off for narrow panes. */
+    fun minimapFor(paneWidthDp: Float): Boolean = settings.minimap ?: !narrowPane(paneWidthDp)
+
+    val wordWrap: Boolean get() = wordWrapFor(activeGroup.paneWidthDp)
+
+    val minimapEnabled: Boolean get() = minimapFor(activeGroup.paneWidthDp)
 
     init {
         registerCommands()
@@ -1017,12 +1044,6 @@ class WorkbenchState(
      */
     internal val previewScroll = HashMap<String, Pair<Int, Int>>()
 
-    /**
-     * Where each editor was scrolled, as a source position (top line), by model: an editor view
-     * that is rebuilt (a preview tab took its place, the window rotated) resumes on the same line.
-     */
-    internal val scrollAnchors = HashMap<EditorModel, TopAnchor>()
-
     /** Path of the Markdown file whose preview is docked beside its editor (wide windows only). */
     var sidePreview by mutableStateOf<String?>(null)
 
@@ -1129,9 +1150,15 @@ class WorkbenchState(
             selectTab(i)
             return
         }
-        val text = settingsStore.read() ?: settings.toJson()
-        val model = backend.createModel(text, "settings.json")
-        addTab(EditorTab(SETTINGS_JSON_PATH, model, TabKind.SettingsJson).also { it.preview = false })
+        // Open in the other group: this tab shows the same document, so edits and Save reach both.
+        val shared = allTabs.firstOrNull { it.kind == TabKind.SettingsJson && it.model?.isClosed == false }
+        val model = shared?.model ?: backend.createModel(settingsStore.read() ?: settings.toJson(), "settings.json")
+        addTab(
+            EditorTab(SETTINGS_JSON_PATH, model, TabKind.SettingsJson).also {
+                it.preview = false
+                it.dirty = shared?.dirty ?: false
+            },
+        )
     }
 
     /**
@@ -1165,6 +1192,8 @@ class WorkbenchState(
      */
     fun disposeRetired(inUse: EditorModel?, group: EditorGroup = activeGroup) {
         displayed[group] = inUse
+        // A group with no editor view has nothing to hand the keyboard to.
+        if (inUse == null && group === activeGroup) editorFocusPending = false
         // A closed group's view may still be on screen until it recomposes; forget it once released.
         displayed.entries.removeAll { (g, m) -> m == null && groups.none { it === g } }
         val shown = displayed.values.filterNotNull()
@@ -1221,9 +1250,11 @@ class WorkbenchState(
     private fun closeGroup(group: EditorGroup) {
         val i = groups.indexOf(group)
         if (i < 0 || groups.size == 1) return
+        val before = activeGroup
         val activeWasAfter = activeGroupIndex > i
         groups.removeAt(i)
         activeGroupIndex = (if (activeWasAfter) activeGroupIndex - 1 else activeGroupIndex).coerceIn(0, groups.lastIndex)
+        if (activeGroup !== before) activeGroupChanged()
     }
 
     /**
@@ -1236,6 +1267,9 @@ class WorkbenchState(
         val copy = EditorTab(tab.path, tab.model, tab.kind).also {
             it.preview = false
             it.dirty = tab.dirty
+            // The copy saves the same document, so it saves in the same encoding.
+            it.encoding = tab.encoding
+            it.encodingLabel = tab.encodingLabel
         }
         tab.preview = false
         // Two groups already share the width: the preview opens as a tab in the other group instead.
@@ -1245,10 +1279,27 @@ class WorkbenchState(
         group.activeIndex = 0
         groups.add(activeGroupIndex + 1, group)
         activeGroupIndex += 1
+        activeGroupChanged()
     }
 
     fun focusGroup(index: Int) {
-        if (index in groups.indices) activeGroupIndex = index
+        if (index !in groups.indices || index == activeGroupIndex) return
+        activeGroupIndex = index
+        activeGroupChanged()
+    }
+
+    /**
+     * Set when the focused group changed while an editor held the keyboard: the new group's
+     * editor takes the keyboard and the document's selection (the UI consumes it), so typing and
+     * the Status Bar follow the group the user moved to.
+     */
+    var editorFocusPending by mutableStateOf(false)
+
+    private fun activeGroupChanged() {
+        // A popup belongs to the editor it was opened in.
+        lsp.dismissCompletion()
+        lsp.dismissHover()
+        if (editorFocused) editorFocusPending = true
     }
 
     /**
@@ -1259,11 +1310,34 @@ class WorkbenchState(
         if (groups.size < 2) return
         val active = activeTab
         val first = groups[0]
+        val dropped = mutableListOf<EditorTab>()
         for (group in groups.drop(1)) {
-            for (t in group.tabs) if (first.tabs.none { it.kind == t.kind && it.path == t.path }) first.tabs += t
+            for (t in group.tabs) {
+                val i = first.tabs.indexOfFirst { it.kind == t.kind && it.path == t.path }
+                val kept = first.tabs.getOrNull(i)
+                when {
+                    kept == null -> first.tabs += t
+                    // The same document (or a tab without one, like a preview): it stays once.
+                    kept.model === t.model -> dropped += t
+                    // Two separate copies of the file: a copy without unsaved edits never wins over one with.
+                    !t.dirty -> dropped += t
+                    !kept.dirty -> {
+                        lsp.onTabClosed(kept)
+                        first.tabs[i] = t
+                        lsp.onTabOpened(t)
+                        dropped += kept
+                    }
+                    // Both hold unsaved edits: neither is dropped, so no edit is lost.
+                    else -> first.tabs += t
+                }
+            }
         }
+        // The first group's scroll positions stay; the others only add documents it never showed.
+        for (group in groups.drop(1)) for ((m, a) in group.scrollAnchors) first.scrollAnchors.putIfAbsent(m, a)
         while (groups.size > 1) groups.removeAt(groups.lastIndex)
         activeGroupIndex = 0
+        // A model nobody shows any more goes with its dropped tab.
+        dropped.forEach { tabClosed(it) }
         first.activeIndex = active?.let { a -> first.tabs.indexOfFirst { it === a || (it.kind == a.kind && it.path == a.path) } }
             ?.takeIf { it >= 0 } ?: first.activeIndex.coerceIn(-1, first.tabs.lastIndex)
     }
@@ -1318,8 +1392,10 @@ class WorkbenchState(
                         },
                         onFailure = { settingsError = it.message; message = "settings.json has errors: ${it.message}" },
                     )
-                    model.markSaved(version)
-                    tab.dirty = model.isDirty
+                    if (!model.isClosed) {
+                        model.markSaved(version)
+                        allTabs.filter { it.model === model }.forEach { it.dirty = model.isDirty }
+                    }
                     log("Saved settings.json")
                     then()
                 }
@@ -1945,21 +2021,29 @@ class WorkbenchState(
 
     /** Switches the file's encoding and saves; the old one stays if the text can't be represented. */
     fun saveWithEncoding(tab: EditorTab, encoding: String, label: String) {
-        val previous = tab.encoding to tab.encodingLabel
-        tab.encoding = encoding
-        tab.encodingLabel = label
         val model = tab.model ?: return
+        // Every tab on this document (a split shows it twice) saves in the new encoding.
+        val sharing = allTabs.filter { it === tab || it.model === model }
+        val previous = sharing.map { Triple(it, it.encoding, it.encodingLabel) }
+        sharing.forEach {
+            it.encoding = encoding
+            it.encodingLabel = label
+        }
         val text = model.text()
         val version = model.version
         scope.launch {
             val r = withContext(io) { runCatching { backend.writeText(tab.path, text, encoding) } }
             r.onSuccess {
-                model.markSaved(version)
-                tab.dirty = model.isDirty
+                if (!model.isClosed) {
+                    model.markSaved(version)
+                    allTabs.filter { it.model === model }.forEach { it.dirty = model.isDirty }
+                }
                 log("Saved ${tab.name} as $label")
             }.onFailure {
-                tab.encoding = previous.first
-                tab.encodingLabel = previous.second
+                previous.forEach { (t, e, l) ->
+                    t.encoding = e
+                    t.encodingLabel = l
+                }
                 message = it.message
             }
         }
@@ -1978,7 +2062,8 @@ class WorkbenchState(
             quickPick = null
             if (model == null || model.isClosed) return
             apply(model)
-            tab.revision++
+            // Every tab on this document (a split shows it twice) redraws with the new mode.
+            allTabs.filter { it === tab || it.model === model }.forEach { it.revision++ }
             lsp.onLanguageChanged(tab)
             log("Language mode of ${tab.name}: ${Languages.displayName(model.language)}")
         }
@@ -2001,6 +2086,9 @@ class WorkbenchState(
         private const val MAX_RECENT_FOLDERS = 10
         const val MARKDOWN_PREVIEW_PREFIX = "ferride:preview:"
         const val MAX_GROUPS = 2
+        private const val SYMBOL_CACHE_MAX = 4
+        /** VS Code's compact breakpoint: below it an editor behaves like a phone's. */
+        const val NARROW_PANE_DP = 600f
         private const val MAX_RECENT = 5
         private const val DEFAULT_TERMINAL_ROWS = 24
         private const val DEFAULT_TERMINAL_COLS = 80

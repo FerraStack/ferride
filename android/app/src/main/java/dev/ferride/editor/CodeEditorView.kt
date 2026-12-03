@@ -210,6 +210,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             // Only the last view on a document clears its syntax callback (a split shows it twice).
             val views = syncViews[old]
             views?.remove(this)
+            handOffSelection(old, views)
             if (views.isNullOrEmpty()) {
                 syncViews.remove(old)
                 old.onSyntaxUpdated = null
@@ -307,7 +308,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     private fun caretWasVisible(oldHeight: Int): Boolean {
         val m = liveModel ?: return true
         if (oldHeight <= 0) return true
-        val head = m.selection.head
+        val head = displayedSelection(m).head
         val line = m.lineOfOffset(head)
         val old = wrap?.takeIf { wrapping && it.version == m.version }
         val row = if (old != null) old.rowStart[line] + rowIn(old.breaks[line], head - m.lineStart(line)) else line
@@ -608,7 +609,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
      * Caret bottom-left anchor in view pixel coordinates for floating completion
      * or hover popups, clamped inside the view bounds.
      */
-    fun caretPopupAnchor(offset: Int = liveModel?.selection?.head ?: 0): Pair<Float, Float> {
+    fun caretPopupAnchor(offset: Int = liveModel?.let { displayedSelection(it).head } ?: 0): Pair<Float, Float> {
         val m = liveModel ?: return 0f to lineHeight
         val clampedOffset = offset.coerceIn(0, m.length)
         val (cx, cy) = caretPoint(clampedOffset)
@@ -855,7 +856,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         val m = liveModel ?: return
         if (width == 0 || height == 0) return
         computeGutter()
-        val (cx, cy) = caretPoint(m.selection.head)
+        val (cx, cy) = caretPoint(displayedSelection(m).head)
         var nx = sx
         var ny = sy
         if (cy < sy) ny = cy
@@ -877,6 +878,8 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             val m = liveModel ?: return true
+            // A tap puts the caret here, so the document's selection becomes this view's (a scroll doesn't).
+            claimSelection()
             val hadComposing = composingRange() != null
             val offset = offsetAt(e.x, e.y)
             // Tapping the caret again toggles the Paste / Select All toolbar (Android's insertion menu).
@@ -949,6 +952,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     private fun selectWordAt(e: MotionEvent) {
         val m = liveModel ?: return
+        claimSelection()
         val hadComposing = composingRange() != null
         clearComposing()
         m.sealUndoGroup()
@@ -963,7 +967,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         if (onStickyTouch(event)) return true
         if (onMinimapTouch(event)) return true
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            claimSelection()
+            // No claim here: a drag that only scrolls must not take the document's selection from the other view.
             val handle = handleAt(event.x, event.y)
             if (handle != null && liveModel != null) {
                 startHandleDrag(handle, event)
@@ -1029,7 +1033,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     private val hideCaretHandle = Runnable {
-        if (handlesShown && !toolbarShown && dragHandle == null && liveModel?.selection?.isEmpty != false) {
+        if (handlesShown && !toolbarShown && dragHandle == null && liveModel?.let { displayedSelection(it).isEmpty } != false) {
             handlesShown = false
             invalidate()
         }
@@ -1041,7 +1045,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         handlesShown = true
         toolbarShown = toolbar
         removeCallbacks(hideCaretHandle)
-        if (m.selection.isEmpty && !toolbar) postDelayed(hideCaretHandle, CARET_HANDLE_MS)
+        if (displayedSelection(m).isEmpty && !toolbar) postDelayed(hideCaretHandle, CARET_HANDLE_MS)
         invalidate()
         publishSelectionUi()
     }
@@ -1085,7 +1089,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     private fun selectionUi(m: EditorModel): SelectionUi? {
         computeGutter()
-        val s = m.selection
+        val s = displayedSelection(m)
         val (x1, y1) = caretPoint(s.start)
         val (x2, y2) = caretPoint(s.end)
         val top = y1 - sy
@@ -1134,7 +1138,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     private fun visibleHandles(): List<Pair<Handle, Int>> {
         val m = liveModel ?: return emptyList()
         if (!handlesShown) return emptyList()
-        val s = m.selection
+        val s = displayedSelection(m)
         return if (s.isEmpty) listOf(Handle.Caret to s.head) else listOf(Handle.Start to s.start, Handle.End to s.end)
     }
 
@@ -1172,6 +1176,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     private fun startHandleDrag(handle: Handle, event: MotionEvent) {
         val m = liveModel ?: return
+        claimSelection()
         scroller.forceFinished(true)
         if (composingRange() != null) {
             clearComposing()
@@ -1224,6 +1229,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     private fun updateHandleDrag() {
         val m = liveModel ?: return
         val handle = dragHandle ?: return
+        claimSelection()
         val x = lastTouchX - dragDx
         val y = lastTouchY - dragDy - lineHeight / 2f
         val offset = offsetAt(x, y)
@@ -1247,6 +1253,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     private fun updateLongPressDrag() {
         val m = liveModel ?: return
         val word = longPressWord ?: return
+        claimSelection()
         val offset = offsetAt(lastTouchX, lastTouchY)
         val next = when {
             offset < word.start -> Sel(word.end, m.wordAt(offset).start)
@@ -1343,7 +1350,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or
             EditorInfo.IME_ACTION_NONE
-        liveModel?.selection?.let {
+        liveModel?.let { displayedSelection(it) }?.let {
             outAttrs.initialSelStart = it.start
             outAttrs.initialSelEnd = it.end
         }
@@ -1378,7 +1385,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         val m = liveModel ?: return null
         if (width == 0 || height == 0) return null
         computeGutter()
-        val s = m.selection
+        val s = displayedSelection(m)
         val b = anchorBuilder
         b.reset()
         b.setSelectionRange(s.start, s.end)
@@ -1452,7 +1459,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     private fun buildExtractedText(m: EditorModel, request: ExtractedTextRequest?): ExtractedText {
-        val s = m.selection
+        val s = displayedSelection(m)
         val hint = request?.hintMaxChars ?: 0
         val half = if (hint > 0) min(EXTRACT_WINDOW, max(1, hint / 2)) else EXTRACT_WINDOW
         var start = max(0, s.start - half)
@@ -1475,7 +1482,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     private fun updateExtractedText() {
         val request = extractMonitor ?: return
         val m = liveModel ?: return
-        val s = m.selection
+        val s = displayedSelection(m)
         if (!extractedStale && s.start >= extractedStart && s.end <= extractedEnd) return
         val et = buildExtractedText(m, request)
         rememberExtracted(et)
@@ -1501,7 +1508,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     private fun updateImeSelection() {
         val m = liveModel ?: return
-        val s = m.selection
+        val s = displayedSelection(m)
         val (cs, ce) = composingRange() ?: (-1 to -1)
         imeSink.updateSelection(this, s.start, s.end, cs, ce)
         updateExtractedText()
@@ -1557,7 +1564,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         info.text = a11yText(m)
         info.hintText = accessibilityLabel
         info.contentDescription = null
-        val sel = m.selection
+        val sel = displayedSelection(m)
         val max = min(m.length, A11Y_MAX_CHARS)
         info.setTextSelection(sel.start.coerceAtMost(max), sel.end.coerceAtMost(max))
         info.movementGranularities = A11Y_GRANULARITIES
@@ -1576,6 +1583,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         val m = liveModel ?: return super.performAccessibilityAction(action, arguments)
         return when (action) {
             AccessibilityNodeInfo.ACTION_SET_SELECTION -> {
+                claimSelection()
                 val start = arguments?.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, -1) ?: -1
                 val end = arguments?.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, -1) ?: -1
                 // Both -1 (or missing) collapses to the caret, like TextView.
@@ -1604,6 +1612,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     /** TalkBack's reading controls: by character, word, line or paragraph. */
     private fun moveByGranularity(m: EditorModel, granularity: Int, forward: Boolean, extend: Boolean): Boolean {
+        claimSelection()
         val sel = m.selection
         val head = sel.head
         val text = a11yText(m)
@@ -1649,7 +1658,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         }
         sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED)
         // Like VS Code's screen reader mode: say the line number when the caret changes line.
-        val line = m.lineOfOffset(m.selection.head)
+        val line = m.lineOfOffset(displayedSelection(m).head)
         if (!contentChanged && lastAnnouncedLine >= 0 && line != lastAnnouncedLine) announceForAccessibility("Line ${line + 1}")
         lastAnnouncedLine = line
     }
@@ -1659,8 +1668,9 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         val m = liveModel ?: return
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) {
             val max = min(m.length, A11Y_MAX_CHARS)
-            event.fromIndex = m.selection.start.coerceAtMost(max)
-            event.toIndex = m.selection.end.coerceAtMost(max)
+            val sel = displayedSelection(m)
+            event.fromIndex = sel.start.coerceAtMost(max)
+            event.toIndex = sel.end.coerceAtMost(max)
             event.itemCount = max
         }
     }
@@ -2081,11 +2091,33 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         if (owner === this) return
         if (owner != null && owner.liveModel === m) {
             owner.ownSelection = m.selection
+            // Its handles and toolbar pointed at the selection that just moved to this view.
+            owner.hideSelectionControls()
             owner.invalidate()
         }
         ownSelection?.let { m.selection = clamp(it, m) }
         ownSelection = null
         selectionOwners[m] = java.lang.ref.WeakReference(this)
+    }
+
+    /** The selection this view shows: its own while another view owns the document's (breadcrumbs, tests). */
+    internal fun shownSelection(): Sel? = liveModel?.let { displayedSelection(it) }
+
+    /**
+     * This view leaves [old] (a tab switch, a closed group). If it owned the document's selection, another
+     * view still showing [old] takes it over with the selection that view had been drawing.
+     */
+    private fun handOffSelection(old: EditorModel, remaining: Set<CodeEditorView>?) {
+        if (selectionOwners[old]?.get() !== this) return
+        val next = remaining?.firstOrNull { it !== this && it.liveModel === old }
+        if (next == null) {
+            selectionOwners.remove(old)
+            return
+        }
+        if (!old.isClosed) next.ownSelection?.let { old.selection = next.clamp(it, old) }
+        next.ownSelection = null
+        selectionOwners[old] = java.lang.ref.WeakReference(next)
+        next.invalidate()
     }
 
     companion object {

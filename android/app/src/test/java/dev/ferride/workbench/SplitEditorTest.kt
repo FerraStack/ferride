@@ -1,11 +1,19 @@
 package dev.ferride.workbench
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.ferride.core.LspCompletion
+import dev.ferride.editor.EditorActions
+import dev.ferride.editor.EditorModel
+import dev.ferride.editor.FakeEditorModel
+import dev.ferride.editor.RustEditorModel
+import dev.ferride.editor.TopAnchor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -340,5 +348,378 @@ class SplitEditorTest {
         s.compactWindow = true
         assertEquals(listOf("README.md", "Preview README.md"), s.tabs.map { it.name })
         assertEquals(TabKind.File, s.activeTab!!.kind)
+    }
+
+    // ----- review round 1 -------------------------------------------------------------
+
+    private fun stateOn(backend: WorkspaceBackend, settings: String? = null, first: String = "src/main.rs") =
+        WorkbenchState(
+            backend,
+            CoroutineScope(Dispatchers.Unconfined),
+            Dispatchers.Unconfined,
+            settingsStore = InMemorySettingsStore(settings),
+        ).also {
+            it.compactWindow = false
+            it.start(first)
+        }
+
+    private fun WorkbenchState.dirtyEdit(tab: EditorTab, text: String = "x") {
+        tab.model!!.insert(text, true)
+        onEditorChanged(tab, contentChanged = true)
+    }
+
+    /** A document that records what the language-server sync was told. */
+    private class SyncRecordingModel(inner: FakeEditorModel) : EditorModel by inner {
+        val syncCalls = mutableListOf<Boolean>()
+        override fun enableLspSync(enabled: Boolean) {
+            syncCalls += enabled
+        }
+    }
+
+    private class RecordingEditor : EditorActions {
+        val selects = mutableListOf<Pair<Int, Int>>()
+        override fun insertText(text: String) {}
+        override fun moveCursor(direction: EditorActions.Direction, extend: Boolean) {}
+        override fun indent() {}
+        override fun undo() {}
+        override fun redo() {}
+        override fun selectAll() {}
+        override fun copy() {}
+        override fun cut() {}
+        override fun paste() {}
+        override fun selectedText() = ""
+        override fun goToLine(line: Int) {}
+        override fun escape() {}
+        override fun select(start: Int, end: Int) {
+            selects += start to end
+        }
+        override fun replaceRange(start: Int, end: Int, text: String) {}
+    }
+
+    // 1. encoding
+
+    @Test
+    fun theSplitCopySavesInTheFilesEncoding() {
+        val backend = FakeWorkspaceBackend(encodingOf = mapOf("src/main.rs" to "windows1252"))
+        val s = stateOn(backend)
+        s.splitEditor()
+        val right = s.groups[1].activeTab!!
+        assertEquals("windows1252", right.encoding)
+        assertEquals("Western (Windows 1252)", right.encodingLabel)
+        s.dirtyEdit(right, "é")
+        s.save(right)
+        assertEquals("saving from the second group keeps the encoding", "windows1252", backend.writtenEncodings["src/main.rs"])
+    }
+
+    @Test
+    fun saveWithEncodingReachesEveryTabOnTheDocument() {
+        val backend = FakeWorkspaceBackend()
+        val s = stateOn(backend)
+        s.splitEditor()
+        val left = s.groups[0].activeTab!!
+        val right = s.groups[1].activeTab!!
+        s.dirtyEdit(left)
+        s.saveWithEncoding(right, "shiftjis", "Japanese (Shift JIS)")
+        assertEquals(listOf("shiftjis", "shiftjis"), listOf(left.encoding, right.encoding))
+        assertEquals(listOf("Japanese (Shift JIS)", "Japanese (Shift JIS)"), listOf(left.encodingLabel, right.encodingLabel))
+        assertFalse(left.dirty)
+        assertFalse(right.dirty)
+        assertEquals("shiftjis", backend.writtenEncodings["src/main.rs"])
+        // Saving from the first group afterwards still writes it in that encoding.
+        s.dirtyEdit(left)
+        s.save(left)
+        assertEquals("shiftjis", backend.writtenEncodings["src/main.rs"])
+    }
+
+    @Test
+    fun aFailedSaveWithEncodingRestoresEveryTab() {
+        var failing = false
+        val backend = FakeWorkspaceBackend(
+            encodingOf = mapOf("src/main.rs" to "windows1252"),
+            onWrite = { if (failing) error("disk full") },
+        )
+        val s = stateOn(backend)
+        s.splitEditor()
+        val left = s.groups[0].activeTab!!
+        val right = s.groups[1].activeTab!!
+        s.dirtyEdit(right)
+        failing = true
+        s.saveWithEncoding(left, "shiftjis", "Japanese (Shift JIS)")
+        assertEquals(listOf("windows1252", "windows1252"), listOf(left.encoding, right.encoding))
+        assertEquals(listOf("Western (Windows 1252)", "Western (Windows 1252)"), listOf(left.encodingLabel, right.encodingLabel))
+        assertTrue("nothing was saved, both stay dirty", left.dirty && right.dirty)
+        assertTrue(s.message!!.contains("disk full"))
+    }
+
+    // 2. settings.json
+
+    @Test
+    fun settingsJsonIsOneDocumentInBothGroups() {
+        val s = stateOn(FakeWorkspaceBackend())
+        s.splitEditor()
+        s.openSettingsJson() // in the second group
+        val inRight = s.groups[1].activeTab!!
+        s.focusGroup(0)
+        s.openSettingsJson() // the first group opens it too
+        val inLeft = s.groups[0].activeTab!!
+        assertEquals(TabKind.SettingsJson, inLeft.kind)
+        assertSame("one model, not a second copy", inRight.model, inLeft.model)
+        s.dirtyEdit(inLeft, "\n")
+        assertTrue(inRight.dirty)
+        s.save(inLeft)
+        assertFalse(inLeft.dirty)
+        assertFalse("Save clears the dirty dot in the other group", inRight.dirty)
+    }
+
+    @Test
+    fun mergingKeepsTheDirtySettingsJsonEdit() {
+        val s = stateOn(FakeWorkspaceBackend())
+        s.splitEditor()
+        s.openSettingsJson()
+        s.focusGroup(0)
+        s.openSettingsJson()
+        val tab = s.activeTab!!
+        s.dirtyEdit(tab, "\n")
+        val model = tab.model!!
+        s.compactWindow = true
+        assertEquals(1, s.groups.size)
+        val json = s.tabs.filter { it.kind == TabKind.SettingsJson }
+        assertEquals(1, json.size)
+        assertTrue(json.single().dirty)
+        assertSame(model, json.single().model)
+        assertFalse(model.isClosed)
+        assertEquals(0, s.retiredCount)
+    }
+
+    private fun addGroupWithSettingsJson(s: WorkbenchState, vararg tabs: EditorTab) {
+        val group = EditorGroup()
+        tabs.forEach { group.tabs += it }
+        group.activeIndex = 0
+        s.groups.add(group)
+    }
+
+    private fun settingsJsonTab(s: WorkbenchState, dirty: Boolean) =
+        EditorTab(WorkbenchState.SETTINGS_JSON_PATH, s.backend.createModel("{}", "settings.json"), TabKind.SettingsJson).also {
+            it.preview = false
+            it.dirty = dirty
+        }
+
+    @Test
+    fun mergingNeverDropsAnUnsavedModelThatIsNotShared() {
+        val s = stateOn(FakeWorkspaceBackend())
+        val clean = settingsJsonTab(s, dirty = false)
+        val unsaved = settingsJsonTab(s, dirty = true)
+        s.groups[0].tabs += clean
+        addGroupWithSettingsJson(s, unsaved)
+        s.compactWindow = true
+        assertTrue("the copy with unsaved edits is the one kept", s.tabs.any { it === unsaved })
+        assertFalse(s.tabs.any { it === clean })
+        // The dropped copy's document is retired and freed once no view shows it.
+        assertEquals(1, s.retiredCount)
+        s.disposeRetired(null)
+        assertTrue(clean.model!!.isClosed)
+        assertFalse(unsaved.model!!.isClosed)
+    }
+
+    @Test
+    fun mergingAStaleCleanCopyFreesItsModel() {
+        val s = stateOn(FakeWorkspaceBackend())
+        val first = settingsJsonTab(s, dirty = true)
+        val stale = settingsJsonTab(s, dirty = false)
+        s.groups[0].tabs += first
+        addGroupWithSettingsJson(s, stale)
+        s.compactWindow = true
+        assertEquals(1, s.tabs.count { it.kind == TabKind.SettingsJson })
+        assertTrue(s.tabs.any { it === first })
+        s.disposeRetired(null)
+        assertTrue(stale.model!!.isClosed)
+        assertFalse(first.model!!.isClosed)
+    }
+
+    @Test
+    fun mergingTwoUnsavedCopiesKeepsBoth() {
+        val s = stateOn(FakeWorkspaceBackend())
+        val a = settingsJsonTab(s, dirty = true)
+        val b = settingsJsonTab(s, dirty = true)
+        s.groups[0].tabs += a
+        addGroupWithSettingsJson(s, b)
+        s.compactWindow = true
+        assertEquals(listOf(a, b), s.tabs.filter { it.kind == TabKind.SettingsJson })
+        assertEquals(0, s.retiredCount)
+        s.disposeRetired(null)
+        assertFalse(a.model!!.isClosed || b.model!!.isClosed)
+    }
+
+    // 3. focus
+
+    @Test
+    fun theKeyboardFollowsTheFocusedGroupOnlyWhenAnEditorHadIt() {
+        val s = stateOn(FakeWorkspaceBackend())
+        s.splitEditor()
+        s.editorFocused = false
+        s.focusGroup(0)
+        assertFalse("no editor held the keyboard: nothing to hand over", s.editorFocusPending)
+        s.editorFocused = true
+        s.focusGroup(1)
+        assertTrue(s.editorFocusPending)
+        // A group showing no editor (Settings, a preview) has nothing to hand it to.
+        s.disposeRetired(null, s.groups[1])
+        assertFalse(s.editorFocusPending)
+        // The same group again changes nothing.
+        s.focusGroup(1)
+        assertFalse(s.editorFocusPending)
+        // Splitting moves the keyboard to the new group's editor too.
+        val t = stateOn(FakeWorkspaceBackend())
+        t.editorFocused = true
+        t.splitEditor()
+        assertTrue(t.editorFocusPending)
+    }
+
+    // 5. symbols
+
+    private fun symbolState() = WorkbenchState(
+        FakeWorkspaceBackend(
+            initialFiles = mapOf("src/main.rs" to LanguageModeTest.sample("main.rs"), "web/app.ts" to LanguageModeTest.sample("app.ts")),
+            modelFactory = RustEditorModel::create,
+        ),
+        CoroutineScope(Dispatchers.Unconfined),
+        Dispatchers.Unconfined,
+    ).also {
+        it.compactWindow = false
+        it.start("src/main.rs")
+    }
+
+    @Test
+    fun eachGroupReadsTheSymbolsOfItsOwnFile() {
+        val s = symbolState()
+        s.splitEditor()
+        s.openFile("${s.root}/web/app.ts", preview = false)
+        val main = s.groups[0].activeTab!!.model!!
+        val app = s.groups[1].activeTab!!.model!!
+        assertNotSame(main, app)
+        val mainSymbols = s.symbolsFor(main)
+        val appSymbols = s.symbolsFor(app)
+        assertTrue(mainSymbols.any { it.name == "Circle" })
+        assertFalse("the active group's file has other symbols", appSymbols.any { it.name == "Circle" })
+        assertSame("the active file's outline is the active model's", appSymbols, s.activeSymbols())
+        // Both stay cached while each group asks for its own.
+        assertSame(mainSymbols, s.symbolsFor(main))
+        assertSame(appSymbols, s.symbolsFor(app))
+        assertTrue(s.symbolsFor(null).isEmpty())
+    }
+
+    @Test
+    fun aBreadcrumbRevealsInItsOwnGroupAndFocusesIt() {
+        val s = symbolState()
+        s.splitEditor()
+        s.openFile("${s.root}/web/app.ts", preview = false)
+        val left = RecordingEditor()
+        val right = RecordingEditor()
+        s.groups[0].editor = left
+        s.groups[1].editor = right
+        assertEquals(1, s.activeGroupIndex)
+        val circle = s.symbolsFor(s.groups[0].activeTab!!.model).first { it.name == "Circle" }
+        s.revealSymbol(circle, s.groups[0])
+        assertEquals(0, s.activeGroupIndex)
+        assertEquals(listOf(circle.nameStart to circle.nameEnd), left.selects)
+        assertTrue("the other group's editor was not touched", right.selects.isEmpty())
+    }
+
+    // 6. LSP
+
+    @Test
+    fun focusingAnotherGroupDismissesCompletionAndHover() {
+        val s = stateOn(FakeWorkspaceBackend())
+        s.splitEditor()
+        val path = s.groups[1].activeTab!!.path
+        s.lsp.showCompletionForTest(CompletionPopupState(path, 0, 0, "", listOf(LspCompletion("alpha", "fn", "alpha()"))))
+        s.lsp.showHoverForTest(HoverPopupState(path, 0, "docs"))
+        s.focusGroup(0)
+        assertNull(s.lsp.completionPopup)
+        assertNull(s.lsp.hoverPopup)
+    }
+
+    @Test
+    fun acceptingACompletionFindsTheTabInTheOtherGroup() {
+        val s = stateOn(FakeWorkspaceBackend())
+        s.splitEditor()
+        s.openFile("${s.root}/web/app.ts", preview = false) // only in the second group
+        val app = s.activeTab!!
+        s.focusGroup(0)
+        s.lsp.showCompletionForTest(
+            CompletionPopupState(app.path, 0, 0, "", listOf(LspCompletion("const", "keyword", "const "))),
+        )
+        assertTrue(s.lsp.acceptCompletion())
+        assertTrue(app.model!!.text().startsWith("const "))
+        assertTrue(app.dirty)
+    }
+
+    @Test
+    fun closingTheServersStopsTheSyncOfEveryGroupsDocuments() {
+        val models = mutableListOf<SyncRecordingModel>()
+        val backend = FakeWorkspaceBackend(modelFactory = { text, name -> SyncRecordingModel(FakeEditorModel(text, name)).also { models += it } })
+        val s = stateOn(backend)
+        s.splitEditor()
+        s.openFile("${s.root}/web/app.ts", preview = false) // only in the second group
+        s.focusGroup(0)
+        assertEquals(2, models.size)
+        s.lsp.closeAll()
+        assertTrue("the unfocused group's document too", models.all { false in it.syncCalls })
+    }
+
+    // 7. pane width
+
+    @Test
+    fun narrowPanesGetThePhoneDefaultsUnlessTheUserChose() {
+        val s = stateOn(FakeWorkspaceBackend())
+        assertTrue("half of a 700 dp window", s.wordWrapFor(325f))
+        assertFalse(s.minimapFor(325f))
+        assertFalse(s.wordWrapFor(900f))
+        assertTrue(s.minimapFor(900f))
+        assertFalse("unmeasured follows the window class", s.wordWrapFor(0f))
+        s.groups[0].paneWidthDp = 325f
+        assertTrue(s.wordWrap)
+        assertFalse(s.minimapEnabled)
+        val explicit = stateOn(FakeWorkspaceBackend(), """{ "editor.wordWrap": "off", "editor.minimap.enabled": true }""")
+        assertFalse(explicit.wordWrapFor(325f))
+        assertTrue(explicit.minimapFor(325f))
+        val wrapOn = stateOn(FakeWorkspaceBackend(), """{ "editor.wordWrap": "on", "editor.minimap.enabled": false }""")
+        assertTrue(wrapOn.wordWrapFor(900f))
+        assertFalse(wrapOn.minimapFor(900f))
+    }
+
+    // 8. scroll positions
+
+    @Test
+    fun eachGroupKeepsItsOwnScrollPositions() {
+        val s = stateOn(FakeWorkspaceBackend())
+        val main = s.groups[0].activeTab!!.model!!
+        s.splitEditor()
+        assertNotSame(s.groups[0].scrollAnchors, s.groups[1].scrollAnchors)
+        s.groups[0].scrollAnchors[main] = TopAnchor(1, 0, 0f)
+        s.groups[1].scrollAnchors[main] = TopAnchor(40, 0, 0f)
+        assertEquals(1, s.groups[0].scrollAnchors[main]!!.line)
+        s.openFile("${s.root}/web/app.ts", preview = false)
+        val app = s.groups[1].activeTab!!.model!!
+        s.groups[1].scrollAnchors[app] = TopAnchor(7, 0, 0f)
+        s.compactWindow = true
+        assertEquals("the first group's position is kept", 1, s.groups[0].scrollAnchors[main]!!.line)
+        assertEquals("a document only the second group showed keeps its position", 7, s.groups[0].scrollAnchors[app]!!.line)
+    }
+
+    // 9. language mode
+
+    @Test
+    fun changingTheLanguageRedrawsEveryTabOnTheDocument() {
+        val s = stateOn(FakeWorkspaceBackend())
+        s.splitEditor()
+        val left = s.groups[0].activeTab!!
+        val right = s.groups[1].activeTab!!
+        val before = left.revision
+        assertTrue(s.commands.execute(CommandIds.CHANGE_LANGUAGE_MODE))
+        s.paletteItems(emptyList()).first { it.label == "Plain Text" }.run()
+        assertNull(left.model!!.language)
+        assertTrue("the other group's tab is told too", left.revision > before)
+        assertNotNull(right.model)
     }
 }
