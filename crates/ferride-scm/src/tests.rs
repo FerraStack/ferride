@@ -233,6 +233,72 @@ fn unstage_and_discard() {
     assert_eq!(git(&root, &["status", "--porcelain", "-uall"]), "");
 }
 
+/// The confirmation names its files: a file that appears after the list was read is not touched.
+#[test]
+fn discard_touches_only_the_paths_it_is_given() {
+    let (_tmp, repo) = repo_with_commit();
+    let root = repo.root().to_path_buf();
+    write(&root, "a.txt", "changed\n");
+    write(&root, "fresh.txt", "new\n");
+    let confirmed: Vec<String> = repo
+        .status()
+        .unwrap()
+        .changes
+        .iter()
+        .map(|c| c.path.clone())
+        .collect();
+    assert_eq!(confirmed, vec!["a.txt".to_string(), "fresh.txt".to_string()]);
+
+    // Added after the status the confirmation was built from.
+    write(&root, "late.txt", "typed meanwhile\n");
+    write(&root, "late-dir/notes.md", "# keep me\n");
+
+    repo.discard(&confirmed).unwrap();
+
+    assert_eq!(read(&root, "a.txt"), "one\ntwo\nthree\n");
+    assert!(!root.join("fresh.txt").exists());
+    assert_eq!(read(&root, "late.txt"), "typed meanwhile\n");
+    assert_eq!(read(&root, "late-dir/notes.md"), "# keep me\n");
+}
+
+/// A failure midway keeps what was already done and leaves the rest alone; status tells which is which.
+#[test]
+fn discard_stops_at_a_failure_and_keeps_the_earlier_work() {
+    let (_tmp, repo) = repo_with_commit();
+    let root = repo.root().to_path_buf();
+    write(&root, "a.txt", "changed\n");
+    write(&root, "fresh.txt", "new\n");
+    write(&root, "later.txt", "later\n");
+
+    let err = repo
+        .discard(&[
+            "a.txt".into(),
+            "fresh.txt".into(),
+            "../escape.txt".into(),
+            "later.txt".into(),
+        ])
+        .unwrap_err();
+    assert!(err.to_string().contains("escapes the repository"), "{err}");
+
+    assert_eq!(
+        read(&root, "a.txt"),
+        "one\ntwo\nthree\n",
+        "restored before the failure"
+    );
+    assert!(!root.join("fresh.txt").exists(), "deleted before the failure");
+    assert_eq!(
+        read(&root, "later.txt"),
+        "later\n",
+        "after the failure: untouched"
+    );
+    assert_eq!(
+        changes(&repo),
+        vec![(ChangeGroup::WorkingTree, "later.txt".into(), "U")],
+        "the status shows only what is left"
+    );
+    assert_eq!(git(&root, &["status", "--porcelain", "-uall"]), "?? later.txt\n");
+}
+
 #[test]
 fn diffs_on_both_sides() {
     let (_tmp, repo) = repo_with_commit();

@@ -195,12 +195,20 @@ class ScmState(
         }
     }
 
-    /** Runs [work] on the IO dispatcher, then refreshes; errors become messages. */
-    private fun gitOp(work: (ScmRepo) -> Unit) {
+    /**
+     * Runs [work] on the IO dispatcher, then refreshes; errors become messages. A confirmation
+     * built for [origin] does nothing once another repository is open: its paths belong to the
+     * old one.
+     */
+    private fun gitOp(origin: ScmRepo? = null, afterSuccess: () -> Unit = {}, work: (ScmRepo) -> Unit) {
         val r = repo ?: return
+        if (origin != null && origin !== r) {
+            wb.message = "The workspace changed, so nothing was changed in the previous repository."
+            return
+        }
         scope.launch {
             val result = withContext(io) { runCatching { work(r) } }
-            result.onFailure { handleError(it) }
+            result.onFailure { handleError(it) }.onSuccess { afterSuccess() }
             refresh()
         }
     }
@@ -220,12 +228,18 @@ class ScmState(
 
     // ----- resources ---------------------------------------------------------
 
+    /**
+     * The file a change names. Changes are relative to the repository's working tree, which can
+     * be a parent of the workspace folder, so the repository root is the base, not [root].
+     */
+    private fun absolute(r: ScmRepo, repoRelative: String): String = "${r.root.trimEnd('/')}/$repoRelative"
+
     fun open(change: ScmChange) {
         if (change.deleted) {
             wb.message = "${change.path} was deleted"
             return
         }
-        wb.openFile("$root/${change.path}", preview = true)
+        wb.openFile(absolute(repo ?: return, change.path), preview = true)
         if (!wb.sideBarDocked) wb.sideBarVisible = false
     }
 
@@ -236,30 +250,75 @@ class ScmState(
 
     /** "Discard Changes" with VS Code's confirmation (untracked files are deleted). */
     fun discard(change: ScmChange) {
+        val r = repo ?: return
         val name = change.path.substringAfterLast('/')
+        val file = absolute(r, change.path)
         confirm = if (change.letter == "U") {
             Confirm(
                 "Are you sure you want to DELETE $name?",
                 "This is IRREVERSIBLE!\nThis file will be FOREVER LOST if you proceed.",
-                listOf("Delete File" to { gitOp { it.discard(listOf(change.path)) } }),
+                listOf(
+                    "Delete File" to {
+                        gitOp(r, afterSuccess = { wb.pathRemoved(file) }) { it.discard(listOf(change.path)) }
+                    },
+                ),
             )
         } else {
             Confirm(
                 "Are you sure you want to discard changes in $name?",
                 null,
-                listOf("Discard File" to { gitOp { it.discard(listOf(change.path)) } }),
+                // Git rewrote the file: previews of it (open without their editor) read it again.
+                listOf("Discard File" to { gitOp(r, afterSuccess = { wb.filesRestored() }) { it.discard(listOf(change.path)) } }),
             )
         }
     }
 
     fun discardAll() {
-        val n = unstaged.size
+        val r = repo ?: return
+        // The confirmation covers exactly these files: what it names is what it discards, so a
+        // file that shows up in the working tree after this point is never touched.
+        val covered = unstaged.toList()
+        val n = covered.size
         if (n == 0) return
+        val paths = covered.map { it.path }
+        val untracked = covered.filter { it.letter == "U" }.map { it.path }
         confirm = Confirm(
             "Are you sure you want to discard ALL changes in $n ${if (n == 1) "file" else "files"}?",
             "This is IRREVERSIBLE!\nYour current working set will be FOREVER LOST if you proceed.",
-            listOf("Discard All $n ${if (n == 1) "File" else "Files"}" to { gitOp { it.discardAll() } }),
+            listOf("Discard All $n ${if (n == 1) "File" else "Files"}" to { discardExactly(r, paths, untracked) }),
         )
+    }
+
+    /**
+     * Discards [paths] (and only them), then closes what the discard really removed. The run stops at
+     * its first failure, so afterwards the repository's status says which untracked files are gone:
+     * their editors and previews close (unsaved editors stay), the others stay open, and the error is
+     * reported. Tracked files git rewrote are read again by the previews that have no editor.
+     */
+    private fun discardExactly(origin: ScmRepo, paths: List<String>, untracked: List<String>) {
+        val r = repo ?: return
+        if (origin !== r) {
+            wb.message = "The workspace changed, so nothing was changed in the previous repository."
+            return
+        }
+        scope.launch {
+            val (failure, stillThere) = withContext(io) {
+                val failure = runCatching { r.discard(paths) }.exceptionOrNull()
+                // After a failure some files are gone and some are not: ask the repository which.
+                val stillThere: Set<String>? = if (failure == null) {
+                    emptySet()
+                } else {
+                    runCatching { r.status().map { it.path }.toSet() }.getOrNull()
+                }
+                failure to stillThere
+            }
+            // With the status unreadable after a failure nothing is closed: no editor is lost on a guess.
+            untracked.filter { stillThere != null && it !in stillThere }.forEach { wb.pathRemoved(absolute(r, it)) }
+            wb.filesRestored()
+            // Last, so the error is not replaced by the notice about an unsaved editor.
+            failure?.let { handleError(it) }
+            refresh()
+        }
     }
 
     // ----- commit ---------------------------------------------------------------
@@ -382,6 +441,9 @@ class ScmState(
         val r = repo ?: return
         scope.launch {
             val result = withContext(io) { runCatching { r.checkout(name) } }
+            // The branch's files are on disk now: previews that have no editor read them again.
+            // A refused checkout changed nothing, so nothing is re-read.
+            result.onSuccess { wb.filesRestored() }
             result.onFailure { e ->
                 if (e is GitException.WouldOverwrite) {
                     wb.message = "Your local changes would be overwritten by checkout. Commit or discard them first."
@@ -461,7 +523,7 @@ class ScmState(
 
     // ----- sync ----------------------------------------------------------------
 
-    fun pull() = network("Pulling...") { r, cb, c -> r.pull(cb, c) }
+    fun pull() = network("Pulling...", rewritesFiles = true) { r, cb, c -> r.pull(cb, c) }
     fun fetch() = network("Fetching...") { r, cb, c -> r.fetch(cb, c) }
     fun push() = network("Pushing...") { r, cb, c -> r.push(false, false, cb, c) }
     fun publish() = network("Publishing branch...") { r, cb, c -> r.push(true, false, cb, c) }
@@ -469,13 +531,14 @@ class ScmState(
     /** "Sync Changes": pull then push, like VS Code's sync button. */
     fun sync() {
         if (head?.upstream == null) return publish()
-        network("Synchronizing...") { r, cb, c ->
+        network("Synchronizing...", rewritesFiles = true) { r, cb, c ->
             r.pull(cb, c)
             if ((r.head().ahead) > 0) r.push(false, false, cb, c)
         }
     }
 
-    private fun network(title: String, work: (ScmRepo, NetworkCallbacks, CancelSignal) -> Unit) {
+    /** [rewritesFiles]: the operation can change files in the working tree (a pull), even if it fails later. */
+    private fun network(title: String, rewritesFiles: Boolean = false, work: (ScmRepo, NetworkCallbacks, CancelSignal) -> Unit) {
         val r = repo ?: return
         if (operation != null) return
         val cancel = CancelSignal()
@@ -484,6 +547,7 @@ class ScmState(
             val result = withContext(io) { runCatching { work(r, callbacks(title, cancel), cancel) } }
             operation = null
             result.onFailure { handleError(it) }
+            if (rewritesFiles) wb.filesRestored()
             refresh()
             wb.loadDir(root)
         }

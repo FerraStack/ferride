@@ -101,10 +101,49 @@ fun EditorArea(state: WorkbenchState, modifier: Modifier = Modifier) {
                 WelcomePage(state, Modifier.weight(1f))
                 SideEffect { state.disposeRetired(null) }
             }
+            tab.kind == TabKind.MarkdownPreview -> {
+                MarkdownPreview(state, state.previewSourcePath(tab), Modifier.weight(1f))
+                SideEffect { state.disposeRetired(null) }
+            }
             model != null -> {
                 Breadcrumbs(state, tab)
-                CodeEditor(state, tab, model, Modifier.weight(1f))
+                // Open Preview to the Side: the rendered file next to its editor on wide windows.
+                // The editor stays at one call site in every layout, so opening or
+                // closing the preview keeps the same view (and its scroll position).
+                Row(Modifier.weight(1f)) {
+                    CodeEditor(state, tab, model, Modifier.weight(1f).fillMaxHeight())
+                    if (state.sideBarDocked && state.sidePreview == tab.path) {
+                        Box(Modifier.width(1.dp).fillMaxHeight().background(c.panelBorder))
+                        Column(Modifier.weight(1f).fillMaxHeight()) {
+                            SidePreviewHeader(state, tab)
+                            MarkdownPreview(state, tab.path, Modifier.weight(1f))
+                        }
+                    }
+                }
             }
+        }
+    }
+}
+
+/** The docked preview's title: its own name, and a button that closes it. */
+@Composable
+private fun SidePreviewHeader(state: WorkbenchState, source: EditorTab) {
+    val c = LocalWorkbenchColors.current
+    Row(
+        Modifier.fillMaxWidth().height(38.dp).background(c.editorGroupHeaderBackground).padding(start = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CodiconIcon(Codicon.PREVIEW, c.tabActiveForeground)
+        Text(
+            "Preview ${source.name}",
+            color = c.tabActiveForeground,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(start = 6.dp),
+        )
+        BarIcon(Icons.Filled.Close, "Close Preview to the Side", c.tabActiveForeground, size = 38.dp, iconSize = 16.dp) {
+            state.sidePreview = null
         }
     }
 }
@@ -128,7 +167,13 @@ private fun CodeEditor(state: WorkbenchState, tab: EditorTab, model: EditorModel
     val viewRef = remember { arrayOfNulls<CodeEditorView>(1) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         AndroidView(
-            factory = { ctx -> CodeEditorView(ctx).also { viewRef[0] = it } },
+            factory = { ctx ->
+                CodeEditorView(ctx).also {
+                    // Scroll positions live in the workbench, so they outlive this view.
+                    it.anchors = state.scrollAnchors
+                    viewRef[0] = it
+                }
+            },
             modifier = Modifier.fillMaxSize(),
             update = { view ->
                 view.style = style
@@ -222,6 +267,22 @@ private fun TabStrip(state: WorkbenchState) {
             }
         }
         // Editor title actions (VS Code shows these at the right of the tab bar).
+        // Markdown files get VS Code's "Open Preview to the Side" title action.
+        if (tab?.kind == TabKind.File && tab.model?.takeIf { !it.isClosed }?.language == "markdown") {
+            val label = if (state.sideBarDocked && state.sidePreview == tab.path) {
+                "Close Preview to the Side"
+            } else {
+                "Open Preview to the Side"
+            }
+            Box(
+                Modifier.size(38.dp).clickable(role = Role.Button, onClickLabel = label) {
+                    state.commands.execute(CommandIds.MARKDOWN_PREVIEW_SIDE)
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                CodiconIcon(Codicon.OPEN_PREVIEW, c.tabActiveForeground, description = label)
+            }
+        }
         if (tab?.kind == TabKind.Settings) {
             BarIcon(Icons.Outlined.DataObject, "Open Settings (JSON)", c.tabActiveForeground, size = 38.dp, iconSize = 18.dp) {
                 state.commands.execute(CommandIds.OPEN_SETTINGS_JSON)
@@ -250,6 +311,8 @@ private fun EditorTabItem(tab: EditorTab, active: Boolean, onSelect: () -> Unit,
                 Icon(Icons.Outlined.Settings, null, tint = fg, modifier = Modifier.size(16.dp))
             } else if (tab.kind == TabKind.Welcome) {
                 CodiconIcon(Codicon.ROCKET, fg)
+            } else if (tab.kind == TabKind.MarkdownPreview) {
+                CodiconIcon(Codicon.PREVIEW, fg)
             } else {
                 FileIcon(
                     tab.name,
