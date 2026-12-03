@@ -188,8 +188,7 @@ private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: 
         if (files) {
             FileIcon(
                 item.label,
-                background = (if (selected) c.listActiveSelectionBackground.compositeOver(c.quickInputBackground) else c.quickInputBackground)
-                    .compositeOver(c.editorSurface()),
+                background = c.paletteRowSurface(selected, SCRIM_ALPHA),
             )
             Spacer(Modifier.width(6.dp))
         }

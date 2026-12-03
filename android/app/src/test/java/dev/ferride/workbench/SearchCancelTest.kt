@@ -63,6 +63,46 @@ class SearchCancelTest {
         assertTrue(tokens.single().cancelled)
     }
 
+    /** A rejected query (a bad regex) replaces the previous matches instead of showing them under its error. */
+    @Test
+    fun rejectedQueryClearsThePreviousResultAndKeepsItsReason() {
+        val s = WorkbenchState(
+            FakeWorkspaceBackend(onSearch = { q, _ -> require(q != "[") { "Invalid regular expression: unclosed bracket" } }),
+            CoroutineScope(Dispatchers.Unconfined),
+            Dispatchers.Unconfined,
+        )
+        s.searchQuery = "fn"
+        s.runSearch()
+        assertTrue(s.searchResult!!.hits.isNotEmpty())
+        assertEquals(null, s.searchError)
+
+        s.searchRegex = true
+        s.searchQuery = "["
+        s.runSearch()
+        assertEquals("the failed query has no matches of its own", null, s.searchResult)
+        assertEquals("Invalid regular expression: unclosed bracket", s.searchError)
+        assertFalse(s.searching)
+
+        // A later good query clears the error again.
+        s.searchQuery = "fn"
+        s.runSearch()
+        assertEquals(null, s.searchError)
+        assertTrue(s.searchResult!!.hits.isNotEmpty())
+    }
+
+    @Test
+    fun rejectedQueryWithoutAMessageStillShowsAnError() {
+        val s = WorkbenchState(
+            FakeWorkspaceBackend(onSearch = { q, _ -> if (q == "boom") throw IllegalStateException() }),
+            CoroutineScope(Dispatchers.Unconfined),
+            Dispatchers.Unconfined,
+        )
+        s.searchQuery = "boom"
+        s.runSearch()
+        assertEquals("Search failed", s.searchError)
+        assertEquals(null, s.searchResult)
+    }
+
     @Test
     fun tokenListenerNeverRunsAfterClear() {
         val t = SearchToken()

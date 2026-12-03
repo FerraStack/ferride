@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -124,7 +125,11 @@ fun FerrideWorkbench(
                 val showSymbols = state.settings.extraKeys && state.activeModel != null &&
                     widthClass != WidthClass.Expanded && (keyboardUp || !hasHardwareKeyboard)
 
-                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Column(
+                    Modifier.fillMaxSize().safeDrawingPadding()
+                        // A context menu is modal: hide the workbench behind it from accessibility traversal.
+                        .then(if (state.contextMenu != null) Modifier.clearAndSetSemantics {} else Modifier),
+                ) {
                     TitleBar(state, wide = widthClass == WidthClass.Expanded)
                     Row(Modifier.weight(1f).fillMaxWidth()) {
                         if (widthClass != WidthClass.Compact) ActivityBar(state, vertical = true)
@@ -165,7 +170,7 @@ fun FerrideWorkbench(
                 }
 
                 state.contextMenu?.let { menu ->
-                    ContextMenuOverlay(menu) { state.contextMenu = null }
+                    ContextMenuOverlay(menu, onDismiss = { state.contextMenu = null })
                 }
 
                 state.deleteRequest?.let { node ->

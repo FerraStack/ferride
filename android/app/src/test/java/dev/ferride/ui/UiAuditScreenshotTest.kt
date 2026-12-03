@@ -12,6 +12,7 @@ import dev.ferride.theme.DarkModern
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.assertTextEquals
@@ -65,6 +66,7 @@ import dev.ferride.workbench.SideView
 import dev.ferride.workbench.WorkbenchState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -288,6 +290,77 @@ class UiAuditScreenshotTest {
 
     @Test @Config(qualifiers = LANDSCAPE)
     fun emptyEditorLandscapeLight() = emptyLandscape(dark = false)
+
+    // ----- Search: a rejected regex after a successful query, and a query still running ----------
+
+    private val searchSummaryNode = SemanticsMatcher("is a search summary") { node ->
+        node.config.getOrNull(SemanticsProperties.Text)?.any { Regex("""\d+ results? in \d+ files?""").containsMatchIn(it.text) } == true
+    }
+
+    private fun searchRejected(dark: Boolean) {
+        val backend = FakeWorkspaceBackend(onSearch = { q, _ -> require(q != "[") { "Invalid regular expression: unclosed bracket" } })
+        val state = show(dark, backend = backend) {
+            it.showView(SideView.Search)
+            it.searchQuery = "fn"
+            it.runSearch()
+        }
+        compose.onNode(searchSummaryNode).assertIsDisplayed()
+        compose.runOnIdle {
+            state.searchRegex = true
+            state.searchQuery = "["
+            state.runSearch()
+        }
+        compose.waitForIdle()
+        text("Invalid regular expression: unclosed bracket").assertWholeText()
+        compose.onAllNodes(searchSummaryNode).assertCountEquals(0)
+        compose.onAllNodes(hasText("fn", substring = true) and hasClickAction()).assertCountEquals(0)
+        capture("ui_search_regex_error", dark)
+    }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun searchRejectedRegexLight() = searchRejected(dark = false)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun searchRejectedRegexDark() = searchRejected(dark = true)
+
+    private fun searchPending(dark: Boolean) {
+        val release = java.util.concurrent.CountDownLatch(1)
+        val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val state = WorkbenchState(
+            FakeWorkspaceBackend(onSearch = { q, _ -> if (q == "slow") release.await(10, java.util.concurrent.TimeUnit.SECONDS) }),
+            CoroutineScope(Dispatchers.Unconfined),
+            pool.asCoroutineDispatcher(),
+            settingsStore = InMemorySettingsStore(null),
+        )
+        state.systemDark = dark
+        state.start("src/main.rs")
+        state.showView(SideView.Search)
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        try {
+            state.searchQuery = "fn"
+            state.runSearch()
+            compose.waitUntil(5000) { state.searchResult != null }
+            compose.onNode(searchSummaryNode).assertIsDisplayed()
+            compose.runOnIdle {
+                state.searchQuery = "slow"
+                state.runSearch()
+            }
+            compose.waitForIdle()
+            assertTrue(state.searching)
+            text("Searching…").assertWholeText()
+            compose.onAllNodes(searchSummaryNode).assertCountEquals(0)
+            capture("ui_search_pending", dark)
+        } finally {
+            release.countDown()
+            pool.shutdown()
+        }
+    }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun searchPendingLight() = searchPending(dark = false)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun searchPendingDark() = searchPending(dark = true)
 
     private fun explorerBadges(dark: Boolean) {
         show(dark) {
@@ -515,7 +588,7 @@ class UiAuditScreenshotTest {
         replace.assertTextEquals("x")
         assertTrue("the replace field keeps room to type", replace.fetchSemanticsNode().boundsInRoot.width >= 120 * density)
 
-        for (label in listOf("Toggle Replace", "Previous Match", "Next Match", "Close")) {
+        for (label in listOf("Toggle Replace", "Previous Match", "Next Match", "Close Find")) {
             reachable(label, compose.onNodeWithContentDescription(label))
         }
         for (glyph in listOf("Aa", "ab", ".*", "Replace", "All")) {
@@ -529,8 +602,12 @@ class UiAuditScreenshotTest {
         val before = hits()
         compose.onNode(hasText("Replace") and hasClickAction()).performClick()
         compose.runOnIdle { assertEquals("Replace edits the current match", before - 1, hits()) }
-        compose.onNodeWithContentDescription("Close").performClick()
-        compose.runOnIdle { assertFalse(state.find.visible) }
+        val tabsBefore = state.tabs.size
+        compose.onNodeWithContentDescription("Close Find").performClick()
+        compose.runOnIdle {
+            assertFalse(state.find.visible)
+            assertEquals("closing Find leaves the editor tab open", tabsBefore, state.tabs.size)
+        }
     }
 
     @Test @Config(qualifiers = DIALOG_PHONE)

@@ -14,7 +14,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
@@ -401,9 +403,14 @@ private fun SearchView(state: WorkbenchState) {
             Toggle(".*", "Use Regular Expression", state.searchRegex) { state.searchRegex = it; state.runSearch() }
         }
         Spacer(Modifier.height(6.dp))
-        state.searchError?.let { Text(it, color = c.errorForeground, fontSize = 12.sp) }
+        // One state at a time: a running search hides the previous query's matches, and an error shows no matches.
+        val error = state.searchError
         val result = state.searchResult
-        if (result != null) {
+        if (state.searching) {
+            Text("Searching…", color = c.descriptionForeground, fontSize = 12.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        } else if (error != null) {
+            Text(error, color = c.errorForeground, fontSize = 12.sp)
+        } else if (result != null) {
             val files = result.hits.groupBy { it.relPath }
             Text(
                 searchSummary(result.hits.size, files.size, result.truncated),
@@ -502,7 +509,7 @@ private fun LanguagesView(state: WorkbenchState) {
                     Modifier.size(36.dp).background(c.inputBackground, RoundedCornerShape(4.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    FileIcon(lang.iconFile, background = c.sideBarSurface())
+                    FileIcon(lang.iconFile, background = c.inputBackground.compositeOver(c.sideBarSurface()))
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {

@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -251,7 +252,7 @@ private fun EditorTabItem(tab: EditorTab, active: Boolean, onSelect: () -> Unit,
                 FileIcon(
                     tab.name,
                     background = (if (active) c.tabActiveBackground else c.tabInactiveBackground)
-                        .compositeOver(c.editorGroupHeaderBackground.compositeOver(c.editorSurface())),
+                        .compositeOver(c.editorGroupHeaderBackground.compositeOver(c.editorContentSurface())),
                 )
             }
             Spacer(Modifier.width(4.dp))
@@ -308,7 +309,7 @@ private fun Breadcrumbs(state: WorkbenchState, tab: EditorTab) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         parts.forEachIndexed { i, p ->
-            if (i == parts.lastIndex) FileIcon(p, background = c.editorSurface())
+            if (i == parts.lastIndex) FileIcon(p, background = c.editorContentSurface())
             Text(p, color = c.breadcrumbForeground, fontSize = 12.sp, maxLines = 1, softWrap = false)
             if (i < parts.lastIndex || chain.isNotEmpty()) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.breadcrumbForeground, modifier = Modifier.size(14.dp))
@@ -340,7 +341,7 @@ private fun Welcome(state: WorkbenchState, modifier: Modifier) {
         verticalArrangement = Arrangement.Center,
     ) {
         Text("Ferride", color = c.editorForeground, fontSize = 34.sp, fontWeight = FontWeight.Light)
-        Text("Editing evolved, in your pocket", color = c.descriptionForeground, fontSize = 16.sp)
+        Text("A code editor for your phone", color = c.descriptionForeground, fontSize = 16.sp)
         Spacer(Modifier.height(28.dp))
         Text("Start", color = c.editorForeground, fontSize = 17.sp)
         Spacer(Modifier.height(8.dp))
@@ -420,12 +421,7 @@ private fun CompletionPopup(
                     fontSize = 12.sp,
                     modifier = Modifier.weight(1f),
                 )
-                Icon(
-                    Icons.Default.Close,
-                    "Dismiss suggestions",
-                    tint = c.descriptionForeground,
-                    modifier = Modifier.clickable(role = Role.Button, onClick = onDismiss).padding(9.dp).size(14.dp),
-                )
+                PopupCloseButton("Dismiss suggestions", c.descriptionForeground, iconSize = 14.dp, onDismiss = onDismiss)
             }
         } else {
             LazyColumn(state = listState, modifier = Modifier.fillMaxWidth()) {
@@ -513,12 +509,18 @@ private fun HoverCard(
                 modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
             )
             Spacer(Modifier.width(8.dp))
-            Icon(
-                Icons.Default.Close,
-                "Dismiss hover",
-                tint = c.descriptionForeground,
-                modifier = Modifier.clickable(role = Role.Button, onClick = onDismiss).padding(8.dp).size(16.dp),
-            )
+            PopupCloseButton("Dismiss hover", c.descriptionForeground, iconSize = 16.dp, onDismiss = onDismiss)
         }
+    }
+}
+
+/** The completion and hover popups' close control: a 32 dp button around a small icon, named for screen readers. */
+@Composable
+internal fun PopupCloseButton(description: String, tint: Color, iconSize: Dp, onDismiss: () -> Unit) {
+    Box(
+        Modifier.size(32.dp).clickable(role = Role.Button, onClick = onDismiss),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Default.Close, description, tint = tint, modifier = Modifier.size(iconSize))
     }
 }

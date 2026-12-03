@@ -1178,7 +1178,11 @@ class WorkbenchState(
             r.onSuccess {
                 searchResult = it
                 searchError = null
-            }.onFailure { searchError = it.message }
+            }.onFailure {
+                // A rejected query (a bad regex) must not leave the previous query's matches under its error.
+                searchResult = null
+                searchError = it.message ?: "Search failed"
+            }
         }
     }
 
@@ -1344,6 +1348,11 @@ class WorkbenchState(
 
     /** Global keybinding dispatch for hardware keyboards. */
     fun onKeyEvent(event: KeyEvent): Boolean {
+        // The context menu is modal: Escape closes it, and no other chord reaches the workbench behind it.
+        if (contextMenu != null) {
+            if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && event.action == KeyEvent.ACTION_DOWN) contextMenu = null
+            return true
+        }
         if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && event.action == KeyEvent.ACTION_DOWN &&
             (paletteOpen || lsp.hoverPopup != null || lsp.completionPopup != null || find.visible || (sideBarVisible && !sideBarDocked))
         ) {

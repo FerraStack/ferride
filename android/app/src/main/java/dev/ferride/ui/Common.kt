@@ -81,12 +81,24 @@ internal fun WorkbenchColors.sideBarSurface(): Color = sideBarBackground.composi
 
 internal fun WorkbenchColors.editorSurface(): Color = editorBackground.compositeOver(chromeSurface())
 
-/** Keep the file-type hue when it meets 3:1 on this (already composited) surface; otherwise move it toward black or white. */
+/** Tabs and breadcrumbs sit in the editor area, which paints the editor background a second time over [editorSurface]. */
+internal fun WorkbenchColors.editorContentSurface(): Color = editorBackground.compositeOver(editorSurface())
+
+/** The quick input (command palette) panel over the dimmed workbench: scrim, then the panel, then each unselected row's own coat. */
+internal fun WorkbenchColors.paletteRowSurface(selected: Boolean, scrimAlpha: Float): Color {
+    val panel = quickInputBackground.compositeOver(Color.Black.copy(alpha = scrimAlpha).compositeOver(editorSurface()))
+    return (if (selected) listActiveSelectionBackground else quickInputBackground).compositeOver(panel)
+}
+
+/** Small (9 sp) badge lettering is not large text: it needs the WCAG AA ratio for body text. */
+internal const val BADGE_MIN_CONTRAST = 4.5f
+
+/** Keep the file-type hue when it meets [BADGE_MIN_CONTRAST] on this (already composited) surface; otherwise move it toward black or white. */
 internal fun badgeColorOn(color: Color, background: Color): Color {
     val surface = background.compositeOver(Color.Black).luminance() + 0.05f
     fun passes(candidate: Color): Boolean {
         val ink = candidate.luminance() + 0.05f
-        return maxOf(ink, surface) / minOf(ink, surface) >= 3f
+        return maxOf(ink, surface) / minOf(ink, surface) >= BADGE_MIN_CONTRAST
     }
     if (passes(color)) return color
     val endpoint = if (surface / 0.05f >= 1.05f / surface) Color.Black else Color.White

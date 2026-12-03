@@ -2,16 +2,31 @@ package dev.ferride.ui
 
 import android.content.res.Configuration
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -26,6 +41,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -36,9 +52,12 @@ import dev.ferride.scm.FakeScmProvider
 import dev.ferride.scm.FakeScmRepo
 import dev.ferride.scm.ScmOperation
 import dev.ferride.theme.DarkModern
+import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.theme.LightModern
 import dev.ferride.theme.VsCodeTheme
 import dev.ferride.workbench.FakeWorkspaceBackend
+import dev.ferride.workbench.ContextMenuItem
+import dev.ferride.workbench.ContextMenuRequest
 import dev.ferride.workbench.PanelTab
 import dev.ferride.workbench.RecentFolder
 import dev.ferride.workbench.SideView
@@ -255,7 +274,7 @@ class UiAuditTest {
         for (name in badgeNames) {
             val (_, raw) = fileBadge(name)
             val ratio = contrast(badgeColorOn(raw, surface), surface)
-            assertTrue("${theme.name} selected=$selected $name contrast $ratio", ratio >= 3f)
+            assertTrue("${theme.name} selected=$selected $name contrast $ratio", ratio >= BADGE_MIN_CONTRAST)
         }
     }
 
@@ -294,6 +313,235 @@ class UiAuditTest {
             explorerRowSurface(whiteChrome, selected = true),
         )
     }
+
+    private fun assertReadableOn(label: String, theme: dev.ferride.theme.WorkbenchColors, surface: Color) {
+        assertEquals("$label surface is opaque", 1f, surface.alpha, 0f)
+        for (name in badgeNames) {
+            val ratio = contrast(badgeColorOn(fileBadge(name).second, surface), surface)
+            assertTrue("${theme.name} $label $name contrast $ratio", ratio >= BADGE_MIN_CONTRAST)
+        }
+    }
+
+    private val translucentChrome = LightModern.copy(
+        name = "Translucent Editor",
+        activityBarBackground = Color(0xFF202020),
+        editorBackground = Color(0x66FFFFFF),
+        editorGroupHeaderBackground = Color(0x33FFFFFF),
+        tabActiveBackground = Color(0x4DFFFFFF),
+        tabInactiveBackground = Color(0x33000000),
+        quickInputBackground = Color(0xB3303030),
+        listActiveSelectionBackground = Color(0x660078D4),
+    )
+
+    /** 9 sp lettering needs 4.5:1: the built-in light Python blue was 3.45:1 and passed the old 3:1 floor. */
+    @Test
+    fun badgeInkNeedsBodyTextContrastNotTheLargeTextFloor() {
+        val py = fileBadge("a.py").second
+        val lightRow = explorerRowSurface(LightModern, selected = false)
+        assertTrue("raw Python blue sits between the two floors: ${contrast(py, lightRow)}", contrast(py, lightRow) in 3f..4.5f)
+        assertTrue(badgeColorOn(py, lightRow) != py)
+        assertTrue(contrast(badgeColorOn(py, lightRow), lightRow) >= BADGE_MIN_CONTRAST)
+    }
+
+    /** The Languages badge sits in a 36 dp box painted with the input background, not on the bare side bar. */
+    @Test
+    fun languagesBadgeIsMeasuredOnTheInputBackgroundItIsPaintedOn() {
+        for (theme in listOf(DarkModern, LightModern, translucentChrome)) {
+            val painted = theme.inputBackground.compositeOver(theme.sideBarSurface())
+            assertReadableOn("Languages box", theme, painted)
+        }
+        // Dark Modern: TypeScript blue clears 3:1 on the bare side bar but not on the real input background.
+        val ts = fileBadge("a.ts").second
+        val painted = DarkModern.inputBackground.compositeOver(DarkModern.sideBarSurface())
+        assertTrue(painted != DarkModern.sideBarSurface())
+        assertTrue(badgeColorOn(ts, painted) != ts)
+    }
+
+    /** Tabs and breadcrumbs sit under two editor-background coats; the palette's rows under scrim + panel + row coat. */
+    @Test
+    fun badgesAreMeasuredOnTheTabBreadcrumbAndPaletteStacks() {
+        for (theme in listOf(DarkModern, LightModern, translucentChrome)) {
+            assertReadableOn("breadcrumb", theme, theme.editorContentSurface())
+            for (tabBg in listOf(theme.tabActiveBackground, theme.tabInactiveBackground)) {
+                assertReadableOn("tab", theme, tabBg.compositeOver(theme.editorGroupHeaderBackground.compositeOver(theme.editorContentSurface())))
+            }
+            for (selected in listOf(false, true)) assertReadableOn("palette selected=$selected", theme, theme.paletteRowSurface(selected, SCRIM_ALPHA))
+        }
+        // The second editor coat really changes a translucent theme's surface.
+        assertTrue(translucentChrome.editorContentSurface() != translucentChrome.editorSurface())
+        // And the palette's unselected row carries its own quick input coat on top of the panel's.
+        val once = translucentChrome.quickInputBackground.compositeOver(
+            Color.Black.copy(alpha = SCRIM_ALPHA).compositeOver(translucentChrome.editorSurface()),
+        )
+        assertTrue(translucentChrome.paletteRowSurface(false, SCRIM_ALPHA) != once)
+    }
+
+    // ----- UI-019/021/023/025: Search toggles, toast announcement, popup close targets, Languages actions --
+
+    @Test
+    fun messageToastIsAPoliteLiveRegion() {
+        val state = workbench()
+        state.start("src/main.rs")
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.runOnIdle { state.message = "Couldn't open the folder" }
+        compose.waitForIdle()
+        compose.onNode(hasText("Couldn't open the folder")).assertIsDisplayed()
+        compose.onNode(
+            hasText("Couldn't open the folder") and SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+        ).assertExists()
+    }
+
+    @Test
+    fun popupCloseControlsAreNamedButtonsWithA32dpTarget() {
+        var dismissed = 0
+        compose.setContent {
+            androidx.compose.foundation.layout.Column {
+                PopupCloseButton("Dismiss hover", Color.Gray, iconSize = 16.dp) { dismissed += 1 }
+                PopupCloseButton("Dismiss suggestions", Color.Gray, iconSize = 14.dp) { dismissed += 10 }
+            }
+        }
+        val density = compose.activity.resources.displayMetrics.density
+        for (name in listOf("Dismiss hover", "Dismiss suggestions")) {
+            val node = compose.onNode(hasContentDescription(name) and hasRole(Role.Button))
+            node.assertHasClickAction()
+            val bounds = node.fetchSemanticsNode().boundsInRoot
+            assertTrue("$name is ${bounds.width / density} x ${bounds.height / density} dp", bounds.width >= 32 * density - 1 && bounds.height >= 32 * density - 1)
+            node.performClick()
+        }
+        assertEquals(11, dismissed)
+    }
+
+    @Test
+    fun searchTogglesAreSwitchesWithAStateAndAFullSizeTarget() {
+        val state = workbench()
+        state.start("src/main.rs")
+        state.showView(SideView.Search)
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        for (name in listOf("Match Case", "Match Whole Word", "Use Regular Expression")) {
+            val toggle = compose.onNode(hasContentDescription(name) and hasRole(Role.Switch))
+            toggle.assertHasClickAction()
+            toggle.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Off"))
+            val bounds = toggle.fetchSemanticsNode().boundsInRoot
+            val density = compose.activity.resources.displayMetrics.density
+            assertTrue("$name target ${bounds.width / density} dp", bounds.width >= 28 * density - 1)
+        }
+        compose.onNode(hasContentDescription("Use Regular Expression")).performClick()
+        compose.waitForIdle()
+        compose.onNode(hasContentDescription("Use Regular Expression")).assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On"),
+        )
+        compose.runOnIdle { assertTrue(state.searchRegex) }
+    }
+
+    @Test
+    fun languageServerActionsAreButtonsWhenFerruxIsReady() {
+        val backend = FakeWorkspaceBackend(ferruxProvider = { dev.ferride.workbench.FerruxStatus.Ready("Ferrux (API v1)") })
+        val state = WorkbenchState(backend, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+        state.start("src/main.rs")
+        state.showView(SideView.Languages)
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.waitForIdle()
+        val start = compose.onAllNodes(hasText("Start") and hasRole(Role.Button))
+        assertTrue("a stopped language server offers a Start button", start.fetchSemanticsNodes().isNotEmpty())
+        start[0].assertHasClickAction()
+    }
+
+    // ----- UI-026: the Explorer context menu is modal for the keyboard --------------------------
+
+    private fun showMenu(items: List<ContextMenuItem>, onDismiss: () -> Unit) {
+        compose.setContent {
+            CompositionLocalProvider(LocalWorkbenchColors provides DarkModern) {
+                Box(Modifier.fillMaxSize()) {
+                    ContextMenuOverlay(ContextMenuRequest(300f, 80f, items), onDismiss = onDismiss)
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun menuRow(label: String) = compose.onNode(hasText(label) and hasRole(Role.Button))
+
+    @Test
+    fun contextMenuTakesFocusAndTabCyclesThroughItsEnabledRowsOnly() {
+        var dismissed = 0
+        showMenu(
+            listOf(
+                ContextMenuItem("New File…") {},
+                ContextMenuItem("Rename…", enabled = false) {},
+                ContextMenuItem("Delete") {},
+            ),
+        ) { dismissed++ }
+        menuRow("New File…").assertIsFocused()
+
+        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+        menuRow("Delete").assertIsFocused()
+        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+        menuRow("New File…").assertIsFocused()
+        compose.onRoot().performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) } }
+        menuRow("Delete").assertIsFocused()
+        compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+        menuRow("New File…").assertIsFocused()
+        assertEquals("traversal never closes the menu", 0, dismissed)
+
+        compose.onRoot().performKeyInput { pressKey(Key.Escape) }
+        compose.runOnIdle { assertEquals(1, dismissed) }
+    }
+
+    @Test
+    fun contextMenuOutsideTapAndRowActivationDismissIt() {
+        val picked = mutableListOf<String>()
+        var dismissed = 0
+        showMenu(listOf(ContextMenuItem("Copy Path") { picked += "Copy Path" })) { dismissed++ }
+        compose.onRoot().performTouchInput { click(Offset(4f, 4f)) }
+        compose.runOnIdle { assertEquals("a tap outside the menu closes it", 1, dismissed) }
+        assertTrue(picked.isEmpty())
+
+        menuRow("Copy Path").performClick()
+        compose.runOnIdle {
+            assertEquals(2, dismissed)
+            assertEquals(listOf("Copy Path"), picked)
+        }
+    }
+
+    // ----- UI-028: Find/Replace keep focus when the window crosses the wide breakpoint (rotation) -----
+
+    private fun findKeepsFocusAcrossTheBreakpoint(field: String) {
+        val state = workbench()
+        state.start("src/main.rs")
+        state.find.replaceVisible = true
+        var width by mutableStateOf(360.dp)
+        compose.setContent {
+            CompositionLocalProvider(LocalWorkbenchColors provides DarkModern) { FindWidget(state, 0, width) }
+        }
+        compose.waitForIdle()
+        val input = compose.onNodeWithContentDescription(field)
+        input.performClick()
+        input.performTextInput("ab")
+        input.assertIsFocused()
+
+        // Portrait -> landscape: the compact layout is replaced by the wide one.
+        compose.runOnIdle { width = 640.dp }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(field).assertIsFocused()
+        compose.onNodeWithContentDescription(field).performTextInput("c")
+        compose.onNodeWithContentDescription(field).assertTextEquals("abc")
+
+        // And back.
+        compose.runOnIdle { width = 360.dp }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(field).assertIsFocused()
+        compose.onNodeWithContentDescription(field).performTextInput("d")
+        compose.onNodeWithContentDescription(field).assertTextEquals("abcd")
+        compose.runOnIdle {
+            assertEquals("abcd", if (field == "Find") state.find.query else state.find.replacement)
+        }
+    }
+
+    @Test
+    fun findFieldKeepsFocusAndTypingAcrossTheWideBreakpoint() = findKeepsFocusAcrossTheBreakpoint("Find")
+
+    @Test
+    fun replaceFieldKeepsFocusAndTypingAcrossTheWideBreakpoint() = findKeepsFocusAcrossTheBreakpoint("Replace")
 
     @Test
     fun settingsCheckboxExposesRoleAndTogglesViaSemantics() {

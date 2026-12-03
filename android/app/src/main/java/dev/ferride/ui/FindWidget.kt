@@ -28,15 +28,27 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -56,6 +68,23 @@ fun FindWidget(state: WorkbenchState, matchCount: Int, maxWidth: Dp, modifier: M
     // The caller keeps 14 dp to the editor's right edge. On a narrow window (or at a large font, where the
     // single row would not fit either) the controls move under the field and wrap instead of squeezing it.
     val compact = maxWidth - 14.dp < FIND_WIDE_MIN_WIDTH || LocalDensity.current.fontScale > 1.15f
+    // The compact and wide layouts compose their own text fields, so what makes a field "the same one"
+    // (selection, focus, the IME) lives here, above the branch, and is restored when the branch switches.
+    val findSession = remember { FieldSession() }
+    val replaceSession = remember { FieldSession() }
+    var focused by remember { mutableStateOf<FieldSession?>(null) }
+    val compactNow by rememberUpdatedState(compact)
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun track(session: FieldSession, branchCompact: Boolean): (Boolean) -> Unit = { gained ->
+        // A field leaving composition because the layout switched also reports a lost focus; that one is not the user's choice.
+        if (gained) focused = session else if (focused === session && branchCompact == compactNow) focused = null
+    }
+    LaunchedEffect(compact) {
+        focused?.let {
+            runCatching { it.requester.requestFocus() }
+            keyboard?.show()
+        }
+    }
     Row(
         modifier
             .widthIn(max = minOf(440.dp, maxWidth - 12.dp))
@@ -74,7 +103,7 @@ fun FindWidget(state: WorkbenchState, matchCount: Int, maxWidth: Dp, modifier: M
         ) { f.replaceVisible = !f.replaceVisible }
         if (compact) {
             Column(Modifier.weight(1f)) {
-                FindField(f.query, "Find", Modifier.fillMaxWidth(), onSearch = { state.findNext() }, fill = true) {
+                FindField(f.query, "Find", findSession, track(findSession, true), Modifier.fillMaxWidth(), onSearch = { state.findNext() }, fill = true) {
                     f.query = it
                     f.current = -1
                 }
@@ -85,7 +114,7 @@ fun FindWidget(state: WorkbenchState, matchCount: Int, maxWidth: Dp, modifier: M
                 ) { FindControls(state, matchCount) }
                 if (f.replaceVisible) {
                     Spacer(Modifier.height(4.dp))
-                    FindField(f.replacement, "Replace", Modifier.fillMaxWidth(), onSearch = { state.replaceCurrent() }, fill = true) {
+                    FindField(f.replacement, "Replace", replaceSession, track(replaceSession, true), Modifier.fillMaxWidth(), onSearch = { state.replaceCurrent() }, fill = true) {
                         f.replacement = it
                     }
                     FlowRow(
@@ -104,6 +133,8 @@ fun FindWidget(state: WorkbenchState, matchCount: Int, maxWidth: Dp, modifier: M
                     FindField(
                         f.query,
                         "Find",
+                        findSession,
+                        track(findSession, false),
                         Modifier.weight(1f, fill = false).widthIn(min = 120.dp, max = 220.dp),
                         onSearch = { state.findNext() },
                     ) {
@@ -118,6 +149,8 @@ fun FindWidget(state: WorkbenchState, matchCount: Int, maxWidth: Dp, modifier: M
                         FindField(
                             f.replacement,
                             "Replace",
+                            replaceSession,
+                            track(replaceSession, false),
                             Modifier.weight(1f, fill = false).widthIn(min = 120.dp, max = 220.dp),
                             onSearch = { state.replaceCurrent() },
                         ) {
@@ -159,7 +192,7 @@ private fun FindControls(state: WorkbenchState, matchCount: Int) {
     BarIcon(Icons.Default.ArrowDownward, "Next Match", c.inputForeground, size = 28.dp, iconSize = 16.dp) {
         state.findNext()
     }
-    BarIcon(Icons.Default.Close, "Close", c.inputForeground, size = 28.dp, iconSize = 16.dp) { state.closeFind() }
+    BarIcon(Icons.Default.Close, "Close Find", c.inputForeground, size = 28.dp, iconSize = 16.dp) { state.closeFind() }
 }
 
 /** The caller sizes the field's width; it grows in height with a larger font instead of clipping its text. */
@@ -167,6 +200,8 @@ private fun FindControls(state: WorkbenchState, matchCount: Int) {
 private fun FindField(
     value: String,
     placeholder: String,
+    session: FieldSession,
+    onFocus: (Boolean) -> Unit,
     modifier: Modifier,
     onSearch: () -> Unit,
     fill: Boolean = false,
@@ -181,9 +216,14 @@ private fun FindField(
         contentAlignment = Alignment.CenterStart,
     ) {
         if (value.isEmpty()) Text(placeholder, color = c.descriptionForeground, fontSize = 13.sp)
+        // Selection lives in the session; an outside change to the text (Ctrl+F seeding, Replace) wins.
+        val shown = if (session.value.text == value) session.value else TextFieldValue(value, TextRange(value.length))
         BasicTextField(
-            value = value,
-            onValueChange = onChange,
+            value = shown,
+            onValueChange = {
+                session.value = it
+                if (it.text != value) onChange(it.text)
+            },
             singleLine = true,
             textStyle = TextStyle(color = c.inputForeground, fontSize = 13.sp),
             cursorBrush = SolidColor(c.editorCursor),
@@ -191,9 +231,18 @@ private fun FindField(
             // The keyboard's action key does what Enter does in VS Code (next match / replace);
             // it used to do nothing.
             keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-            modifier = (if (fill) Modifier.fillMaxWidth() else Modifier).semantics { contentDescription = placeholder },
+            modifier = (if (fill) Modifier.fillMaxWidth() else Modifier)
+                .semantics { contentDescription = placeholder }
+                .focusRequester(session.requester)
+                .onFocusChanged { onFocus(it.isFocused) },
         )
     }
+}
+
+/** A Find or Replace field's selection and focus handle, kept while the layout around it changes. */
+private class FieldSession {
+    var value by mutableStateOf(TextFieldValue())
+    val requester = FocusRequester()
 }
 
 @Composable

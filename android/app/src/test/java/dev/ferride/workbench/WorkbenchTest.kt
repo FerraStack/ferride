@@ -2,6 +2,7 @@ package dev.ferride.workbench
 
 import android.view.KeyEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.ferride.core.FileNode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -38,6 +39,33 @@ class WorkbenchTest {
         // Editor commands are disabled without an editor.
         assertFalse(s.onKeyEvent(key(KeyEvent.KEYCODE_S, KeyEvent.META_CTRL_ON)))
         assertEquals("Ctrl+Shift+P", s.commands.get(CommandIds.SHOW_COMMANDS)?.keybinding?.label)
+    }
+
+    /** An Explorer context menu is modal: chords stop at it, Escape closes it, and the editor tab behind it stays open. */
+    @Test
+    fun contextMenuSwallowsChordsAndEscapeClosesIt() {
+        val s = state()
+        s.start("src/main.rs")
+        val tabs = s.tabs.size
+        assertTrue(tabs > 0)
+        val folder = FileNode(s.backend.name, s.backend.root, "", true, false)
+        s.openExplorerMenu(folder, 40f, 40f)
+        assertNotNull(s.contextMenu)
+
+        // Ctrl+W would close the clean tab behind the menu; Ctrl+B / Ctrl+P would toggle the side bar and open the palette.
+        assertTrue(s.onKeyEvent(key(KeyEvent.KEYCODE_W, KeyEvent.META_CTRL_ON)))
+        assertTrue(s.onKeyEvent(key(KeyEvent.KEYCODE_P, KeyEvent.META_CTRL_ON)))
+        assertEquals("the tab behind the menu is still open", tabs, s.tabs.size)
+        assertFalse(s.paletteOpen)
+        assertNotNull("other chords leave the menu open", s.contextMenu)
+
+        assertTrue(s.onKeyEvent(key(KeyEvent.KEYCODE_ESCAPE, 0)))
+        assertNull(s.contextMenu)
+        assertEquals(tabs, s.tabs.size)
+
+        // Without a menu the same chord works again.
+        assertTrue(s.onKeyEvent(key(KeyEvent.KEYCODE_W, KeyEvent.META_CTRL_ON)))
+        assertEquals(tabs - 1, s.tabs.size)
     }
 
     @Test
