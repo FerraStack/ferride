@@ -22,6 +22,12 @@ class SnippetStore(
 ) {
     private val cache = HashMap<String, List<Snippet>>()
 
+    /**
+     * One lock per language: two imports of the same language publish one after the other (the file, its
+     * backup and the reload are one step), while imports of different languages don't wait for each other.
+     */
+    private val publishLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
     fun forLanguage(language: String): List<Snippet> = synchronized(cache) {
         cache.getOrPut(language) {
             val shared = when (language) {
@@ -38,12 +44,15 @@ class SnippetStore(
      * picker and the completion popup offer them at once. Returns how many snippets it holds. The whole
      * file is checked first ([Snippets.parseStrict]): a file that isn't made of snippets (an unrelated
      * JSON file, a body that isn't text, no entries) throws and changes nothing, so the snippets that
-     * work are never replaced by a wrong file.
+     * work are never replaced by a wrong file. The check runs outside the lock (it is the slow part);
+     * the publication (backup, write, reload) of one language runs one import at a time.
      */
     fun install(language: String, json: String): Int {
         val count = Snippets.parseStrict(json).size
-        writeUser(language, json)
-        reload()
+        synchronized(publishLocks.computeIfAbsent(language) { Any() }) {
+            writeUser(language, json)
+            reload()
+        }
         return count
     }
 
@@ -58,15 +67,24 @@ class SnippetStore(
 
 /**
  * Keeps the user's snippet files in [dir] as `<language>.json`. A file it replaces stays beside it as
- * `<language>.json.bak`; the new text is written to a temporary file first and renamed into place.
+ * `<language>.json.bak`; the new text is written to a temporary file of its own ([createTemp]: a name no
+ * other import uses, so two writers never share one) and renamed into place. The caller serializes the
+ * writers of one language ([SnippetStore.install]); a temporary file left by a failure is removed.
  */
-fun userSnippetWriter(dir: File): (language: String, text: String) -> Unit = { language, text ->
+fun userSnippetWriter(
+    dir: File,
+    createTemp: (dir: File, language: String) -> File = { d, language -> File.createTempFile(".install-$language-", ".tmp", d) },
+): (language: String, text: String) -> Unit = { language, text ->
     dir.mkdirs()
     val target = File(dir, "$language.json")
     if (target.isFile) target.copyTo(File(dir, "$language.json.bak"), overwrite = true)
-    val tmp = File(dir, "$language.json.tmp")
-    tmp.writeText(text)
-    if (!tmp.renameTo(target)) error("couldn't replace $language.json")
+    val tmp = createTemp(dir, language)
+    try {
+        tmp.writeText(text)
+        if (!tmp.renameTo(target)) error("couldn't replace $language.json")
+    } finally {
+        tmp.delete() // gone after a rename; the leftover of a failure otherwise
+    }
 }
 
 /**

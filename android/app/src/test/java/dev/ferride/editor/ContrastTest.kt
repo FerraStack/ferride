@@ -78,6 +78,7 @@ class ContrastTest {
                 val pickerFill = RowColors.pickerBackground(selected, c)
                 assertReads("$name $row picker label", RowColors.pickerLabel(c), pickerFill)
                 assertReads("$name $row picker description", RowColors.pickerSecondary(selected, c), pickerFill)
+                assertReads("$name $row picker matched letters", RowColors.pickerMatch(selected, c), pickerFill)
             }
         }
     }

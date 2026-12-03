@@ -349,6 +349,7 @@ class SnippetCompletionTest {
         view.setModel(s.activeModel!!)
         view.onChange = { changed -> s.onEditorChanged(tab, changed) }
         view.onSnippetStop = { start, end, choices -> s.onSnippetStop(tab, start, end, choices) }
+        view.onSnippetEnded = { reason -> s.message = reason }
         view.onInterceptKeyDown = { code, event -> s.onEditorKeyDown(code, event) }
         activity.setContentView(view)
         shadowOf(Looper.getMainLooper()).idle()
@@ -1108,6 +1109,160 @@ class SnippetCompletionTest {
         assertEquals("long | X | long", m.text())
         assertEquals("Replaced 2 occurrences", s.message)
         assertFalse("the walk ended before the batch", view.snippetActive)
+    }
+
+    @Test
+    fun aBodyThatPassesTheImportButMultipliesWithTheLinesIndentationIsRefusedBeforeItIsBuilt() {
+        // 16,384 line breaks: about 32 KB of file, empty indentation, so the import accepts it.
+        val body = "x" + "\\n".repeat(16_384)
+        val file = """{ "Lines": { "prefix": "ln", "body": "$body" } }"""
+        val lines = Snippets.parseStrict(file).single()
+        // Each line break would repeat the indentation of the line it goes on: 16,384 x 65,536 units.
+        val indent = " ".repeat(65_536)
+        val s = state(text = indent + "ab")
+        val m = s.activeModel!!
+        m.selection = Sel.caret(m.length)
+        m.insert("c", true)
+        val text = m.text()
+        val caret = m.selection
+        s.insertSnippet(lines)
+        assertEquals(text, m.text())
+        assertEquals("the caret stays where it was", caret, m.selection)
+        assertTrue(s.message!!, s.message!!.startsWith("Can't insert \"Lines\": it expands to more than 1048576 characters"))
+        assertTrue("the undo history is the user's own", m.undo())
+        assertEquals("only the typed c went", indent + "ab", m.text())
+        assertFalse(m.canUndo)
+    }
+
+    // ----- an import that is not a snippets file, two imports at once, an open popup ------------------
+
+    @Test
+    fun anUnterminatedCommentNeverReplacesTheInstalledFileOrItsBackup() {
+        val dir = temp.newFolder("snippets")
+        val store = fileStore(dir)
+        store.install("rust", helloFile)
+        store.install("rust", secondFile) // the first one is now the backup
+        val active = File(dir, "rust.json")
+        val backup = File(dir, "rust.json.bak")
+        val activeBytes = active.readBytes()
+        val backupBytes = backup.readBytes()
+        val names = dir.list()!!.sorted()
+
+        for (tail in listOf("\n/* never closed", "\n/*", "\n/* never closed *")) {
+            assertThrowsAny { store.install("rust", helloFile + tail) }
+        }
+        assertTrue("the active file is byte for byte as it was", activeBytes.contentEquals(active.readBytes()))
+        assertTrue("so is the backup", backupBytes.contentEquals(backup.readBytes()))
+        assertEquals("and nothing else was left in the folder", names, dir.list()!!.sorted())
+        assertEquals(listOf("Bye"), store.forLanguage("rust").map { it.name })
+    }
+
+    @Test
+    fun twoImportsOfOneLanguagePublishOneAfterTheOther() {
+        val rustWriters = java.util.concurrent.atomic.AtomicInteger()
+        val rustPeak = java.util.concurrent.atomic.AtomicInteger()
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val written = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val store = SnippetStore(
+            builtIn = { null },
+            user = { null },
+            writeUser = { language, text ->
+                if (language == "rust") rustPeak.accumulateAndGet(rustWriters.incrementAndGet()) { a, b -> maxOf(a, b) }
+                if (language == "rust" && text == helloFile) {
+                    entered.countDown()
+                    assertTrue(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                }
+                written += "$language:${text.length}"
+                if (language == "rust") rustWriters.decrementAndGet()
+            },
+        )
+        val first = Thread { store.install("rust", helloFile) }.apply { start() }
+        assertTrue(entered.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        val second = Thread { store.install("rust", secondFile) }.apply { start() }
+        awaitState(second, Thread.State.BLOCKED) // it is waiting for the first publication
+        assertEquals("the second import hasn't started writing", 1, rustWriters.get())
+
+        // Another language doesn't wait for rust.
+        val other = Thread { store.install("python", helloFile) }.apply { start() }
+        other.join(10_000)
+        assertFalse("python was not held up by rust", other.isAlive)
+
+        release.countDown()
+        first.join(10_000)
+        second.join(10_000)
+        assertFalse(first.isAlive || second.isAlive)
+        assertEquals("rust had one writer at a time", 1, rustPeak.get())
+        assertEquals(
+            "in the order the imports arrived",
+            listOf("rust:${helloFile.length}", "rust:${secondFile.length}"),
+            written.filter { it.startsWith("rust:") },
+        )
+        assertTrue(written.contains("python:${helloFile.length}"))
+    }
+
+    private fun awaitState(thread: Thread, state: Thread.State) {
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (thread.state != state && System.nanoTime() < deadline) Thread.sleep(1)
+        assertEquals(state, thread.state)
+    }
+
+    @Test
+    fun everyWriteGetsATemporaryFileOfItsOwn() {
+        val dir = temp.newFolder("snippets")
+        val foreign = File(dir, "rust.json.tmp").apply { writeText("another import's bytes") }
+        val names = ArrayList<String>()
+        val write = userSnippetWriter(dir) { d, language ->
+            File.createTempFile(".install-$language-", ".tmp", d).also { names += it.name }
+        }
+        repeat(5) { write("rust", if (it % 2 == 0) helloFile else secondFile) }
+        assertEquals("no two writes shared a name", names.size, names.toSet().size)
+        assertEquals("the old fixed name is not used", "another import's bytes", foreign.readText())
+        assertEquals("the last write is the file", helloFile, File(dir, "rust.json").readText())
+        assertEquals("and the one before it the backup", secondFile, File(dir, "rust.json.bak").readText())
+        assertEquals(setOf("rust.json", "rust.json.bak", "rust.json.tmp"), dir.list()!!.toSet())
+    }
+
+    @Test
+    fun aWriteThatCannotReplaceTheFileLeavesNoTemporaryFile() {
+        val dir = temp.newFolder("snippets")
+        // A folder where the file belongs: the rename must fail.
+        File(dir, "rust.json").apply { mkdirs() }.resolve("keep").writeText("x")
+        assertThrowsAny { userSnippetWriter(dir)("rust", helloFile) }
+        assertEquals(listOf("rust.json"), dir.list()!!.sorted())
+    }
+
+    private val byeInstalled = """{ "Bye": { "prefix": "bye", "body": "bye" } }"""
+
+    @Test
+    fun anImportWhileAPopupIsOpenTakesTheOldSnippetRowsOut() {
+        val files = HashMap<String, String>()
+        val s = importingState(files)
+        s.importSnippets("rust.json", helloFile)
+        type(s, "hel")
+        assertEquals(listOf("hello"), labels(s))
+        val old = s.lsp.completionPopup!!.filteredItems.single()
+
+        s.importSnippets("rust.json", byeInstalled)
+        assertEquals("Imported 1 snippet for Rust", s.message)
+        assertNull("the popup held only the old snippet", s.lsp.completionPopup)
+        assertFalse("the old row does nothing now", s.lsp.acceptCompletion(old))
+        assertEquals("hel", s.activeModel!!.text())
+    }
+
+    @Test
+    fun aRowOfAReplacedListIsRefusedEvenIfNothingToldThePopup() {
+        val files = HashMap<String, String>()
+        val store = SnippetStore(builtIn = { null }, user = { files[it] }, writeUser = { l, t -> files[l] = t })
+        val s = state()
+        s.snippetLoader = store::forLanguage
+        store.install("rust", helloFile)
+        type(s, "hel")
+        val old = s.lsp.completionPopup!!.filteredItems.single()
+        store.install("rust", byeInstalled) // another import finished; the UI hasn't heard yet
+        assertFalse(s.lsp.acceptCompletion(old))
+        assertEquals("nothing was expanded", "hel", s.activeModel!!.text())
+        assertNull(s.lsp.completionPopup)
     }
 
     private fun assertThrowsAny(block: () -> Unit) {

@@ -65,7 +65,7 @@ pub enum SnippetError {
 /// Parses a VS Code snippets file. Entries without a usable body are skipped;
 /// the rest are ordered by name.
 pub fn parse_snippets(source: &str) -> Result<Vec<Snippet>, SnippetError> {
-    let cleaned = clean_jsonc(source);
+    let (cleaned, _) = clean_jsonc(source);
     let Value::Object(entries) = serde_json::from_str(&cleaned)? else {
         return Err(SnippetError::NotAnObject);
     };
@@ -110,9 +110,14 @@ pub fn parse_snippets(source: &str) -> Result<Vec<Snippet>, SnippetError> {
 /// snippets is refused whole, so a wrong file never replaces working snippets: the file must be an
 /// object with at least one entry, every entry an object with a `body` (a string or an array of
 /// strings), a `prefix` (a string or an array of strings) and a `description` (a string) when it has
-/// them, and every body must expand within the limits.
+/// them, every body must expand within the limits, and no `/*` comment may be left open.
 pub fn parse_snippets_strict(source: &str) -> Result<Vec<Snippet>, SnippetError> {
-    let cleaned = clean_jsonc(source);
+    let (cleaned, open_comment) = clean_jsonc(source);
+    if open_comment {
+        return Err(SnippetError::Invalid(
+            "the file has a /* comment that is never closed".into(),
+        ));
+    }
     let Value::Object(entries) = serde_json::from_str(&cleaned)? else {
         return Err(SnippetError::NotAnObject);
     };
@@ -164,11 +169,15 @@ pub fn parse_snippets_strict(source: &str) -> Result<Vec<Snippet>, SnippetError>
 }
 
 /// Drops a BOM, comments and trailing commas (outside strings) so `serde_json` can read it.
-fn clean_jsonc(source: &str) -> String {
+///
+/// The flag says a `/*` comment was never closed: the cleaner drops that tail, so a reader that must
+/// not accept half a file ([`parse_snippets_strict`]) refuses it.
+fn clean_jsonc(source: &str) -> (String, bool) {
     let chars: Vec<char> = source.trim_start_matches('\u{feff}').chars().collect();
     let mut out = String::with_capacity(source.len());
     let mut i = 0;
     let mut in_string = false;
+    let mut open_comment = false;
     while i < chars.len() {
         let c = chars[i];
         if in_string {
@@ -193,6 +202,7 @@ fn clean_jsonc(source: &str) -> String {
             while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
                 i += 1;
             }
+            open_comment |= i >= chars.len();
             i = (i + 2).min(chars.len());
         } else if c == ',' && closes_next(&chars, i + 1) {
             i += 1; // trailing comma
@@ -201,7 +211,7 @@ fn clean_jsonc(source: &str) -> String {
             i += 1;
         }
     }
-    out
+    (out, open_comment)
 }
 
 /// Whether the next significant character (past whitespace and comments) closes an object or array.
@@ -292,7 +302,10 @@ impl std::fmt::Display for ExpandError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::TooDeep => write!(f, "it nests more than {MAX_DEPTH} levels deep"),
-            Self::TooLong => write!(f, "it expands to more than {MAX_OUTPUT} characters"),
+            Self::TooLong => write!(
+                f,
+                "it expands to more than {MAX_OUTPUT} characters, counting the indentation added after every line break"
+            ),
             Self::TooManyRanges => write!(f, "it expands to more than {MAX_RANGES} tab stop places"),
             Self::TooComplex => write!(f, "it needs more than {MAX_STEPS} steps to expand"),
         }
@@ -331,9 +344,22 @@ pub fn expand(
     options: ExpandOptions<'_>,
     variables: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Expanded, ExpandError> {
+    expand_measured(body, options, variables).0
+}
+
+/// [`expand`], and how many bytes of text were built when it ended (the text only grows, so this is
+/// the most it ever held): a refused body must stop before it builds more than [`MAX_OUTPUT`].
+fn expand_measured(
+    body: &str,
+    options: ExpandOptions<'_>,
+    variables: &dyn Fn(&str) -> Option<String>,
+) -> (Result<Expanded, ExpandError>, usize) {
     let chars: Vec<char> = body.chars().collect();
     let mut pos = 0;
-    let nodes = parse_nodes(&chars, &mut pos, false, 0)?;
+    let nodes = match parse_nodes(&chars, &mut pos, false, 0) {
+        Ok(nodes) => nodes,
+        Err(e) => return (Err(e), 0),
+    };
     let mut defaults = HashMap::new();
     collect_defaults(&nodes, &mut defaults);
     let next_synthetic = max_index(&nodes).saturating_add(1);
@@ -345,6 +371,8 @@ pub fn expand(
         active: HashSet::new(),
         out: String::new(),
         len16: 0,
+        indent_len: options.indent.encode_utf16().count(),
+        tab_len: options.tab.encode_utf16().count(),
         at_line_start: false,
         stops: BTreeMap::new(),
         places: BTreeMap::new(),
@@ -359,7 +387,8 @@ pub fn expand(
         error: None,
     };
     r.render(&nodes, false);
-    r.finish()
+    let built = r.out.len();
+    (r.finish(), built)
 }
 
 // ----- parsing -------------------------------------------------------------------------------
@@ -662,6 +691,9 @@ struct Renderer<'a> {
     active: HashSet<u32>,
     out: String,
     len16: usize,
+    /// The UTF-16 length of `options.indent` and `options.tab`, counted once.
+    indent_len: usize,
+    tab_len: usize,
     /// Only a body line's leading tabs become the editor's indentation.
     at_line_start: bool,
     stops: BTreeMap<u32, Vec<Range<usize>>>,
@@ -693,6 +725,11 @@ impl<'a> Renderer<'a> {
         }
         let end = self.len16;
         if !self.stops.contains_key(&0) {
+            // The implicit final cursor is a range too: counted, so the total never passes MAX_RANGES.
+            self.range_count += 1;
+            if self.range_count > MAX_RANGES {
+                return Err(ExpandError::TooManyRanges);
+            }
             let id = self.next_id;
             self.stops.insert(0, std::iter::once(end..end).collect());
             self.places.insert(0, vec![Place { id, parent: None }]);
@@ -873,49 +910,66 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    /// Fails once the text outgrows [`MAX_OUTPUT`].
-    fn check_output(&mut self) {
-        if self.len16 > MAX_OUTPUT {
-            self.fail(ExpandError::TooLong);
+    /// Whether `units` more UTF-16 units still fit under [`MAX_OUTPUT`]; fails the expansion when
+    /// they don't. Called BEFORE every append, so an oversized body (or an indentation repeated after
+    /// every newline) is refused without ever building the text.
+    fn room(&mut self, units: usize) -> bool {
+        if self.error.is_some() {
+            return false;
         }
+        if units > MAX_OUTPUT - self.len16.min(MAX_OUTPUT) {
+            self.fail(ExpandError::TooLong);
+            return false;
+        }
+        true
     }
 
     /// Body text: newlines gain the indentation, leading tabs become the editor's tab.
     fn text(&mut self, t: &str) {
-        if self.error.is_some() {
-            return;
-        }
         for ch in t.chars() {
             match ch {
                 '\n' => {
+                    // The newline and the indentation after it are one append: checked together.
+                    if !self.room(1 + self.indent_len) {
+                        return;
+                    }
                     self.push('\n');
                     let indent = self.options.indent;
                     self.out.push_str(indent);
-                    self.len16 += indent.encode_utf16().count();
+                    self.len16 += self.indent_len;
                     self.at_line_start = true;
                 }
                 '\t' if self.at_line_start => {
+                    if !self.room(self.tab_len) {
+                        return;
+                    }
                     let tab = self.options.tab;
                     self.out.push_str(tab);
-                    self.len16 += tab.encode_utf16().count();
+                    self.len16 += self.tab_len;
                 }
                 _ => {
+                    if !self.room(ch.len_utf16()) {
+                        return;
+                    }
                     self.push(ch);
                     self.at_line_start = false;
                 }
             }
         }
-        self.check_output();
     }
 
     /// Text that is inserted as it is (variable values, choice options).
     fn verbatim(&mut self, t: &str) {
-        if !t.is_empty() && self.error.is_none() {
-            self.out.push_str(t);
-            self.len16 += t.encode_utf16().count();
-            self.at_line_start = false;
-            self.check_output();
+        if t.is_empty() {
+            return;
         }
+        let units = t.encode_utf16().count();
+        if !self.room(units) {
+            return;
+        }
+        self.out.push_str(t);
+        self.len16 += units;
+        self.at_line_start = false;
     }
 
     fn push(&mut self, ch: char) {

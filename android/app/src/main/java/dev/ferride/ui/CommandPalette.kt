@@ -3,6 +3,8 @@ package dev.ferride.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -23,6 +26,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -31,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -46,6 +52,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -147,15 +154,27 @@ fun CommandPalette(state: WorkbenchState, maxWidth: Dp, autoFocus: Boolean = tru
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 )
             }
-            LazyColumn(Modifier.heightIn(max = 440.dp).padding(top = 4.dp)) {
+            // A pick (Insert Snippet, Language Mode…) is tapped: each row is a target of its own, and the list
+            // shows whole rows only: its height is a whole number of them, and a scroll comes to rest on one.
+            val tapped = mode == PaletteMode.QuickPick
+            val listState = rememberLazyListState()
+            val rowHeight by remember { derivedStateOf { listState.layoutInfo.visibleItemsInfo.firstOrNull { it.size > 0 }?.size ?: 0 } }
+            var wholeRow by remember { mutableIntStateOf(0) }
+            LaunchedEffect(rowHeight) { if (rowHeight > 0) wholeRow = rowHeight }
+            val snap = rememberSnapFlingBehavior(listState)
+            LazyColumn(
+                Modifier.heightIn(max = 440.dp).padding(top = 4.dp).then(if (tapped) Modifier.wholeRows(wholeRow) else Modifier)
+                    .testTag("palette-list"),
+                state = listState,
+                flingBehavior = if (tapped) snap else ScrollableDefaults.flingBehavior(),
+            ) {
                 itemsIndexed(items) { i, item ->
                     PaletteRow(
                         item,
                         selected = i == 0,
                         files = mode == PaletteMode.Files,
                         c = c,
-                        // A pick (Insert Snippet, Language Mode…) is tapped: each row is a 48 dp target of its own.
-                        touch = mode == PaletteMode.QuickPick,
+                        touch = tapped,
                     )
                 }
                 if (items.isEmpty()) {
@@ -177,6 +196,18 @@ fun CommandPalette(state: WorkbenchState, maxWidth: Dp, autoFocus: Boolean = tru
         }
     }
     if (autoFocus) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+}
+
+/**
+ * Offers its child the height of as many whole rows of [row] pixels as fit in what it is given (all of it
+ * while a row's height isn't known yet, or when not even one row fits), so a list under it ends on a row
+ * edge and no row is shown cut.
+ */
+private fun Modifier.wholeRows(row: Int): Modifier = if (row <= 0) this else layout { measurable, constraints ->
+    val room = constraints.maxHeight
+    val fit = if (room != Constraints.Infinity && room >= row) room / row * row else room
+    val placeable = measurable.measure(constraints.copy(minHeight = minOf(constraints.minHeight, fit), maxHeight = fit))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
 
 @Composable
@@ -203,7 +234,7 @@ private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: 
         // squeezed to half the row by a weighted spacer).
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                highlighted(item, c),
+                highlighted(item, c, selected),
                 color = RowColors.pickerLabel(c),
                 fontSize = 13.sp,
                 maxLines = 1,
@@ -226,13 +257,13 @@ private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: 
     }
 }
 
-/** `Category: ` dimmed, then the label with fuzzy-matched characters in bold. */
-private fun highlighted(item: PaletteItem, c: WorkbenchColors): AnnotatedString = buildAnnotatedString {
+/** `Category: ` dimmed, then the label with fuzzy-matched characters in bold, in the ink [RowColors.pickerMatch] gives for the row's fill. */
+private fun highlighted(item: PaletteItem, c: WorkbenchColors, selected: Boolean): AnnotatedString = buildAnnotatedString {
     item.category?.let { cat ->
         withStyle(SpanStyle(color = c.descriptionForeground)) { append("$cat: ") }
     }
     val bold = item.matches.toSet()
     item.label.forEachIndexed { i, ch ->
-        if (i in bold) withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = c.focusBorder)) { append(ch) } else append(ch)
+        if (i in bold) withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = RowColors.pickerMatch(selected, c))) { append(ch) } else append(ch)
     }
 }

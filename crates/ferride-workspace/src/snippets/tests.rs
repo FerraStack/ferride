@@ -732,8 +732,77 @@ fn text_beyond_the_output_limit_is_refused() {
 
 #[test]
 fn more_ranges_than_the_limit_are_refused() {
-    assert_eq!(plain(&"$1".repeat(MAX_RANGES)).stops[0].ranges.len(), MAX_RANGES);
-    assert_eq!(refused(&"$1".repeat(MAX_RANGES + 1)), ExpandError::TooManyRanges);
+    // The total over every stop counts, the final cursor too, written or implicit.
+    let total = |e: &Expanded| e.stops.iter().map(|s| s.ranges.len()).sum::<usize>();
+    let with_end = format!("{}$0", "$1".repeat(MAX_RANGES - 1));
+    assert_eq!(total(&plain(&with_end)), MAX_RANGES, "at the limit, $0 written");
+    assert_eq!(
+        total(&plain(&"$1".repeat(MAX_RANGES - 1))),
+        MAX_RANGES,
+        "at the limit, $0 implicit"
+    );
+    assert_eq!(
+        refused(&format!("{}$0", "$1".repeat(MAX_RANGES))),
+        ExpandError::TooManyRanges,
+        "one above, $0 written"
+    );
+    assert_eq!(
+        refused(&"$1".repeat(MAX_RANGES)),
+        ExpandError::TooManyRanges,
+        "one above: the implicit $0 is the 4,097th range"
+    );
+    let spread = format!("{}{}$0", "$1".repeat(MAX_RANGES / 2), "$2".repeat(MAX_RANGES / 2));
+    assert_eq!(refused(&spread), ExpandError::TooManyRanges, "across stops");
+}
+
+#[test]
+fn the_output_limit_is_checked_before_each_append_not_after() {
+    // 16,384 newlines after a 65,536-unit indentation would be 1,073,758,209 units. It is refused
+    // within the limit: the text built never passes MAX_OUTPUT (it only grows, so its final length
+    // is its peak), and nothing near a gigabyte is allocated.
+    let indent = " ".repeat(65_536);
+    let body = format!("x{}", "\n".repeat(16_384));
+    let options = ExpandOptions {
+        indent: &indent,
+        tab: "\t",
+    };
+    let (result, built) = expand_measured(&body, options, &|_| None);
+    assert_eq!(result.unwrap_err(), ExpandError::TooLong);
+    assert!(built <= MAX_OUTPUT, "built {built} bytes before refusing");
+    assert!(
+        built >= MAX_OUTPUT - 65_537,
+        "it ran right up to the limit, {built}"
+    );
+
+    // The same budget holds for a leading tab turned into a wide tab, and for a variable value.
+    let wide_tab = " ".repeat(1 << 16);
+    let tabs = format!("\n{}", "\t".repeat(100));
+    let (result, built) = expand_measured(
+        &tabs,
+        ExpandOptions {
+            indent: "",
+            tab: &wide_tab,
+        },
+        &|_| None,
+    );
+    assert_eq!(result.unwrap_err(), ExpandError::TooLong);
+    assert!(built <= MAX_OUTPUT, "built {built} bytes");
+    let huge = |_: &str| Some("é".repeat(MAX_OUTPUT));
+    let (result, built) = expand_measured("a$CLIPBOARD", ExpandOptions::default(), &huge);
+    assert_eq!(result.unwrap_err(), ExpandError::TooLong);
+    assert_eq!(built, 1, "the value was refused before it was appended");
+
+    // Exactly at the limit still works: 2 units for each of 524,288 lines (a newline and one space).
+    let at_limit = "\n".repeat(MAX_OUTPUT / 2);
+    let ok = expand(
+        &at_limit,
+        ExpandOptions {
+            indent: " ",
+            tab: "\t",
+        },
+        &|_| None,
+    );
+    assert_eq!(ok.text.encode_utf16().count(), MAX_OUTPUT);
 }
 
 #[test]
@@ -845,4 +914,27 @@ fn a_refused_import_says_which_snippet_and_why() {
         .unwrap_err();
     let text = e.to_string();
     assert!(text.contains("Broken one") && text.contains("not text"), "{text}");
+}
+
+#[test]
+fn an_import_with_a_comment_that_never_closes_is_refused() {
+    let valid = r#"{ "a": { "prefix": "a", "body": "x" } }"#;
+    assert!(parse_snippets_strict(valid).is_ok());
+    for (what, tail) in [
+        ("an unterminated block comment", "\n/* never closed"),
+        ("one that stops at a star", "\n/* never closed *"),
+        ("a bare opener", "/*"),
+    ] {
+        let source = format!("{valid}{tail}");
+        let e = parse_snippets_strict(&source).unwrap_err();
+        assert!(e.to_string().contains("never closed"), "{what}: {e}");
+    }
+    // Inside the object, before a trailing comma, in the middle of an entry: still refused.
+    let inside = r#"{ "a": { "body": "x" }, /* open"#;
+    assert!(parse_snippets_strict(inside).is_err());
+    // Closed comments and comment markers inside strings are fine.
+    let closed = r#"{ /* one */ "a": { "body": "/* not a comment" } /* two */ }"#;
+    assert_eq!(parse_snippets_strict(closed).unwrap()[0].body, "/* not a comment");
+    // The reader of the files already installed keeps its old leniency.
+    assert!(parse_snippets(&format!("{valid}\n/* never closed")).is_ok());
 }

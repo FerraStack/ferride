@@ -405,10 +405,7 @@ class LspManager(
                         // A snippet row replaces the text from its prefix to the caret: a caret that moved on its
                         // own leaves that text unknown, so the snippet rows go. The server's rows stay (they are
                         // valid anywhere in the window above), and a popup without a snippet row is left as it is.
-                        if (popup.filteredItems.any { it.snippet != null }) {
-                            val rest = popup.copy(snippets = emptyList(), selectedIndex = 0)
-                            if (rest.filteredItems.isEmpty() && !rest.loading) dismissCompletion() else completionPopup = rest
-                        }
+                        if (popup.filteredItems.any { it.snippet != null }) withoutSnippetRows(popup)
                     }
                 }
             }
@@ -627,7 +624,8 @@ class LspManager(
                     items = items,
                     selectedIndex = 0,
                     loading = false,
-                    snippets = snippets,
+                    // The list as it is now: an import may have replaced it while the server was answering.
+                    snippets = state.snippetsFor(active),
                     linePrefix = currentModel?.let { CompletionPopupState.linePrefixOf(it, currentCaret) }.orEmpty(),
                 )
                 if (latestPrefix.any { !isWordChar(it) }) {
@@ -700,7 +698,9 @@ class LspManager(
         // selection has moved on since, that text isn't what the row was offered for.
         val stale = when {
             popup.isChoice -> sel.start != popup.anchorOffset || sel.end != popup.caretOffset
-            chosen.snippet != null -> !sel.isEmpty || sel.head != popup.caretOffset
+            // A row of a snippet list that was replaced since (an import) is not offered any more.
+            chosen.snippet != null ->
+                !sel.isEmpty || sel.head != popup.caretOffset || chosen.snippet !in state.snippetsFor(tab)
             else -> false
         }
         if (stale) {
@@ -737,6 +737,26 @@ class LspManager(
     fun dismissCompletion() {
         retireServerRequest()
         completionPopup = null
+    }
+
+    /** Takes the snippet rows out of [popup]: the server's rows stay, and a popup left with none closes. */
+    private fun withoutSnippetRows(popup: CompletionPopupState) {
+        val rest = popup.copy(snippets = emptyList(), selectedIndex = 0)
+        if (rest.filteredItems.isEmpty() && !rest.loading) dismissCompletion() else completionPopup = rest
+    }
+
+    /**
+     * The user's snippets of [language] were replaced (an import): an open popup of a file in that language
+     * holds rows of the old list, which would still expand. They go; the server's rows and the popups of
+     * other languages are left as they are. A request that is still out is answered with the new list
+     * ([triggerCompletion] reads it when the answer comes).
+     */
+    fun onSnippetsReplaced(language: String) {
+        val popup = completionPopup ?: return
+        if (popup.snippets.isEmpty() && popup.filteredItems.none { it.snippet != null }) return
+        val tab = state.tabs.firstOrNull { it.path == popup.path } ?: return
+        if ((tab.model?.language ?: Languages.PLAIN_TEXT_ID) != language) return
+        withoutSnippetRows(popup)
     }
 
     /** Drops the server's pending completion request: its answer, when it comes, is ignored. */

@@ -4,7 +4,9 @@
 # grammar's language, which comes from the native document), open a file
 # through Quick Open, filter the Command Palette and run Change Language Mode,
 # then Snippets: Import Snippets File… through the system document picker (a
-# snippets file, and one that is not made of snippets), in both themes.
+# snippets file, and one that is not made of snippets), in both themes: a frame of the command in the
+# palette, one of the system picker listing the file, one of the result, and one of the snippet in the
+# editor (the light run inserts text of its own, so its frame cannot be the dark run's).
 # Usage: emulator-release-smoke.sh <apk> <out-dir>
 set -euo pipefail
 apk="$1"
@@ -99,7 +101,7 @@ alive "closing the picker"
 # snippets is refused and the installed ones stay. Dark, then light.
 fixtures="$(dirname "$0")/../fixtures/snippets"
 adb shell mkdir -p /sdcard/Download
-for f in rust.json python.json; do
+for f in rust.json rust-light.json python.json; do
   adb push "$fixtures/$f" "/sdcard/Download/$f" > /dev/null
   adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Download/$f" > /dev/null 2>&1 || true
 done
@@ -126,10 +128,14 @@ palette_run() { # $1 = what to type after the ">" (spaces as %s)
 }
 
 # In the system document picker: the file is listed in the folder it opens on, or under Downloads.
+# $1 = the file, $2 = the screenshot of the picker with the file listed (taken before it is tapped).
 pick_in_documents_ui() {
   local attempt
   for attempt in 1 2 3; do
-    tap_matching "text=\"$1\"" && return 0
+    if ui_dump | grep -Fq "text=\"$1\""; then
+      adb exec-out screencap -p > "$out/$2.png"
+      tap_matching "text=\"$1\"" && return 0
+    fi
     tap_matching 'content-desc="Show roots"' || true
     sleep 1
     tap_matching 'text="Downloads"' || true
@@ -140,22 +146,29 @@ pick_in_documents_ui() {
   return 1
 }
 
-# $1 = file in Downloads, $2 = text the message must hold, $3 = screenshot name.
+# $1 = file in Downloads, $2 = text the message must hold, $3 = screenshot name (the command, the picker
+# and the result are $3_command, $3_picker and $3).
 import_through_picker() {
   palette_run "import%ssnippets"
   expect_part "Import Snippets File" "the palette lists the import command"
+  adb exec-out screencap -p > "$out/$3_command.png"
   adb shell input keyevent 66
   sleep 3
   alive "opening the document picker"
   adb shell dumpsys activity activities | grep -iE "(topResumedActivity|mResumedActivity).*documentsui" > /dev/null ||
     fail "Import Snippets File did not show the system document picker"
-  pick_in_documents_ui "$1" || fail "the document picker does not list $1"
+  pick_in_documents_ui "$1" "$3_picker" || fail "the document picker does not list $1"
   expect_text_shot "$2" "$3" "the result of importing $1"
   alive "importing $1"
 }
 
 # Insert Snippet lists the imported snippet by its prefix and inserts it into the open Rust file.
-use_imported_snippet() { # $1 = screenshot name
+# $1 = screenshot name, $2 = what only this run's file inserts after "imported ": it must not be in the
+# document before, so the frame after is this run's own edit and not text an earlier run left.
+use_imported_snippet() {
+  if ui_dump | grep -Fq "imported $2"; then
+    fail "\"imported $2\" is already in the document: the insertion would not be a fresh edit"
+  fi
   palette_run "insert%ssnippet"
   expect_part "Insert Snippet" "the palette lists Insert Snippet"
   adb shell input keyevent 66
@@ -167,7 +180,13 @@ use_imported_snippet() { # $1 = screenshot name
   adb shell input keyevent 66
   sleep 2
   alive "inserting the imported snippet"
-  expect_part "imported name" "the imported snippet is in the editor"
+  expect_part "imported $2" "the imported snippet is in the editor"
+  adb exec-out screencap -p > "$out/$1_inserted.png"
+  # Leave the snippet and start a new line, so the next insertion is on a line of its own.
+  adb shell input keyevent 111
+  adb shell input keyevent 123
+  adb shell input keyevent 66
+  sleep 1
 }
 
 # A Rust file is open, so the import has a language and Insert Snippet lists Rust snippets.
@@ -181,14 +200,14 @@ expect_text "Rust" "status bar language after opening main.rs"
 
 import_through_picker rust.json "Imported 1 snippet for Rust" emulator_release_import_ok_dark
 import_through_picker python.json "import python.json:" emulator_release_import_refused_dark
-use_imported_snippet emulator_release_import_usable_dark
+use_imported_snippet emulator_release_import_usable_dark name
 
 adb shell cmd uimode night no
 sleep 4
 alive "switching to the light theme"
-import_through_picker rust.json "Imported 1 snippet for Rust" emulator_release_import_ok_light
+import_through_picker rust-light.json "Imported 1 snippet for Rust" emulator_release_import_ok_light
 import_through_picker python.json "import python.json:" emulator_release_import_refused_light
-use_imported_snippet emulator_release_import_usable_light
+use_imported_snippet emulator_release_import_usable_light light
 echo "snippet import through the document picker: OK"
 
 if adb logcat -d | grep -E "FATAL EXCEPTION|UnsatisfiedLinkError|ClassNotFoundException|NoSuchMethodError" | grep -i ferride; then

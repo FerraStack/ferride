@@ -1409,7 +1409,11 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     internal fun afterEdit(fromIme: Boolean) {
         snippet?.let { session ->
             val m = liveModel
-            if (m == null || !session.onEdit(m)) endSnippet()
+            if (m == null || !session.onEdit(m)) {
+                val why = session.endReason
+                endSnippet()
+                if (why != null) onSnippetEnded?.invoke(why)
+            }
         }
         hideSelectionControls()
         extractedStale = true
@@ -1658,6 +1662,9 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
      * from (empty otherwise, which also says "no stop is selected any more").
      */
     var onSnippetStop: ((start: Int, end: Int, choices: List<String>) -> Unit)? = null
+
+    /** The walk of a snippet's stops ended by itself for a reason the user should read (an edit that would grow it too far). */
+    var onSnippetEnded: ((reason: String) -> Unit)? = null
 
     override fun insertSnippet(expanded: ExpandedSnippet) {
         val m = liveModel ?: return

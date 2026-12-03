@@ -13,6 +13,8 @@ internal class SnippetSession private constructor(
     private val stops: List<Stop>,
     private val regionStart: Int,
     private var regionEnd: Int,
+    /** The most characters the snippet's text may reach through its mirrors (see [MAX_LENGTH]). */
+    private val limit: Int = MAX_LENGTH,
 ) {
     /**
      * `[start, end)` in document offsets. [id] is the span's number in the body's source order (a
@@ -30,6 +32,16 @@ internal class SnippetSession private constructor(
     }
 
     private var current = 0
+
+    /** Whether any span sits inside another (a body without nested placeholders skips the ancestry walk). */
+    private val nested = stops.any { stop -> stop.spans.any { it.parent != null } }
+
+    /**
+     * Why the last [onEdit] ended the snippet when it was not the caret leaving or the stop being
+     * overwritten (what the user should read), or null.
+     */
+    var endReason: String? = null
+        private set
 
     /**
      * A mirror's text was replaced (`[start, end)` by [inserted] characters): the
@@ -102,7 +114,7 @@ internal class SnippetSession private constructor(
             regionEnd = newEnd
             apply(p, edit.removed, edit.inserted, stop.primary)
             if (!stop.alive) return false
-            if (inPrimary) syncMirrors(m)
+            if (inPrimary && !syncMirrors(m)) return false
         }
         snapshot(m)
         return true
@@ -158,13 +170,14 @@ internal class SnippetSession private constructor(
         val enclosing = HashSet<Span>()
         var up = own.parent
         while (up != null && enclosing.add(up)) up = up.parent
+        val doomed = insideReplaced(p, e, own, enclosing)
         for (stop in stops) {
             if (!stop.alive) continue
             val primary = stop.primary
             val spans = stop.spans.iterator()
             while (spans.hasNext()) {
                 val span = spans.next()
-                if (!move(span, p, e, d, inserted, own, span in enclosing)) {
+                if (span in doomed || !move(span, p, e, d, inserted, own, span in enclosing)) {
                     if (span === primary) {
                         stop.alive = false
                         break
@@ -173,6 +186,33 @@ internal class SnippetSession private constructor(
                 }
             }
         }
+    }
+
+    /**
+     * The spans that sat inside text the edit replaced whole, found by the recorded nesting (a position
+     * can't say it: an empty child at the edge of its parent has the same offset as the text beside the
+     * parent). A parent [own] or any span the edit covers entirely takes its children with it, the empty
+     * ones at either edge too; the spans that enclose [own] are the edit's own and never go. A span that
+     * only touches the replaced range from outside (an adjacent sibling) keeps its place.
+     */
+    private fun insideReplaced(p: Int, e: Int, own: Span, enclosing: Set<Span>): Set<Span> {
+        if (e == p || !nested) return emptySet() // an insertion replaces nothing
+        fun replacedWhole(a: Span) = a.start < a.end && p <= a.start && a.end <= e
+        val doomed = HashSet<Span>()
+        for (stop in stops) {
+            if (!stop.alive) continue
+            for (span in stop.spans) {
+                var a = span.parent // a tree: a parent opens before its children
+                while (a != null) {
+                    if ((a === own || a !in enclosing) && replacedWhole(a)) {
+                        doomed += span
+                        break
+                    }
+                    a = a.parent
+                }
+            }
+        }
+        return doomed
     }
 
     /** One span through one edit; false when the edit destroyed it. */
@@ -211,11 +251,23 @@ internal class SnippetSession private constructor(
         return true
     }
 
-    /** After an edit inside the current stop: its other ranges show the same text. */
-    private fun syncMirrors(m: EditorModel) {
+    /**
+     * After an edit inside the current stop: its other ranges show the same text. The whole batch is
+     * measured first: when the copies would take the snippet past [limit] none is written, the user's
+     * own edit stays, and false ends the snippet ([endReason] says why).
+     */
+    private fun syncMirrors(m: EditorModel): Boolean {
         val stop = stops[current]
-        if (stop.spans.size < 2) return
+        if (stop.spans.size < 2) return true
         val text = m.textRange(stop.primary.start, stop.primary.end)
+        // What the copies add (the ones that shrink don't make room for the others: the worst order counts).
+        var growth = 0L
+        for (mirror in stop.spans.drop(1)) growth += maxOf(0, text.length - (mirror.end - mirror.start))
+        if (growth > 0 && (regionEnd - regionStart) + growth > limit) {
+            endReason = "The snippet ended: its copies of this field would take it past " +
+                "${"%,d".format(java.util.Locale.US, limit)} characters. Your text is kept and the copies were left as they were."
+            return false
+        }
         var anchor = m.selection.anchor
         var head = m.selection.head
         var rewrote = false
@@ -241,10 +293,14 @@ internal class SnippetSession private constructor(
         // The caret the user sees is also the one Redo gives back: the model recorded the one the last
         // mirror's write mapped, which can sit on the other side of text typed at the same offset.
         if (rewrote) m.setSelectionAfterEdit(Sel(anchor, head))
+        return true
     }
 
     companion object {
         private const val FALLBACK_ID = 1_000_000
+
+        /** The most characters a snippet may hold: the expansion limit of the Rust core (`MAX_OUTPUT`), kept while it is edited. */
+        const val MAX_LENGTH = 1 shl 20
 
         /**
          * The session for [expanded], inserted at [base] (the model reported
@@ -253,7 +309,13 @@ internal class SnippetSession private constructor(
          * stop is placed on the text the model really holds, found by walking it
          * beside [ExpandedSnippet.text] ([snippetOffsets]).
          */
-        fun create(m: EditorModel, expanded: ExpandedSnippet, base: Int, insertedLength: Int): SnippetSession {
+        fun create(
+            m: EditorModel,
+            expanded: ExpandedSnippet,
+            base: Int,
+            insertedLength: Int,
+            limit: Int = MAX_LENGTH,
+        ): SnippetSession {
             val actual = m.textRange(base, (base + insertedLength).coerceAtMost(m.length))
             val map = snippetOffsets(expanded.text, actual)
             fun at(offset: Int): Int = base + map[offset.coerceIn(0, expanded.text.length)]
@@ -271,7 +333,7 @@ internal class SnippetSession private constructor(
                 Stop(stop.index, spans.toMutableList(), stop.choices)
             }
             for ((span, parentId) in parents) span.parent = byId[parentId]
-            return SnippetSession(stops, base, base + insertedLength).also { it.snapshot(m) }
+            return SnippetSession(stops, base, base + insertedLength, limit).also { it.snapshot(m) }
         }
     }
 }

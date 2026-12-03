@@ -132,6 +132,7 @@ private fun CodeEditor(state: WorkbenchState, tab: EditorTab, model: EditorModel
                 view.onChange = { changed -> state.onEditorChanged(tab, changed) }
                 view.onSyntaxUpdated = { tab.revision++ }
                 view.onSnippetStop = { start, end, choices -> state.onSnippetStop(tab, start, end, choices) }
+                view.onSnippetEnded = { reason -> state.message = reason }
                 view.onInterceptKeyDown = { keyCode, event -> state.onEditorKeyDown(keyCode, event) }
                 view.onFocus = { focused -> state.editorFocused = focused }
                 view.findMatches = matches
@@ -147,6 +148,7 @@ private fun CodeEditor(state: WorkbenchState, tab: EditorTab, model: EditorModel
                 view.onSyntaxUpdated = null
                 view.onInterceptKeyDown = null
                 view.onSnippetStop = null
+                view.onSnippetEnded = null
                 view.onSelectionUi = null
                 selectionUi = null
                 if (viewRef[0] === view) viewRef[0] = null

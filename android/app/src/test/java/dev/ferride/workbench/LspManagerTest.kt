@@ -485,6 +485,67 @@ class LspManagerTest {
         state.closeLspNow()
     }
 
+    private fun serverWithTwoPrintRows() = FakeLspLauncher { _, _ ->
+        FakeLspSession().apply {
+            nextCompletions = listOf(
+                LspCompletion("println!", "macro", "println!(\"\")"),
+                LspCompletion("print!", "macro", "print!()"),
+            )
+        }
+    }
+
+    private fun storeOver(files: MutableMap<String, String>, state: WorkbenchState): SnippetStore {
+        val store = SnippetStore(builtIn = { null }, user = { files[it] }, writeUser = { l, t -> files[l] = t })
+        state.snippetLoader = store::forLanguage
+        state.snippetInstaller = store::install
+        return store
+    }
+
+    @Test
+    fun anImportThatFinishesWhileThePopupIsOpenTakesOnlyTheOldSnippetRowsOut() {
+        val io = ManualDispatcher()
+        val launcher = serverWithTwoPrintRows()
+        val state = rustStateWithServer(launcher, io)
+        val files = hashMapOf("rust" to """{ "println": { "prefix": "println", "body": "old" } }""")
+        storeOver(files, state)
+        typeAtEnd(state, "pr")
+        state.lsp.triggerCompletion()
+        io.runPending()
+        assertEquals(listOf("println!", "print!", "println"), labels(state))
+
+        state.importSnippets("rust.json", """{ "other": { "prefix": "other", "body": "new" } }""")
+        assertEquals("the import runs on io, so it hasn't finished", listOf("println!", "print!", "println"), labels(state))
+        io.runPending()
+        assertEquals("Imported 1 snippet for Rust", state.message)
+        assertEquals("the server's rows stay, the old snippet's row is gone", listOf("println!", "print!"), labels(state))
+        assertFalse(state.lsp.completionPopup!!.loading)
+        state.closeLspNow()
+    }
+
+    @Test
+    fun aServerAnswerThatArrivesAfterAnImportCarriesTheNewSnippetsNotTheOldOnes() {
+        val io = ManualDispatcher()
+        val launcher = serverWithTwoPrintRows()
+        val state = rustStateWithServer(launcher, io)
+        val files = hashMapOf("rust" to """{ "println": { "prefix": "println", "body": "old" } }""")
+        val store = storeOver(files, state)
+        typeAtEnd(state, "pr")
+        state.lsp.triggerCompletion()
+        assertTrue(state.lsp.completionPopup!!.loading)
+        assertEquals(listOf("println"), labels(state))
+
+        // The import finishes (and the UI hears of it) before the server has answered.
+        store.install("rust", """{ "printn": { "prefix": "printn", "body": "new" } }""")
+        state.lsp.onSnippetsReplaced("rust")
+        assertTrue("still waiting for the server", state.lsp.completionPopup!!.loading)
+        assertTrue("the old row is gone meanwhile", labels(state).isEmpty())
+
+        io.runPending()
+        assertFalse(state.lsp.completionPopup!!.loading)
+        assertEquals(listOf("println!", "print!", "printn"), labels(state))
+        state.closeLspNow()
+    }
+
     @Test
     fun aServerErrorStillLeavesTheSnippetsInThePopup() {
         val io = ManualDispatcher()

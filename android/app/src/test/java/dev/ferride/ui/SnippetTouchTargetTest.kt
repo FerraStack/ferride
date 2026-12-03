@@ -5,7 +5,10 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
@@ -38,7 +41,7 @@ class SnippetTouchTargetTest {
 
     private val code = "/// Greets someone.\nfn greet(name: &str) {\n    println!(\"hello, {name}\");\n}\n\n"
 
-    private fun open(file: String, text: String, setup: (WorkbenchState) -> Unit) {
+    private fun open(file: String, text: String, setup: (WorkbenchState) -> Unit): WorkbenchState {
         val assets = ApplicationProvider.getApplicationContext<Context>().assets
         val store = SnippetStore(
             builtIn = { lang -> runCatching { assets.open("snippets/$lang.json").bufferedReader().use { it.readText() } }.getOrNull() },
@@ -56,6 +59,7 @@ class SnippetTouchTargetTest {
         compose.waitForIdle()
         compose.runOnIdle { setup(state) }
         compose.waitForIdle()
+        return state
     }
 
     private fun typeAtEnd(s: WorkbenchState, text: String) {
@@ -111,7 +115,67 @@ class SnippetTouchTargetTest {
         assertEquals(2, it.lsp.completionPopup!!.filteredItems.size)
     }
 
-    private fun picker() = open("src/lib.rs", code) { it.commands.get(CommandIds.INSERT_SNIPPET)!!.run() }
+    private fun picker(): WorkbenchState = open("src/lib.rs", code) { it.commands.get(CommandIds.INSERT_SNIPPET)!!.run() }
+
+    /**
+     * What the Insert Snippet list shows of each row it has composed: a row is whole (its visible part is
+     * its laid-out height) or not on screen at all, never a cut one, and its hit area and its label are
+     * the same. `boundsInRoot` is what the list lets through, so a row it clips is shorter than its size.
+     */
+    private fun assertWholeRows(state: WorkbenchState, where: String) {
+        val list = compose.onNodeWithTag("palette-list").fetchSemanticsNode().boundsInRoot
+        val rows = compose.onAllNodesWithTag("palette-row").fetchSemanticsNodes()
+        val whole = rows.filter { it.boundsInRoot.height > 0.5f }
+        assertTrue("$where: whole rows on screen, ${rows.size} composed", whole.size >= 5)
+        for (row in rows) {
+            val seen = row.boundsInRoot.height
+            val laid = row.size.height.toFloat()
+            assertTrue("$where: a row shows $seen of $laid px", seen <= 0.5f || seen >= laid - 0.5f)
+            if (seen > 0.5f) {
+                assertTrue("$where: a row leaves the list: ${row.boundsInRoot} in $list", row.boundsInRoot.top >= list.top - 0.5f && row.boundsInRoot.bottom <= list.bottom + 0.5f)
+            }
+        }
+        // The labels too: each one drawn is whole, inside its row.
+        val labels = state.snippetPick().items().map { it.label }.toSet()
+        var drawn = 0
+        for (label in labels) {
+            for (node in compose.onAllNodesWithText(label, useUnmergedTree = true).fetchSemanticsNodes()) {
+                val seen = node.boundsInRoot.height
+                if (seen <= 0.5f) continue
+                drawn++
+                assertTrue("$where: the label \"$label\" is cut: $seen of ${node.size.height} px", seen >= node.size.height - 0.5f)
+            }
+        }
+        assertTrue("$where: labels are drawn, $drawn", drawn >= 5)
+    }
+
+    private fun assertListFitsWholeRows() {
+        val state = picker()
+        val total = state.snippetPick().items().size
+        assertTrue("the built-in Rust list scrolls: $total rows", total >= 10)
+        assertWholeRows(state, "initial")
+        for (index in listOf(3, total / 2, total - 1)) {
+            compose.onNodeWithTag("palette-list").performScrollToIndex(index)
+            compose.waitForIdle()
+            assertWholeRows(state, "scrolled to row $index")
+        }
+        // At the end the last row is on screen, whole.
+        val last = state.snippetPick().items().last().label
+        assertTrue(
+            "the last row, \"$last\", is drawn whole at the end",
+            compose.onAllNodesWithText(last, useUnmergedTree = true).fetchSemanticsNodes()
+                .any { it.boundsInRoot.height >= it.size.height - 0.5f && it.boundsInRoot.height > 0.5f },
+        )
+    }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phonePickerListShowsWholeRows() = assertListFitsWholeRows()
+
+    @Test @Config(qualifiers = "w700dp-h1000dp-xhdpi")
+    fun middlePickerListShowsWholeRows() = assertListFitsWholeRows()
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletPickerListShowsWholeRows() = assertListFitsWholeRows()
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
     fun phoneCompletionRows() { completion(); assertTargets("completion-row", 4) }

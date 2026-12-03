@@ -1,8 +1,10 @@
 package dev.ferride.ui
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.ferride.editor.Contrast
 import dev.ferride.theme.WorkbenchColors
 
 /** The smallest height of a row that is tapped (Material and Android accessibility guidance). */
@@ -28,6 +30,14 @@ internal object RowColors {
         if (selected) c.listActiveSelectionBackground else c.quickInputBackground
 
     fun pickerLabel(c: WorkbenchColors): Color = c.inputForeground
+
+    /**
+     * The ink of the letters a filter matched (drawn bold): the theme's focus blue where it reads on the
+     * row's fill at 4.5:1, else the nearest color of its hue that does ([Contrast.readable]). The dark
+     * theme's blue on its selection fill is 3.56:1 as it comes.
+     */
+    fun pickerMatch(selected: Boolean, c: WorkbenchColors): Color =
+        Color(Contrast.readable(c.focusBorder.toArgb(), pickerBackground(selected, c).toArgb()))
 
     /** The grey of a description is for the plain row: on the selection fill it is under 4.5:1 in both themes. */
     fun pickerSecondary(selected: Boolean, c: WorkbenchColors): Color =

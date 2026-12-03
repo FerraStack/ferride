@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -497,6 +498,117 @@ class SnippetsTest {
         view.indent()
         assertEquals("stop 3 is gone: straight to the final cursor", "a zz".length, model.selection.head)
         assertFalse(view.snippetActive)
+    }
+
+    // ----- replacing a parent whole takes its empty children with it ---------------------------------
+
+    @Test
+    fun anEmptyChildAtTheStartOfAReplacedParentIsGoneSoTabEndsAtTheFinalCursor() {
+        val (view, model) = editor()
+        view.insertSnippet(Snippets.expand("\${1:\$2a}\$0"))
+        assertEquals("a", view.selected())
+        view.keyboard().commitText("b", 1)
+        assertEquals("b\n", model.text())
+        view.indent()
+        assertEquals("stop 2 sat inside the replaced text: on to \$0, after b", Sel.caret(1), model.selection)
+        assertFalse(view.snippetActive)
+    }
+
+    @Test
+    fun anEmptyChildAtTheEndOfAReplacedParentIsGoneToo() {
+        val (view, model) = editor()
+        view.insertSnippet(Snippets.expand("\${1:a\$2}\$0"))
+        view.keyboard().commitText("b", 1)
+        assertEquals("b\n", model.text())
+        view.indent()
+        assertEquals(Sel.caret(1), model.selection)
+        assertFalse(view.snippetActive)
+    }
+
+    @Test
+    fun theStopsBesideAReplacedParentStayOnTheWalk() {
+        val (view, model) = editor()
+        // 5 sits just before the parent, 4 just after it, 2 and 3 are the parent's own edge children.
+        view.insertSnippet(Snippets.expand("\$5\${1:\$2a\$3}\$4\$0"))
+        assertEquals("a", view.selected())
+        view.keyboard().commitText("b", 1)
+        assertEquals("b\n", model.text())
+        view.indent()
+        assertEquals("stop 4, right after the parent", Sel.caret(1), model.selection)
+        view.indent()
+        assertEquals("stop 5, right before it", Sel.caret(0), model.selection)
+        view.indent()
+        assertEquals("then \$0", Sel.caret(1), model.selection)
+    }
+
+    @Test
+    fun anEditInsideAParentLeavesItsEmptyChildrenAlone() {
+        val (view, model) = editor()
+        view.insertSnippet(Snippets.expand("\${1:\$2ab}\$0"))
+        assertEquals("ab", view.selected())
+        model.selection = Sel(1, 2) // only the b is replaced: the parent isn't
+        view.keyboard().commitText("c", 1)
+        assertEquals("ac\n", model.text())
+        view.indent()
+        assertEquals("stop 2 is still at the start of the parent", Sel.caret(0), model.selection)
+    }
+
+    // ----- mirrors and the size of the snippet ----------------------------------------------------
+
+    private val paste128KiB = ("x".repeat(63) + "\n").repeat(2048)
+
+    @Test
+    fun aPasteThatWouldGrowTheCopiesPastTheLimitKeepsTheEditAndEndsTheWalk() {
+        val (view, model) = editor()
+        val ended = mutableListOf<String>()
+        view.onSnippetEnded = { ended += it }
+        view.insertSnippet(Snippets.expand("\$1".repeat(4095) + "\$0"))
+        assertTrue(view.snippetActive)
+        view.keyboard().commitText(paste128KiB, 1) // 4,094 copies of 128 KiB: about 512 MiB
+        assertEquals("the user's text is there and no copy was written", paste128KiB + "\n", model.text())
+        assertFalse("the walk is over", view.snippetActive)
+        assertEquals(1, ended.size)
+        assertTrue(ended.single(), ended.single().startsWith("The snippet ended") && "1,048,576" in ended.single())
+        assertTrue("one Undo takes the paste back", model.undo())
+        assertEquals("\n", model.text())
+    }
+
+    @Test
+    fun aSmallPasteStillReachesEveryCopy() {
+        val (view, model) = editor()
+        val ended = mutableListOf<String>()
+        view.onSnippetEnded = { ended += it }
+        view.insertSnippet(Snippets.expand("\$1".repeat(4095) + "\$0"))
+        view.keyboard().commitText("y".repeat(20), 1)
+        assertEquals("y".repeat(20 * 4095) + "\n", model.text())
+        assertTrue(view.snippetActive)
+        assertTrue(ended.isEmpty())
+    }
+
+    @Test
+    fun theCopiesAreMeasuredAsOneBatchAtAndJustAboveTheLimit() {
+        fun session(limit: Int): Pair<SnippetSession, FakeEditorModel> {
+            val m = FakeEditorModel("", "a.rs")
+            val e = Snippets.expand("\$1 \$1 \$1\$0") // "  ": the stop and two copies
+            m.replace(0, 0, e.text, false)
+            return SnippetSession.create(m, e, 0, e.text.length, limit) to m
+        }
+        // Typing "ab" makes 4 characters and its two copies add 4 more: 8.
+        val (atLimit, m1) = session(limit = 8)
+        m1.selection = Sel.caret(0)
+        atLimit.snapshot(m1) // as the view does after it places the caret itself
+        m1.insert("ab", true)
+        assertTrue(atLimit.onEdit(m1))
+        assertEquals("ab ab ab", m1.text())
+        assertNull(atLimit.endReason)
+
+        val (over, m2) = session(limit = 7)
+        m2.selection = Sel.caret(0)
+        over.snapshot(m2)
+        m2.insert("ab", true)
+        assertFalse("one character over: the walk ends", over.onEdit(m2))
+        assertEquals("no copy was written, not even the first", "ab  ", m2.text())
+        assertTrue(over.endReason!!.contains("7 characters"))
     }
 
     // ----- Undo and Redo of a mirrored edit -----------------------------------------------------

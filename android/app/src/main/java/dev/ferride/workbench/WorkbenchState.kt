@@ -1698,6 +1698,8 @@ class WorkbenchState(
         scope.launch {
             withContext(io) { runCatching { install(language, text) } }
                 .onSuccess { count ->
+                    // A popup that is open keeps the rows it was built with: they go, the server's stay.
+                    lsp.onSnippetsReplaced(language)
                     message = "Imported $count snippet${if (count == 1) "" else "s"} for ${Languages.displayName(language)}"
                     log("Imported $fileName as the $language snippets ($count)")
                 }
