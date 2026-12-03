@@ -225,7 +225,13 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (w != oldw) wrap = null
+        if (w != oldw) {
+            // A width change re-wraps every line: keep the same source position on top
+            // instead of the old pixel offset, which would now mean a different row.
+            val anchor = topAnchor()
+            wrap = null
+            anchor?.let { restoreTopAnchor(it) }
+        }
         if (h != oldh) post { ensureCaretVisible() }
         if (w != oldw || h != oldh) {
             post {
@@ -402,8 +408,33 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     private fun breaksOf(line: Int): IntArray = wrapInfo()?.breaks?.getOrNull(line) ?: NO_BREAKS
     private fun indentOf(line: Int): Float = wrapInfo()?.indent?.getOrNull(line) ?: 0f
 
-    private fun lineOfRow(row: Int): Int {
-        val w = wrapInfo() ?: return row.coerceIn(0, lineCount() - 1)
+    /** Top of the viewport as a source position: line, column where its row starts, px into the row. */
+    private class TopAnchor(val line: Int, val col: Int, val offsetPx: Float)
+
+    /** The top anchor under the wrap in force before a width change (null if none or stale). */
+    private fun topAnchor(): TopAnchor? {
+        val old = wrap ?: return null
+        if (!wrapping || old.version != liveModel?.version) return null
+        val row = (sy / lineHeight).toInt().coerceIn(0, max(0, old.rowStart.last() - 1))
+        val line = lineOfRow(row, old)
+        val inLine = (row - old.rowStart[line]).coerceIn(0, old.breaks[line].size - 1)
+        return TopAnchor(line, old.breaks[line][inLine], (sy - row * lineHeight).coerceIn(0f, lineHeight))
+    }
+
+    private fun restoreTopAnchor(a: TopAnchor) {
+        val line = a.line.coerceIn(0, max(0, lineCount() - 1))
+        val row = rowStartOf(line) + rowIn(breaksOf(line), a.col)
+        sy = (row * lineHeight + a.offsetPx).coerceIn(0f, maxScrollY)
+    }
+
+    /** First source line shown at the top of the viewport (0-based). */
+    internal val topVisibleLine: Int get() = lineOfRow((sy / lineHeight).toInt().coerceAtLeast(0))
+
+    /** Visual rows in the document: wrapped rows with word wrap, else one per line. */
+    internal val visualRowCount: Int get() = totalRows()
+
+    private fun lineOfRow(row: Int, from: Wrap? = wrapInfo()): Int {
+        val w = from ?: return row.coerceIn(0, lineCount() - 1)
         val rs = w.rowStart
         var lo = 0
         var hi = rs.size - 2

@@ -133,13 +133,46 @@ fn inline_image_keeps_the_text_on_both_sides_in_order() {
 }
 
 #[test]
-fn inline_image_in_a_list_item_and_a_table_cell_loses_nothing() {
+fn inline_image_in_a_list_item_stays_in_the_item() {
     let b = blocks("- see ![pic](p.png) here\n- next\n");
-    let seen: Vec<_> = b.iter().map(texts).collect();
-    assert_eq!(seen, vec!["see ", "pic", " here", "next"]);
-    assert!(matches!(b[0].kind, BlockKind::ListItem { .. }));
-    assert!(matches!(b[3].kind, BlockKind::ListItem { .. }));
+    let seen: Vec<_> = b.iter().map(|b| (texts(b), b.kind.clone())).collect();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[0].0, "see pic here");
+    assert!(matches!(seen[0].1, BlockKind::ListItem { number: 1, .. }));
+    assert_eq!(seen[1].0, "next");
+    assert!(matches!(seen[1].1, BlockKind::ListItem { number: 2, .. }));
+}
 
+#[test]
+fn inline_image_in_a_heading_keeps_the_heading_block() {
+    let b = blocks("# ![logo](logo.png) Release notes\n\nbody\n");
+    let seen: Vec<_> = b.iter().map(|b| (b.kind.clone(), texts(b))).collect();
+    assert_eq!(
+        seen,
+        vec![
+            (BlockKind::Heading { level: 1 }, "logo Release notes".to_string()),
+            (BlockKind::Paragraph, "body".to_string()),
+        ]
+    );
+    // Text before the image keeps its order inside the heading too.
+    let b = blocks("## Hi ![x](x.png) there\n");
+    assert_eq!(b.len(), 1);
+    assert_eq!(b[0].kind, BlockKind::Heading { level: 2 });
+    assert_eq!(texts(&b[0]), "Hi x there");
+}
+
+#[test]
+fn inline_image_without_alt_shows_its_source_in_heading_and_item() {
+    let h = blocks("# ![](a.png) T\n");
+    assert_eq!(h[0].kind, BlockKind::Heading { level: 1 });
+    assert_eq!(texts(&h[0]), "a.png T");
+    let l = blocks("- ![](b.png)\n");
+    assert!(matches!(l[0].kind, BlockKind::ListItem { .. }));
+    assert_eq!(texts(&l[0]), "b.png");
+}
+
+#[test]
+fn inline_image_in_a_table_cell_loses_nothing() {
     let t = blocks("| a |\n|---|\n| x ![i](i.png) y |\n");
     match &t[1].kind {
         BlockKind::TableRow { cells, .. } => {

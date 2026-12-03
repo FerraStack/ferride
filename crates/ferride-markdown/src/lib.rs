@@ -277,8 +277,11 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
                     style.link.pop();
                 }
                 TagEnd::Image => {
-                    if let Some((source, line, alt_start)) = image.take() {
-                        if current.is_some() {
+                    // Only a plain paragraph is split around the image; headings,
+                    // list items and table cells keep the placeholder inline.
+                    let split = matches!(current, Some((BlockKind::Paragraph, _)));
+                    match image.take() {
+                        Some((source, line, alt_start)) if split => {
                             // The alt text arrived as Text events after `alt_start`.
                             let alt = spans.split_off(alt_start.min(spans.len()));
                             // Text before the image stays in its own block, in order.
@@ -293,7 +296,13 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
                             // Text after the image continues as a plain paragraph.
                             current = Some((BlockKind::Paragraph, line));
                         }
-                        // Inside a table cell the alt text simply stays in the cell.
+                        Some((source, _, alt_start)) => {
+                            // Inert inline placeholder: the alt text, or the source when empty.
+                            if spans.len() <= alt_start {
+                                push_text(&mut spans, &style, &source, false);
+                            }
+                        }
+                        None => {}
                     }
                 }
                 _ => {}

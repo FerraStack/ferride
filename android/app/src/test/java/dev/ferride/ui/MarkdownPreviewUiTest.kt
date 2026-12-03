@@ -7,7 +7,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
+import dev.ferride.editor.CodeEditorView
 import dev.ferride.workbench.FakeWorkspaceBackend
+import dev.ferride.workbench.InMemorySettingsStore
 import dev.ferride.workbench.SampleProject
 import dev.ferride.workbench.TabKind
 import dev.ferride.workbench.WorkbenchState
@@ -127,5 +129,40 @@ class MarkdownPreviewUiTest {
         compose.waitForIdle()
         assertEquals(0, count("Alpha heading"))
         assertSame("the editor view survives closing the preview", before, state.editor)
+    }
+
+    @Test
+    fun theSideLayoutKeepsTheTopSourceLineWithWordWrap() {
+        // Lines that fit at the full editor width but wrap in the half-width split.
+        val long = (0 until 300).joinToString("\n") { "Line %03d ".format(it) + "word ".repeat(14).trim() }
+        val wrapBackend = FakeWorkspaceBackend(initialFiles = SampleProject.files + mapOf("W.md" to long))
+        val state = WorkbenchState(
+            wrapBackend,
+            CoroutineScope(Dispatchers.Unconfined),
+            Dispatchers.Unconfined,
+            settingsStore = InMemorySettingsStore("""{ "editor.wordWrap": "on" }"""),
+        ).also { it.start("W.md") }
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.waitForIdle()
+        assertTrue("a wide window docks the side bar", state.sideBarDocked)
+        val view = state.editor as CodeEditorView
+        val fullRows = view.visualRowCount
+        assertEquals("the lines fit at full width", 300, fullRows)
+
+        view.goToLine(285)
+        compose.waitForIdle()
+        val top = view.topVisibleLine
+        assertTrue("scrolled near the end (top line $top)", top in 200..285)
+
+        state.openMarkdownPreview(toSide = true)
+        compose.waitForIdle()
+        assertSame(view, state.editor)
+        assertTrue("the lines wrap in the split", view.visualRowCount > fullRows)
+        assertEquals("opening the side pane keeps the top source line", top, view.topVisibleLine)
+
+        state.openMarkdownPreview(toSide = true)
+        compose.waitForIdle()
+        assertEquals(fullRows, view.visualRowCount)
+        assertEquals("closing the side pane keeps the top source line", top, view.topVisibleLine)
     }
 }
