@@ -237,7 +237,17 @@ fi
 sleep 2
 alive "open terminal"
 # TerminalView calls requestFocus() on attach; send command directly to PTY.
-adb shell input text "touch%se2e_pty_verified.txt"
+# One character per adb call: a single `input text` can deliver its first letters out of order to the terminal ("otuch"),
+# which ran no command and left the Ferrux home without the marker file.
+type_slowly() {
+  local text="$1" i c
+  for ((i = 0; i < ${#text}; i++)); do
+    c="${text:i:1}"
+    [ "$c" = " " ] && c="%s"
+    adb shell input text "$c"
+  done
+}
+type_slowly "touch e2e_pty_verified.txt"
 adb shell input keyevent 66
 sleep 2
 adb exec-out screencap -p > "$OUT/e2e_terminal.png"
