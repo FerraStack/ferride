@@ -101,7 +101,8 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
     let mut in_head = false;
     let mut cells: Vec<Vec<Span>> = Vec::new();
     let mut code: Option<(String, String, u32)> = None;
-    let mut image: Option<(String, u32)> = None;
+    // Image being read: (source, line, index in `spans` where its alt text starts).
+    let mut image: Option<(String, u32, usize)> = None;
 
     let push_text = |spans: &mut Vec<Span>, style: &Style, text: &str, code: bool| {
         spans.push(Span {
@@ -217,7 +218,12 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
                 Tag::Strong => style.bold += 1,
                 Tag::Strikethrough => style.strike += 1,
                 Tag::Link { dest_url, .. } => style.link.push(dest_url.to_string()),
-                Tag::Image { dest_url, .. } => image = Some((dest_url.to_string(), line)),
+                Tag::Image { dest_url, .. } => image = Some((dest_url.to_string(), line, spans.len())),
+                Tag::HtmlBlock => {
+                    // A standalone HTML block is shown as inert literal text.
+                    flush(&mut out, &mut current, &mut spans, &lists, quote_depth);
+                    code = Some((String::new(), String::new(), line));
+                }
                 _ => {}
             },
             Event::End(tag) => match tag {
@@ -233,7 +239,7 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
                     flush(&mut out, &mut current, &mut spans, &lists, quote_depth);
                     quote_depth = quote_depth.saturating_sub(1);
                 }
-                TagEnd::CodeBlock => {
+                TagEnd::CodeBlock | TagEnd::HtmlBlock => {
                     if let Some((language, text, line)) = code.take() {
                         let text = text.strip_suffix('\n').unwrap_or(&text).to_owned();
                         out.push(Block {
@@ -271,17 +277,23 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
                     style.link.pop();
                 }
                 TagEnd::Image => {
-                    if let Some((source, line)) = image.take() {
-                        // The alt text arrived as Text events into `spans`.
-                        let alt = std::mem::take(&mut spans);
-                        flush(&mut out, &mut current, &mut spans, &lists, quote_depth);
-                        out.push(Block {
-                            kind: BlockKind::Image { source },
-                            spans: alt,
-                            list_depth: 0,
-                            quote_depth,
-                            line,
-                        });
+                    if let Some((source, line, alt_start)) = image.take() {
+                        if current.is_some() {
+                            // The alt text arrived as Text events after `alt_start`.
+                            let alt = spans.split_off(alt_start.min(spans.len()));
+                            // Text before the image stays in its own block, in order.
+                            flush(&mut out, &mut current, &mut spans, &lists, quote_depth);
+                            out.push(Block {
+                                kind: BlockKind::Image { source },
+                                spans: alt,
+                                list_depth: lists.len().saturating_sub(1) as u32,
+                                quote_depth,
+                                line,
+                            });
+                            // Text after the image continues as a plain paragraph.
+                            current = Some((BlockKind::Paragraph, line));
+                        }
+                        // Inside a table cell the alt text simply stays in the cell.
                     }
                 }
                 _ => {}
@@ -313,7 +325,13 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
                     pending_check = Some(done);
                 }
             }
-            Event::Html(t) | Event::InlineHtml(t) => push_text(&mut spans, &style, &t, true),
+            Event::Html(t) | Event::InlineHtml(t) => {
+                if let Some((_, text, _)) = code.as_mut() {
+                    text.push_str(&t);
+                } else {
+                    push_text(&mut spans, &style, &t, true);
+                }
+            }
             _ => {}
         }
     }

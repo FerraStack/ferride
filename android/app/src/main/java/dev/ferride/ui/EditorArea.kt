@@ -100,17 +100,17 @@ fun EditorArea(state: WorkbenchState, modifier: Modifier = Modifier) {
             model != null -> {
                 Breadcrumbs(state, tab)
                 // Open Preview to the Side: the rendered file next to its editor on wide windows.
-                if (state.sideBarDocked && state.sidePreview == tab.path) {
-                    Row(Modifier.weight(1f)) {
-                        CodeEditor(state, tab, model, Modifier.weight(1f).fillMaxHeight())
+                // The editor stays at one call site in every layout, so opening or
+                // closing the preview keeps the same view (and its scroll position).
+                Row(Modifier.weight(1f)) {
+                    CodeEditor(state, tab, model, Modifier.weight(1f).fillMaxHeight())
+                    if (state.sideBarDocked && state.sidePreview == tab.path) {
                         Box(Modifier.width(1.dp).fillMaxHeight().background(c.panelBorder))
                         Column(Modifier.weight(1f).fillMaxHeight()) {
                             SidePreviewHeader(state, tab)
                             MarkdownPreview(state, tab.path, Modifier.weight(1f))
                         }
                     }
-                } else {
-                    CodeEditor(state, tab, model, Modifier.weight(1f))
                 }
             }
         }

@@ -18,6 +18,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -83,6 +86,8 @@ class WorkbenchScreenshotTest {
         /** Capture every window (dialogs), not just the Compose root. */
         wholeScreen: Boolean = false,
         host: WorkspaceHost? = null,
+        /** Text that must be rendered inside the Markdown preview pane before capturing (its parse is off-thread). */
+        awaitPreviewText: String? = null,
         setup: (WorkbenchState) -> Unit = {},
     ) {
         val state = WorkbenchState(
@@ -114,6 +119,12 @@ class WorkbenchScreenshotTest {
         compose.waitForIdle()
         compose.runOnIdle { afterContent(state) }
         compose.waitForIdle()
+        if (awaitPreviewText != null) {
+            // Fails with a timeout when the preview never renders, instead of capturing an empty pane.
+            val inPreview = hasText(awaitPreviewText) and hasAnyAncestor(hasTestTag(MARKDOWN_PREVIEW_TAG))
+            compose.waitUntil(10_000) { compose.onAllNodes(inPreview).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+        }
         interact()
         compose.waitForIdle()
         val suffix = when (dark) {
@@ -343,22 +354,23 @@ class WorkbenchScreenshotTest {
     }
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
-    fun phoneMarkdownPreviewDark() = shoot("phone_markdown_preview", dark = true, backend = markdownBackend, setup = ::markdownPreview)
+    fun phoneMarkdownPreviewDark() = shoot("phone_markdown_preview", dark = true, backend = markdownBackend, awaitPreviewText = MARKDOWN_HEADING, setup = ::markdownPreview)
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
-    fun phoneMarkdownPreviewLight() = shoot("phone_markdown_preview", dark = false, backend = markdownBackend, setup = ::markdownPreview)
+    fun phoneMarkdownPreviewLight() = shoot("phone_markdown_preview", dark = false, backend = markdownBackend, awaitPreviewText = MARKDOWN_HEADING, setup = ::markdownPreview)
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
-    fun tabletMarkdownPreviewDark() = shoot("tablet_markdown_preview", dark = true, backend = markdownBackend, setup = ::markdownPreview)
+    fun tabletMarkdownPreviewDark() = shoot("tablet_markdown_preview", dark = true, backend = markdownBackend, awaitPreviewText = MARKDOWN_HEADING, setup = ::markdownPreview)
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
-    fun tabletMarkdownPreviewLight() = shoot("tablet_markdown_preview", dark = false, backend = markdownBackend, setup = ::markdownPreview)
+    fun tabletMarkdownPreviewLight() = shoot("tablet_markdown_preview", dark = false, backend = markdownBackend, awaitPreviewText = MARKDOWN_HEADING, setup = ::markdownPreview)
 
     /** Open Preview to the Side on a wide window: the editor and its rendered preview next to each other. */
     private fun sideBySide(dark: Boolean) = shoot(
         "tablet_markdown_preview_side",
         dark = dark,
         backend = markdownBackend,
+        awaitPreviewText = MARKDOWN_HEADING,
         // The docked layout is decided by the window width; the first composition sets it.
         afterContent = { it.openMarkdownPreview(toSide = true) },
         setup = { it.openFile("${it.backend.root}/NOTES.md", preview = false) },
@@ -462,6 +474,8 @@ private fun FakeKeyboard(dark: Boolean) {
         }
     }
 }
+
+private const val MARKDOWN_HEADING = "Ferride notes"
 
 private val MARKDOWN_SAMPLE = """
 # Ferride notes

@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -69,14 +70,19 @@ fun MarkdownPreview(state: WorkbenchState, sourcePath: String, modifier: Modifie
     val source = state.previewSourceModel(sourcePath)
     // Re-read when the source editor changes.
     val revision = state.tabs.firstOrNull { it.model === source && source != null }?.revision ?: 0
-    val blocks by produceState(emptyList<MdBlock>(), source, revision) {
+    // Keyed by the source path as well: two closed files both have (no model, revision 0),
+    // so the model and revision alone would keep showing the previous document.
+    val parsed by produceState(ParsedPreview(sourcePath, emptyList()), sourcePath, source, revision) {
         val text = source?.takeIf { !it.isClosed }?.text()
-        value = withContext(Dispatchers.Default) {
+        val result = withContext(Dispatchers.Default) {
             runCatching { markdownBlocks(text ?: state.readPreviewSource(sourcePath)) }.getOrDefault(emptyList())
         }
+        value = ParsedPreview(sourcePath, result)
     }
+    // Never show another file's blocks under this path while its own parse is pending.
+    val blocks = parsed.blocks.takeIf { parsed.path == sourcePath }.orEmpty()
     LazyColumn(
-        modifier.fillMaxSize().background(c.editorBackground).padding(horizontal = 26.dp),
+        modifier.testTag(MARKDOWN_PREVIEW_TAG).fillMaxSize().background(c.editorBackground).padding(horizontal = 26.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
         item { Spacer(Modifier.height(16.dp)) }
@@ -84,6 +90,11 @@ fun MarkdownPreview(state: WorkbenchState, sourcePath: String, modifier: Modifie
         item { Spacer(Modifier.height(48.dp)) }
     }
 }
+
+/** Test tag of the rendered preview pane (a tab or the docked side pane). */
+internal const val MARKDOWN_PREVIEW_TAG = "markdown-preview"
+
+private class ParsedPreview(val path: String, val blocks: List<MdBlock>)
 
 @Composable
 private fun MarkdownBlock(block: MdBlock, previous: MdBlock?) {

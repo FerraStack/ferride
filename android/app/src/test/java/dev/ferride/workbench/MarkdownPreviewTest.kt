@@ -58,10 +58,19 @@ class MarkdownPreviewTest {
 
     @Test
     fun readsTheClosedFileInItsOwnEncoding() {
-        val backend = FakeWorkspaceBackend(encodingOf = mapOf("README.md" to "windows1252"))
+        // The raw (readFile) text and the encoding-aware (openText) text differ, with
+        // non-ASCII characters, so only the encoding-aware read can produce the result.
+        val raw = "# grÃ¼Ã\u009Fe"
+        val decoded = "# grüße"
+        val backend = FakeWorkspaceBackend(
+            initialFiles = SampleProject.files + ("README.md" to raw),
+            encodingOf = mapOf("README.md" to "windows1252"),
+            decodedText = mapOf("README.md" to decoded),
+        )
         val s = state(backend)
         s.closeTab(0)
-        assertTrue(s.readPreviewSource(s.readme).startsWith("# hello-ferride"))
+        assertEquals(raw, backend.readFile(s.readme))
+        assertEquals(decoded, s.readPreviewSource(s.readme))
     }
 
     @Test

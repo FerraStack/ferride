@@ -135,6 +135,8 @@ class FakeWorkspaceBackend(
     /** Editor models for opened files (tests pass `RustEditorModel::create` for real highlighting). */
     private val modelFactory: (text: String, fileName: String) -> EditorModel = ::FakeEditorModel,
     private val ferruxProvider: () -> FerruxStatus = { FerruxStatus.NotInstalled },
+    /** Relative path → what [openText] decodes the file to, when that differs from the raw [readFile] text. */
+    private val decodedText: Map<String, String> = emptyMap(),
 ) : WorkspaceBackend {
     override val supportsTextSearch: Boolean get() = kind != WorkspaceKind.SAF
 
@@ -173,7 +175,7 @@ class FakeWorkspaceBackend(
     override fun openText(path: String, encoding: String?): OpenedText {
         val id = encoding ?: encodingOf[rel(path)] ?: "utf8"
         val label = FAKE_ENCODINGS.firstOrNull { it.id == id }?.label ?: id
-        return OpenedText(readFile(path), id, label, false)
+        return OpenedText(decodedText[rel(path)] ?: readFile(path), id, label, false)
     }
 
     override fun writeText(path: String, contents: String, encoding: String) = writeFile(path, contents)

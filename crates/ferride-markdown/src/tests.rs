@@ -112,3 +112,52 @@ fn raw_html_stays_literal_text_and_images_are_never_resolved() {
     );
     assert_eq!(texts(image), "remote");
 }
+
+#[test]
+fn inline_image_keeps_the_text_on_both_sides_in_order() {
+    let b = blocks("Before ![alt](image.png) after.\n");
+    let seen: Vec<_> = b.iter().map(|b| (b.kind.clone(), texts(b))).collect();
+    assert_eq!(
+        seen,
+        vec![
+            (BlockKind::Paragraph, "Before ".to_string()),
+            (
+                BlockKind::Image {
+                    source: "image.png".into()
+                },
+                "alt".to_string()
+            ),
+            (BlockKind::Paragraph, " after.".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn inline_image_in_a_list_item_and_a_table_cell_loses_nothing() {
+    let b = blocks("- see ![pic](p.png) here\n- next\n");
+    let seen: Vec<_> = b.iter().map(texts).collect();
+    assert_eq!(seen, vec!["see ", "pic", " here", "next"]);
+    assert!(matches!(b[0].kind, BlockKind::ListItem { .. }));
+    assert!(matches!(b[3].kind, BlockKind::ListItem { .. }));
+
+    let t = blocks("| a |\n|---|\n| x ![i](i.png) y |\n");
+    match &t[1].kind {
+        BlockKind::TableRow { cells, .. } => {
+            let cell: String = cells[0].iter().map(|s| s.text.as_str()).collect();
+            assert_eq!(cell, "x i y");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn standalone_html_block_is_inert_literal_text() {
+    let b = blocks("<div>literal</div>");
+    assert_eq!(b.len(), 1, "{b:?}");
+    assert_eq!(texts(&b[0]), "<div>literal</div>");
+    assert!(b[0].spans.iter().all(|s| s.code && s.link.is_none()));
+
+    let multi = blocks("<div>\n<b>x</b>\n</div>\n\nafter\n");
+    assert_eq!(texts(&multi[0]), "<div>\n<b>x</b>\n</div>");
+    assert_eq!(texts(&multi[1]), "after");
+}
