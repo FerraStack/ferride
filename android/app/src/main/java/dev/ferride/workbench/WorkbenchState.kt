@@ -1694,12 +1694,15 @@ class WorkbenchState(
             message = "Name the file after its language (rust.json) or open a file of that language first"
             return
         }
-        runCatching { install(language, text) }
-            .onSuccess { count ->
-                message = "Imported $count snippet${if (count == 1) "" else "s"} for ${Languages.displayName(language)}"
-                log("Imported $fileName as the $language snippets ($count)")
-            }
-            .onFailure { message = "Couldn't import $fileName: ${it.readableMessage()}" }
+        // Checking every entry (each body is expanded once) and writing the file is not main-thread work.
+        scope.launch {
+            withContext(io) { runCatching { install(language, text) } }
+                .onSuccess { count ->
+                    message = "Imported $count snippet${if (count == 1) "" else "s"} for ${Languages.displayName(language)}"
+                    log("Imported $fileName as the $language snippets ($count)")
+                }
+                .onFailure { message = "Couldn't import $fileName: ${it.readableMessage()}" }
+        }
     }
 
     /** The editor selected a snippet tab stop (see [LspManager.onSnippetStop]). */

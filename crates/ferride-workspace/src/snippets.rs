@@ -694,7 +694,7 @@ impl<'a> Renderer<'a> {
         let end = self.len16;
         if !self.stops.contains_key(&0) {
             let id = self.next_id;
-            self.stops.insert(0, vec![end..end]);
+            self.stops.insert(0, std::iter::once(end..end).collect());
             self.places.insert(0, vec![Place { id, parent: None }]);
         }
         let mut order: Vec<u32> = self.stops.keys().copied().filter(|n| *n > 0).collect();

@@ -2,6 +2,7 @@ package dev.ferride.ui
 
 import android.content.Context
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onRoot
@@ -67,9 +68,15 @@ class SnippetTouchTargetTest {
         }
     }
 
-    /** The tap areas of the rows tagged [tag], top to bottom, with what is drawn of the window. */
+    /**
+     * The tap areas of the rows tagged [tag], top to bottom: the rectangle a row lays out (a row at the
+     * edge of a scrolling list is cut by it in `boundsInRoot`, but its target is the whole row), and
+     * what is drawn of the window.
+     */
     private fun rows(tag: String): Pair<List<Rect>, Rect> {
-        val rows = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().map { it.boundsInRoot }.sortedBy { it.top }
+        val rows = compose.onAllNodesWithTag(tag).fetchSemanticsNodes()
+            .map { Rect(it.positionInRoot, androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat())) }
+            .sortedBy { it.top }
         val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
         return rows to root
     }
@@ -81,6 +88,9 @@ class SnippetTouchTargetTest {
         rows.forEachIndexed { i, r ->
             assertTrue("$tag row $i is ${r.height / dp} dp tall", r.height >= 48f * dp - 1f)
             assertTrue("$tag row $i is inside the window: $r in $root", r.left >= root.left && r.right <= root.right)
+        }
+        // The rows that are whole on screen lie inside the window (a row cut by its list is checked above).
+        rows.take(atLeast).forEachIndexed { i, r ->
             assertTrue("$tag row $i is inside the window: $r in $root", r.top >= root.top && r.bottom <= root.bottom)
         }
         rows.zipWithNext().forEachIndexed { i, (a, b) ->

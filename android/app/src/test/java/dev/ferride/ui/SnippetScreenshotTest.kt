@@ -2,7 +2,9 @@ package dev.ferride.ui
 
 import android.content.Context
 import android.view.KeyEvent
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -14,10 +16,14 @@ import dev.ferride.workbench.FakeWorkspaceBackend
 import dev.ferride.workbench.InMemorySettingsStore
 import dev.ferride.workbench.SnippetStore
 import dev.ferride.workbench.WorkbenchState
+import dev.ferride.workbench.userSnippetWriter
+import java.io.File
+import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,12 +52,16 @@ class SnippetScreenshotTest {
         dark: Boolean,
         file: String = "src/lib.rs",
         text: String = code,
+        importable: Boolean = false,
         setup: (WorkbenchState) -> Unit,
     ) {
         val assets = ApplicationProvider.getApplicationContext<Context>().assets
+        // An importable store keeps the user's files as the app does (a folder of `<language>.json` + `.bak`).
+        val dir = if (importable) Files.createTempDirectory("snippets").toFile() else null
         val store = SnippetStore(
             builtIn = { lang -> runCatching { assets.open("snippets/$lang.json").bufferedReader().use { it.readText() } }.getOrNull() },
-            user = { null },
+            user = { lang -> dir?.let { File(it, "$lang.json").takeIf { f -> f.isFile }?.readText() } },
+            writeUser = if (dir != null) userSnippetWriter(dir) else { _, _ -> error("no user snippets here") },
         )
         val state = WorkbenchState(
             FakeWorkspaceBackend(initialFiles = mapOf(file to text)),
@@ -60,12 +70,15 @@ class SnippetScreenshotTest {
             settingsStore = InMemorySettingsStore(),
         )
         state.snippetLoader = store::forLanguage
+        if (importable) state.snippetInstaller = store::install
         state.systemDark = dark
         state.start(file)
         compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
         compose.waitForIdle()
         compose.runOnIdle { setup(state) }
         compose.waitForIdle()
+        // A message (the import's result) is on screen in the frame, not already timed out.
+        state.message?.let { compose.onNodeWithText(it).assertExists() }
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/${name}_${if (dark) "dark" else "light"}.png")
     }
 
@@ -108,6 +121,38 @@ class SnippetScreenshotTest {
     private fun insertSnippetPick(s: WorkbenchState) {
         s.commands.get(CommandIds.INSERT_SNIPPET)!!.run()
         assertNotNull(s.quickPick)
+    }
+
+    // ----- Snippets: Import Snippets File… (the file the system picker hands back) ----------------
+
+    private val importFile =
+        """{ "Smoke import": { "prefix": "zzimport", "body": ["println!(\"imported ${'$'}{1:name}\");", "${'$'}0"], "description": "Imported by the smoke test" } }"""
+    private val notSnippets = """{ "editor.tabSize": 4 }"""
+
+    /** A snippets file was imported: the message says how many, and the file is installed. */
+    private fun importSucceeded(s: WorkbenchState) {
+        s.importSnippets("rust.json", importFile)
+        assertEquals("Imported 1 snippet for Rust", s.message)
+    }
+
+    /** A file that is not made of snippets was refused over a working import: the message says why. */
+    private fun importRefused(s: WorkbenchState) {
+        s.importSnippets("rust.json", importFile)
+        s.importSnippets("rust.json", notSnippets)
+        val message = s.message!!
+        assertTrue(message, message.startsWith("Couldn't import rust.json: "))
+        // The snippet that was installed is still there.
+        assertTrue(s.snippetsFor(s.activeTab).any { it.prefixes.contains("zzimport") })
+    }
+
+    /** After the import its prefix completes like a built-in one. */
+    private fun importUsable(s: WorkbenchState) {
+        s.importSnippets("rust.json", importFile)
+        s.message = null // the completion is the subject of this frame, not the toast
+        typeAtEnd(s, "zzi")
+        val rows = s.lsp.completionPopup!!.filteredItems
+        assertEquals(listOf("zzimport"), rows.map { it.label })
+        assertEquals("Snippet: Imported by the smoke test", rows.single().detail)
     }
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
@@ -190,4 +235,60 @@ class SnippetScreenshotTest {
     @Test @Config(qualifiers = MIDDLE)
     fun middleSnippetChoiceLight() =
         shoot("middle_snippet_choice", dark = false, file = "notes.md", text = "# Todo\n\n", setup = ::choiceStop)
+
+    // The import: success, refusal and the imported prefix in use, at the three widths in both themes.
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneImportOkDark() = shoot("phone_snippet_import_ok", dark = true, importable = true, setup = ::importSucceeded)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneImportOkLight() = shoot("phone_snippet_import_ok", dark = false, importable = true, setup = ::importSucceeded)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneImportRefusedDark() = shoot("phone_snippet_import_refused", dark = true, importable = true, setup = ::importRefused)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneImportRefusedLight() = shoot("phone_snippet_import_refused", dark = false, importable = true, setup = ::importRefused)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneImportUsableDark() = shoot("phone_snippet_import_usable", dark = true, importable = true, setup = ::importUsable)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneImportUsableLight() = shoot("phone_snippet_import_usable", dark = false, importable = true, setup = ::importUsable)
+
+    @Test @Config(qualifiers = MIDDLE)
+    fun middleImportOkDark() = shoot("middle_snippet_import_ok", dark = true, importable = true, setup = ::importSucceeded)
+
+    @Test @Config(qualifiers = MIDDLE)
+    fun middleImportOkLight() = shoot("middle_snippet_import_ok", dark = false, importable = true, setup = ::importSucceeded)
+
+    @Test @Config(qualifiers = MIDDLE)
+    fun middleImportRefusedDark() = shoot("middle_snippet_import_refused", dark = true, importable = true, setup = ::importRefused)
+
+    @Test @Config(qualifiers = MIDDLE)
+    fun middleImportRefusedLight() = shoot("middle_snippet_import_refused", dark = false, importable = true, setup = ::importRefused)
+
+    @Test @Config(qualifiers = MIDDLE)
+    fun middleImportUsableDark() = shoot("middle_snippet_import_usable", dark = true, importable = true, setup = ::importUsable)
+
+    @Test @Config(qualifiers = MIDDLE)
+    fun middleImportUsableLight() = shoot("middle_snippet_import_usable", dark = false, importable = true, setup = ::importUsable)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletImportOkDark() = shoot("tablet_snippet_import_ok", dark = true, importable = true, setup = ::importSucceeded)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletImportOkLight() = shoot("tablet_snippet_import_ok", dark = false, importable = true, setup = ::importSucceeded)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletImportRefusedDark() = shoot("tablet_snippet_import_refused", dark = true, importable = true, setup = ::importRefused)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletImportRefusedLight() = shoot("tablet_snippet_import_refused", dark = false, importable = true, setup = ::importRefused)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletImportUsableDark() = shoot("tablet_snippet_import_usable", dark = true, importable = true, setup = ::importUsable)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletImportUsableLight() = shoot("tablet_snippet_import_usable", dark = false, importable = true, setup = ::importUsable)
 }

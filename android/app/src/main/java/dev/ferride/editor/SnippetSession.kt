@@ -196,7 +196,7 @@ internal class SnippetSession private constructor(
                     }
                 }
                 p == s -> if (grows) span.end += d else { span.start += d; span.end += d }
-                p == t -> if (grows) span.end += d
+                p == t -> { if (grows) span.end += d }
                 else -> span.end += d
             }
             return true

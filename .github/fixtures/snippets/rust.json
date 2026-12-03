@@ -1,0 +1,9 @@
+{
+  // A snippets file in VS Code's format, imported by the release smoke test through the system
+  // document picker (Snippets: Import Snippets File…).
+  "Smoke import": {
+    "prefix": "zzimport",
+    "body": ["println!(\"imported ${1:name}\");", "$0"],
+    "description": "Imported by the smoke test"
+  }
+}

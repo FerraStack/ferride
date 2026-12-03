@@ -1082,7 +1082,7 @@ class SnippetCompletionTest {
         val deep = Snippet("deep", listOf("dp"), "\${1:\${2:\${3:\${4:a}}}} \$1 \$2 \$3 \$0", null)
         val s = state()
         s.insertSnippet(deep)
-        assertEquals("a a a a", s.activeModel!!.text())
+        assertEquals("a a a a ", s.activeModel!!.text())
         assertNull(s.message)
     }
 
