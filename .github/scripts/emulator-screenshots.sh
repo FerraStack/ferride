@@ -48,7 +48,13 @@ alive() {
 
 # UI tree helpers (uiautomator sees Compose text nodes).
 ui_dump() {
+  # UI_DUMP_FLAGS=--windows also dumps the other windows (a Compose Popup is a window of its own, which the default dump of the
+  # active window does not list). Without the flag nothing changes; a build that rejects it falls back to the default dump.
   for _ in 1 2 3; do
+    if [ -n "${UI_DUMP_FLAGS:-}" ] && adb shell uiautomator dump $UI_DUMP_FLAGS /sdcard/ui.xml >/dev/null 2>&1; then
+      adb shell cat /sdcard/ui.xml
+      return 0
+    fi
     if adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; then
       adb shell cat /sdcard/ui.xml
       return 0
@@ -604,6 +610,8 @@ node_bounds() {
 # alternates open above the key (so above the keyboard), then pick one.
 audit_symbols_ime() {
   local theme="$1" kl kt kr kb al at ar ab
+  # The alternates popup is a window of its own: dump all windows while it is open.
+  local UI_DUMP_FLAGS=--windows
   adb shell input tap "$lx" "$ly"
   wait_for_ime true
   read -r kl kt kr kb < <(node_bounds "(") && [ -n "${kl:-}" ] || {
