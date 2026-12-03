@@ -333,11 +333,21 @@ tap_field() {
 }
 
 tap_ime_search() {
-  # The API 34 portrait emulator's Latin keyboard places Search in the
-  # lower-right action key. Tap that key instead of injecting hardware Enter.
-  local density
-  density="$(adb shell wm density | grep -oE '[0-9]+' | tail -1)"
-  adb shell input tap "$((sw - 28 * density / 160))" "$((sh - 48 * density / 160))"
+  # The Search action key of the soft keyboard (not a hardware Enter). Find it in the UI dump among the nodes in the lower
+  # part of the screen (the activity bar has a "Search" button of its own); when the keyboard does not describe its keys,
+  # use where Gboard's Latin layout puts the action key on this emulator: lower right, about 92 % across and 91 % down
+  # (the old fixed offset from the bottom edge landed in the gap under the keys).
+  local x y
+  if read -r x y < <(ui_dump | awk -v RS='<node ' -v minY="$((sh * 8 / 10))" '
+    index($0, "content-desc=\"Search\"") && match($0, /bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"/) {
+      b = substr($0, RSTART, RLENGTH); gsub(/[^0-9]+/, " ", b); split(b, a, " ")
+      cy = int((a[2] + a[4]) / 2)
+      if (cy > minY) { print int((a[1] + a[3]) / 2), cy; exit }
+    }') && [ -n "${x:-}" ]; then
+    adb shell input tap "$x" "$y"
+  else
+    adb shell input tap "$((sw * 92 / 100))" "$((sh * 91 / 100))"
+  fi
 }
 
 audit_launch() {
