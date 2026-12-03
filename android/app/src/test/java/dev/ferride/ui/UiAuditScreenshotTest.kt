@@ -1,5 +1,6 @@
 package dev.ferride.ui
 
+import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import dev.ferride.workbench.CompletionPopupState
 import dev.ferride.workbench.HoverPopupState
@@ -121,14 +122,18 @@ internal fun SemanticsNodeInteraction.assertWholeText(allowEllipsis: Boolean = f
         "overflowH=${result.didOverflowHeight} node=${node.size} constraints=${result.layoutInput.constraints} " +
         "fontScale=${result.layoutInput.density.fontScale}"
     assertTrue("text is cut short (ellipsis or dropped lines): $label [$measured]", allowEllipsis || !result.isCutShort())
-    assertFalse("text box is shorter than its lines: $label [$measured]", result.didOverflowHeight)
+    // A deliberate ellipsis drops lines on purpose, so the paragraph is taller than its box there; otherwise it must fit.
+    if (!allowEllipsis) assertFalse("text box is shorter than its lines: $label [$measured]", result.didOverflowHeight)
     val position = node.positionInRoot
+    // boundsInRoot is the node's box clipped by its ancestors (a scroll edge, a fixed-size parent), so a line that
+    // reaches past it is really cut on screen; positionInRoot and size are the unclipped box.
     val clip = node.boundsInRoot
+    val where = "$measured position=$position clip=$clip"
     for (line in 0 until result.lineCount) {
-        assertTrue("$label left is clipped [$measured]", position.x + result.getLineLeft(line) >= clip.left - 1)
-        assertTrue("$label right is clipped [$measured]", position.x + result.getLineRight(line) <= clip.right + 1)
-        assertTrue("$label top is clipped [$measured]", position.y + result.getLineTop(line) >= clip.top - 1)
-        assertTrue("$label bottom is clipped [$measured]", position.y + result.getLineBottom(line) <= clip.bottom + 1)
+        assertTrue("$label left is clipped [$where]", position.x + result.getLineLeft(line) >= clip.left - 1)
+        assertTrue("$label right is clipped [$where]", position.x + result.getLineRight(line) <= clip.right + 1)
+        assertTrue("$label top is clipped [$where]", position.y + result.getLineTop(line) >= clip.top - 1)
+        assertTrue("$label bottom is clipped [$where]", position.y + result.getLineBottom(line) <= clip.bottom + 1)
     }
     val window = generateSequence(node) { it.parent }.last().boundsInRoot
     assertTrue("$label $clip is cut by the window $window", clip.left >= window.left - 1 && clip.right <= window.right + 1 &&
@@ -193,6 +198,16 @@ class UiAuditScreenshotTest {
         io: CoroutineDispatcher = Dispatchers.Unconfined,
         setup: (WorkbenchState) -> Unit = {},
     ): WorkbenchState {
+        if (fontScale != 1f) {
+            // The real configuration, not a Density provided inside the content: a dialog or popup is its own window and
+            // takes its density from the activity's resources, so a provided Density never reached it (their text
+            // measured at fontScale 1.0 while the test said 2.0).
+            val resources = compose.activity.resources
+            val configuration = Configuration(resources.configuration).apply { this.fontScale = fontScale }
+            @Suppress("DEPRECATION")
+            resources.updateConfiguration(configuration, resources.displayMetrics)
+            assertEquals("the activity runs at the font scale under test", fontScale, compose.activity.resources.configuration.fontScale, 0f)
+        }
         val state = WorkbenchState(
             backend,
             CoroutineScope(Dispatchers.Unconfined),
@@ -205,17 +220,15 @@ class UiAuditScreenshotTest {
         state.start(openFirst)
         setup(state)
         compose.setContent {
-            val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
-                if (keyboard) {
-                    // Robolectric has no IME: the workbench gets the shorter area a shown keyboard leaves it.
-                    Column(Modifier.fillMaxSize()) {
-                        Box(Modifier.weight(1f)) { FerrideWorkbench(state, imeVisible = true, hardwareKeyboard = false) }
-                        FakeKeyboard(dark)
-                    }
-                } else {
-                    FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false)
+            assertEquals("the content runs at the font scale under test", fontScale, LocalDensity.current.fontScale, 0f)
+            if (keyboard) {
+                // Robolectric has no IME: the workbench gets the shorter area a shown keyboard leaves it.
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f)) { FerrideWorkbench(state, imeVisible = true, hardwareKeyboard = false) }
+                    FakeKeyboard(dark)
                 }
+            } else {
+                FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false)
             }
         }
         compose.waitForIdle()

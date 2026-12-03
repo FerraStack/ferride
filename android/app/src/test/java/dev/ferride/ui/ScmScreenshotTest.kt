@@ -1,7 +1,7 @@
 package dev.ferride.ui
 
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
@@ -83,7 +83,10 @@ class ScmScreenshotTest {
         try {
             if (wholeScreen) compose.mainClock.advanceTimeBy(500) else compose.waitForIdle()
             if (wholeScreen) {
-                compose.onNodeWithText("Sign in to example.invalid").assertIsDisplayed()
+                // The dialog is its own window: it is on screen when it has a real size (Robolectric's visibility check does not
+                // cover a second window), and the captured whole-screen frame is what is read afterwards.
+                val title = compose.onNodeWithText("Sign in to example.invalid").assertExists().fetchSemanticsNode().boundsInRoot
+                assertTrue("the dialog title has a size: $title", title.width > 0f && title.height > 0f)
                 val label = "Remember on this device"
                 val checkbox = compose.onNode(hasText(label) and hasRole(Role.Checkbox))
                 checkbox.assertIsOn()

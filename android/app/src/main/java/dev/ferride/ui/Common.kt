@@ -100,8 +100,8 @@ internal fun WorkbenchColors.paletteRowSurface(selected: Boolean): Color =
 /** Small (9 sp) badge lettering is not large text: it needs the WCAG AA ratio for body text. */
 internal const val BADGE_MIN_CONTRAST = 4.5f
 
-/** Headroom over a required contrast ratio that absorbs 8-bit rounding of a rendered, layered surface (about 3 steps per channel). */
-internal const val RENDER_ROUNDING_HEADROOM = 1.03f
+/** Headroom over a required contrast ratio that absorbs 8-bit rounding of a rendered, layered surface (up to 3 steps per channel, about 4 % of contrast on a mid-grey surface). */
+internal const val RENDER_ROUNDING_HEADROOM = 1.05f
 
 /** Keep the file-type hue when it meets [BADGE_MIN_CONTRAST] on this (already composited) surface; otherwise move it toward black or white. */
 internal fun badgeColorOn(color: Color, background: Color): Color = readableOn(color, background, BADGE_MIN_CONTRAST)
@@ -111,7 +111,7 @@ internal fun readableOn(color: Color, background: Color, minContrast: Float = BA
     val surface = background.compositeOver(Color.Black).luminance() + 0.05f
     // The frame stores each layer as 8-bit channels: a surface stacked from several translucent coats lands a step or
     // two away from the float composite, which is enough to turn an exact 4.5:1 into 4.49:1 once rendered. Aim a little
-    // higher so the ratio measured on the rendered pixels still reaches [minContrast].
+    // higher (5 %) so the ratio measured on the rendered pixels still reaches [minContrast].
     val target = minContrast * RENDER_ROUNDING_HEADROOM
     fun passes(candidate: Color): Boolean {
         val ink = candidate.compositeOver(background).compositeOver(Color.Black).luminance() + 0.05f

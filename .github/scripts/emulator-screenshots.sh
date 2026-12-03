@@ -449,11 +449,10 @@ audit_find_focus_across_rotation() {
     adb shell input keycombination 113 36 # Ctrl+H (Replace): both fields are showing
     tap_field "$field"
     wait_for_ime true
-    adb shell input keycombination 113 29 # Ctrl+A, then delete: start from an empty field
-    adb shell input keyevent 67
+    # Start from an empty field without depending on a Select All binding: End, then more Deletes than it can hold.
+    adb shell input keyevent 123 67 67 67 67 67 67 67 67 67 67 67 67 67 67 67 67
     adb shell input text "$seed"
-    adb shell input keyevent 21 # caret two characters before the end
-    adb shell input keyevent 21
+    adb shell input keyevent 21 21 # caret two characters before the end
     assert_field_state "$field" "$other" 0 "$seed" "$field holds its seed text before the rotations"
     for keyboard in shown dismissed; do
       if [ "$keyboard" = dismissed ]; then
