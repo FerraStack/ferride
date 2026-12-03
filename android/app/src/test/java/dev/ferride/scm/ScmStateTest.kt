@@ -259,8 +259,13 @@ class ScmStateTest {
                     root = "/other",
                 )
                 assertTrue(n.s.openWorkspace(other))
-                survivor = openUnsaved(n.s, "/other/docs/notes.md")
-                openUnsaved(n.s, "/other/notes.md")
+                // Tabs are added directly: a file opened from inside this callback would only load after it returns.
+                for (path in listOf("/other/docs/notes.md", "/other/notes.md")) {
+                    val tab = EditorTab(path, other.createModel("# B\n", "notes.md"))
+                    tab.dirty = true
+                    n.s.tabs.add(tab)
+                    if (path.endsWith("docs/notes.md")) survivor = tab
+                }
             } catch (t: Throwable) {
                 failure = t
             }

@@ -25,13 +25,18 @@ internal fun SemanticsNodeInteraction.assertWhole(root: SemanticsNodeInteraction
         "outside the window: $b in $r"
     }
     if (text) {
+        // Measured from the text ranges: every character is on a line that is neither ellipsized nor
+        // wider than the node (`didOverflowWidth` alone flags a fractional-pixel rounding).
         val layout = textLayout()
-        check(!layout.didOverflowWidth && !layout.didOverflowHeight) {
-            "text is cut: ${layout.layoutInput.text} (size ${layout.size}, lines ${layout.lineCount}, " +
-                "overflow width ${layout.didOverflowWidth} height ${layout.didOverflowHeight}, " +
-                "natural width ${layout.multiParagraph.maxIntrinsicWidth}, bounds $b)"
+        val last = layout.lineCount - 1
+        val shown = layout.getLineEnd(last, visibleEnd = true)
+        val full = layout.layoutInput.text.length
+        val ellipsized = (0..last).any { layout.isLineEllipsized(it) }
+        val widest = (0..last).maxOf { layout.getLineRight(it) }
+        check(!ellipsized && !layout.didOverflowHeight && shown == full && widest <= layout.size.width + 0.5f) {
+            "text is cut: ${layout.layoutInput.text} (shown $shown of $full, ellipsized $ellipsized, " +
+                "widest line $widest in ${layout.size}, bounds $b)"
         }
-        check((0 until layout.lineCount).none { layout.isLineEllipsized(it) }) { "text is ellipsized: ${layout.layoutInput.text}" }
     }
 }
 
