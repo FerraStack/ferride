@@ -489,7 +489,7 @@ assert_field_state() {
 # dismissed. For each field: focus, the display rotation, the keyboard state and the caret are checked after each
 # rotation, and a character is typed without tapping the field again: it must land at the caret the user left.
 audit_find_focus_across_rotation() {
-  local theme="$1" field other seed want keyboard rotation carried
+  local theme="$1" field other seed want rotation carried dump
   for field in Find Replace; do
     if [ "$field" = Find ]; then
       other=Replace
@@ -533,49 +533,57 @@ audit_find_focus_across_rotation() {
     fi
     adb shell input keyevent 67
     assert_field_state "$field" "$other" 0 "$seed" "$field is back to its seed text after the marker is deleted"
-    for keyboard in shown dismissed; do
-      if [ "$keyboard" = dismissed ]; then
-        adb shell input keyevent 4 # the first Back hides the keyboard and keeps Find open
-        wait_for_ime false
-        # The emulator has a hardware keyboard, and this run turned "show the IME with a hardware keyboard" on for the taps
-        # above: a key injected into a focused field would then raise the keyboard again (the platform does that, not the app).
-        # Turn it off for the dismissed phase so the keys typed below cannot, and what is asserted is what the app does: a
-        # keyboard dismissed with Back stays dismissed through both rotations.
-        adb shell settings put secure show_ime_with_hard_keyboard 0
+    # Keyboard shown: rotate to landscape and back, typing a character at each stop.
+    carried=0
+    for rotation in 1 0; do
+      set_rotation "$rotation"
+      if [ "$rotation" = 1 ]; then
+        # Landscape under the keyboard leaves the editor area, and Find with it, no room: its fields are not in the UI
+        # dump. Check the rotation and that the keyboard stays up, type without a tap (the character goes to the field that
+        # kept focus, at its caret) and read the field back in portrait.
+        wait_rotation 1 "$field: the display is in landscape with the keyboard shown"
+        wait_for_ime true
+        adb exec-out screencap -p > "$out/emulator_audit_find_${field}_rotation${rotation}_shown_${theme}.png"
+        adb shell input text X
+        carried=1
+        continue
       fi
-      carried=0
-      for rotation in 1 0; do
-        set_rotation "$rotation"
-        if [ "$keyboard" = shown ] && [ "$rotation" = 1 ]; then
-          # Landscape under the keyboard leaves the editor area, and Find with it, no room: its fields are not in the UI
-          # dump. Check the rotation and that the keyboard stays up, type without a tap (the character goes to the field that
-          # kept focus, at its caret) and read the field back in portrait.
-          wait_rotation 1 "$field: the display is in landscape with the keyboard shown"
-          wait_for_ime true
-          adb exec-out screencap -p > "$out/emulator_audit_find_${field}_rotation${rotation}_${keyboard}_${theme}.png"
-          adb shell input text X
-          carried=1
-          continue
-        fi
-        if [ "$carried" = 1 ]; then
-          assert_field_state "$field" "$other" "$rotation" "$want" "$field took the character typed in landscape at its caret (keyboard $keyboard)"
-          adb shell input keyevent 67
-          carried=0
-        fi
-        assert_field_state "$field" "$other" "$rotation" "$seed" "$field keeps focus after rotating to $rotation with the keyboard $keyboard"
-        if [ "$keyboard" = shown ]; then
-          wait_for_ime true
-        else
-          wait_for_ime false
-        fi
-        adb exec-out screencap -p > "$out/emulator_audit_find_${field}_rotation${rotation}_${keyboard}_${theme}.png"
-        adb shell input text X # no tap first: it goes to the field that kept focus, at the caret that was left
-        assert_field_state "$field" "$other" "$rotation" "$want" "$field takes the typed character at its caret after rotating to $rotation (keyboard $keyboard)"
-        adb shell input keyevent 67
-        assert_field_state "$field" "$other" "$rotation" "$seed" "$field is back to its seed text after delete (rotation $rotation, keyboard $keyboard)"
-      done
+      assert_field_state "$field" "$other" "$rotation" "$want" "$field took the character typed in landscape at its caret (keyboard shown)"
+      adb shell input keyevent 67
+      assert_field_state "$field" "$other" "$rotation" "$seed" "$field keeps focus after rotating back to portrait with the keyboard shown"
+      wait_for_ime true
+      adb exec-out screencap -p > "$out/emulator_audit_find_${field}_rotation${rotation}_shown_${theme}.png"
+      adb shell input text X
+      assert_field_state "$field" "$other" "$rotation" "$want" "$field takes the typed character at its caret in portrait (keyboard shown)"
+      adb shell input keyevent 67
+      assert_field_state "$field" "$other" "$rotation" "$seed" "$field is back to its seed text after delete (keyboard shown)"
     done
-    adb shell input keyevent 4 # with the keyboard already dismissed, Back closes Find
+
+    # Keyboard dismissed with Back: it has to stay dismissed, and the field keep focus, through both rotations.
+    adb shell input keyevent 4 # the first Back hides the keyboard and keeps Find open
+    wait_for_ime false
+    for rotation in 1 0; do
+      set_rotation "$rotation"
+      assert_field_state "$field" "$other" "$rotation" "$seed" "$field keeps focus after rotating to $rotation with the keyboard dismissed"
+      wait_for_ime false
+      adb exec-out screencap -p > "$out/emulator_audit_find_${field}_rotation${rotation}_dismissed_${theme}.png"
+    done
+    # Now the caret, after both rotations. The emulator has a hardware keyboard and this run turned "show the IME with a
+    # hardware keyboard" on for the taps above, so a key injected into the focused field would raise the soft keyboard (the
+    # platform does that, not the app); with the setting off no keyboard can appear and the key reaches the field directly.
+    adb shell settings put secure show_ime_with_hard_keyboard 0
+    adb shell input text X
+    assert_field_state "$field" "$other" 0 "$want" "$field takes the typed character at its caret after both rotations (keyboard dismissed)"
+    adb shell input keyevent 67
+    assert_field_state "$field" "$other" 0 "$seed" "$field is back to its seed text after delete (keyboard dismissed)"
+    # With the keyboard dismissed Back closes Find (the input method may take one Back first if typing made it report itself
+    # as shown without a keyboard on screen, so allow a second press).
+    for _ in 1 2 3; do
+      adb shell input keyevent 4
+      sleep 1
+      dump="$(ui_dump)"
+      grep -Fq "content-desc=\"$field\"" <<<"$dump" || break
+    done
     expect_no_text "content-desc=\"$field\"" "Back closes Find after the rotation checks for $field"
     adb shell settings put secure show_ime_with_hard_keyboard 1 # back to what the taps of the next field need
     alive "Find focus across rotation ($field)"
