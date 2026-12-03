@@ -139,6 +139,7 @@ class SplitFocusTest {
         log.append("idle ").append(focusState()).append(" focusable0=").append(editorOf(0).isFocusable)
             .append(" touchable0=").append(editorOf(0).isFocusableInTouchMode)
             .append(" touchMode=").append(editorOf(0).isInTouchMode).append('\n')
+        log.append("trace: ").append(state.focusTrace.joinToString(" | ")).append('\n')
         throw AssertionError(log.toString())
     }
 

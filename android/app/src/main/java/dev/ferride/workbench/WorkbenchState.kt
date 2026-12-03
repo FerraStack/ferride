@@ -1193,7 +1193,7 @@ class WorkbenchState(
     fun disposeRetired(inUse: EditorModel?, group: EditorGroup = activeGroup) {
         displayed[group] = inUse
         // A group with no editor view has nothing to hand the keyboard to.
-        if (inUse == null && group === activeGroup) editorFocusPending = false
+        if (inUse == null && group === activeGroup) { if (editorFocusPending) focusTrace += "cleared by dispose g=${groups.indexOf(group)}"; editorFocusPending = false }
         // A closed group's view may still be on screen until it recomposes; forget it once released.
         displayed.entries.removeAll { (g, m) -> m == null && groups.none { it === g } }
         val shown = displayed.values.filterNotNull()
@@ -1294,6 +1294,7 @@ class WorkbenchState(
      * the Status Bar follow the group the user moved to.
      */
     var editorFocusPending by mutableStateOf(false)
+    val focusTrace = mutableListOf<String>()
 
     private fun activeGroupChanged() {
         // A popup belongs to the editor it was opened in.
