@@ -883,9 +883,9 @@ class SnippetCompletionTest {
 
     private val helloFile = """{ "Hello": { "prefix": "hello", "body": "println!(\"hi\");", "description": "Say hi" } }"""
 
-    private fun importingState(files: MutableMap<String, String>, text: String = ""): WorkbenchState {
+    private fun importingState(files: MutableMap<String, String>, file: String = "a.rs"): WorkbenchState {
         val store = SnippetStore(builtIn = { null }, user = { files[it] }, writeUser = { language, json -> files[language] = json })
-        val s = state(text = text)
+        val s = state(file = file)
         s.snippetLoader = store::forLanguage
         s.snippetInstaller = store::install
         return s
@@ -936,7 +936,7 @@ class SnippetCompletionTest {
     @Test
     fun withoutAnOpenFileOfThatLanguageAnUnnamedFileHasNoPlace() {
         val files = HashMap<String, String>()
-        val s = importingState(files)
+        val s = importingState(files, file = "notes.txt") // Plain Text: no language to take
         s.importSnippets("mine.json", helloFile)
         assertTrue(s.message!!.startsWith("Name the file after its language"))
         assertTrue(files.isEmpty())
