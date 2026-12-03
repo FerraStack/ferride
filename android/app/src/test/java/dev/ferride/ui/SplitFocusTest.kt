@@ -108,42 +108,6 @@ class SplitFocusTest {
     }
 
     @Test
-    fun diagnoseFocusHandOver() {
-        boot()
-        state.splitEditor()
-        state.openFile("$root/web/app.ts", preview = false)
-        compose.waitForIdle()
-        val log = StringBuilder()
-        log.append("start ").append(focusState()).append('\n')
-        val got1 = editorOf(1).requestFocus()
-        compose.waitForIdle()
-        log.append("view1.requestFocus=").append(got1).append(' ').append(focusState()).append('\n')
-        fun name(v: android.view.View?) = when {
-            v == null -> "none"
-            v === editorOf(0) -> "view0"
-            v === editorOf(1) -> "view1"
-            else -> v.javaClass.simpleName
-        }
-        val decor = editorOf(0).rootView
-        val listener = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { o, n ->
-            log.append("  focus ").append(name(o)).append(" -> ").append(name(n)).append('\n')
-        }
-        decor.viewTreeObserver.addOnGlobalFocusChangeListener(listener)
-        state.focusGroup(0)
-        log.append("  pending right after focusGroup=").append(state.editorFocusPending).append('\n')
-        compose.waitForIdle()
-        log.append("after focusGroup(0) ").append(focusState()).append('\n')
-        val got0 = editorOf(0).requestFocus()
-        log.append("view0.requestFocus=").append(got0).append(' ').append(focusState()).append('\n')
-        compose.waitForIdle()
-        log.append("idle ").append(focusState()).append(" focusable0=").append(editorOf(0).isFocusable)
-            .append(" touchable0=").append(editorOf(0).isFocusableInTouchMode)
-            .append(" touchMode=").append(editorOf(0).isInTouchMode).append('\n')
-        log.append("trace: ").append(state.focusTrace.joinToString(" | ")).append('\n')
-        throw AssertionError(log.toString())
-    }
-
-    @Test
     fun theKeyboardStaysPutWhenNoEditorHadIt() {
         boot()
         state.splitEditor()

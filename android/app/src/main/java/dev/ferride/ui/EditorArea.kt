@@ -227,15 +227,15 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                 view.accessibilityLabel = "${tab.name}, editor"
                 view.onSelectionUi = { selectionUi = it }
                 group.editor = view
-                state.focusTrace += "update g=${state.groups.indexOf(group)} focused=$focusedGroup pending=${state.editorFocusPending} hasFocus=${view.hasFocus()}"
-                if (focusedGroup) {
+                // Read the focused group here, not from a value captured at composition: a change of
+                // state this block reads runs it again before the recomposition that replaces it.
+                if (group === state.activeGroup) {
                     // The focused group's editor owns the document's selection (Status Bar, LSP, Find read it),
                     // and takes the keyboard when the group changed while an editor had it.
                     view.claimSelection()
                     if (state.editorFocusPending) {
                         state.editorFocusPending = false
-                        val r = view.requestFocus()
-                        state.focusTrace += "requestFocus=$r hasFocus=${view.hasFocus()} focusable=${view.isFocusable}/${view.isFocusableInTouchMode} enabled=${view.isEnabled} vis=${view.visibility}"
+                        view.requestFocus()
                     }
                 }
             },
