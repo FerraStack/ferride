@@ -198,7 +198,8 @@ class ScmStateTest {
     /** A workspace with untracked `a.md`, `b.md`, `c.md`, each open with its editor and its tab preview. */
     private class ThreeUntracked {
         val names = listOf("a.md", "b.md", "c.md")
-        val backend = FakeWorkspaceBackend(SampleProject.files + names.associateWith { "# $it\n" })
+        // `late.md` is on disk too; git only reports it after the confirmation is raised.
+        val backend = FakeWorkspaceBackend(SampleProject.files + (names + "late.md").associateWith { "# $it\n" })
         val repo = FakeScmRepo(backend.root, names.map { ScmChange(it, ScmGroup.WORKING_TREE, "U", "Untracked", false) })
         val s = WorkbenchState(
             backend,
