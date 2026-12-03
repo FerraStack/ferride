@@ -171,6 +171,8 @@ fun CommandPalette(state: WorkbenchState, maxWidth: Dp, autoFocus: Boolean = tru
 
 @Composable
 private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: WorkbenchColors) {
+    // The grey of a description is for the plain row: on the selection fill it is under 4.5:1 in both themes.
+    val secondary = if (selected) c.inputForeground else c.descriptionForeground
     Row(
         Modifier.fillMaxWidth()
             .background(if (selected) c.listActiveSelectionBackground else c.quickInputBackground, RoundedCornerShape(4.dp))
@@ -199,15 +201,15 @@ private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: 
             )
             if (!item.description.isNullOrEmpty()) {
                 Spacer(Modifier.width(8.dp))
-                Text(item.description, color = c.descriptionForeground, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.description, color = secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (files && !item.detail.isNullOrEmpty()) {
                 Spacer(Modifier.width(8.dp))
-                Text(item.detail, color = c.descriptionForeground, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.detail, color = secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         item.section?.let {
-            Text(it, color = c.descriptionForeground, fontSize = 11.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 6.dp))
+            Text(it, color = secondary, fontSize = 11.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 6.dp))
         }
         item.keybinding?.let { KeybindingLabel(it, Modifier.padding(start = 6.dp)) }
     }

@@ -21,6 +21,7 @@ import dev.ferride.editor.EditorModel
 import dev.ferride.editor.Sel
 import dev.ferride.editor.Snippet
 import dev.ferride.editor.Snippets
+import dev.ferride.editor.snippetOffsets
 import dev.ferride.scm.CredentialStore
 import dev.ferride.scm.InMemoryCredentialStore
 import dev.ferride.scm.NoScmProvider
@@ -722,6 +723,9 @@ class WorkbenchState(
     /** Copies text to the system clipboard (set by the UI). */
     var setClipboard: (String) -> Unit = {}
 
+    /** The system clipboard's text, or null when it is empty or can't be read (set by the UI; `$CLIPBOARD` of a snippet). */
+    var getClipboard: () -> String? = { null }
+
     private val rootNode: FileNode get() = FileNode(backend.name, backend.root, "", true, false)
 
     /** Folder that new files go into: the given one, else the active file's folder, else the root. */
@@ -1390,7 +1394,7 @@ class WorkbenchState(
                     // On a choice stop Tab keeps the shown option and goes on to the next stop.
                     if (!event.isCtrlPressed && !popup.isChoice && popup.filteredItems.isNotEmpty()) {
                         if (editor?.snippetActive == true) {
-                            // Tab walks the snippet's stops (Enter accepts a row): the stale rows go, the key goes on.
+                            // Tab and Shift+Tab walk the snippet's stops (Enter accepts a row): the stale rows go, the key goes on.
                             lsp.dismissCompletion()
                             return false
                         }
@@ -1468,6 +1472,12 @@ class WorkbenchState(
         cmd(CommandIds.INSERT_SNIPPET, "Insert Snippet", "Snippets", enabled = hasEditor) {
             showQuickPick(snippetPick())
         }
+        cmd(
+            CommandIds.IMPORT_SNIPPETS,
+            "Import Snippets File…",
+            "Snippets",
+            enabled = { pickSnippetsFile != null && snippetInstaller != null },
+        ) { pickSnippetsFile?.invoke() }
         cmd(CommandIds.CHANGE_LANGUAGE_MODE, "Change Language Mode", null, enabled = hasEditor) {
             showQuickPick(languagePick())
         }
@@ -1654,6 +1664,39 @@ class WorkbenchState(
     /** The clock behind `CURRENT_YEAR` and friends. */
     var snippetClock: () -> Calendar = { Calendar.getInstance() }
 
+    /**
+     * Installs a user snippets file for a language id and returns how many snippets it holds (set by the
+     * app: [SnippetStore.install]). Null where user snippets can't be stored.
+     */
+    var snippetInstaller: ((language: String, json: String) -> Int)? = null
+
+    /** Shows the system file picker for Snippets: Import Snippets File (set by the app); the file comes back to [importSnippets]. */
+    var pickSnippetsFile: (() -> Unit)? = null
+
+    /**
+     * Installs the picked snippets file [fileName] with [text]. Its language is its name (`rust.json`,
+     * `rust.code-snippets`) when that is a language id, else the active file's language. It replaces
+     * the user's snippets of that language; a file that isn't a snippets file changes nothing.
+     */
+    fun importSnippets(fileName: String, text: String) {
+        val install = snippetInstaller ?: run {
+            message = "User snippets can't be imported here"
+            return
+        }
+        val language = fileName.substringBefore('.').takeIf { Languages.get(it) != null }
+            ?: activeModel?.language?.takeIf { Languages.get(it) != null }
+        if (language == null) {
+            message = "Name the file after its language (rust.json) or open a file of that language first"
+            return
+        }
+        runCatching { install(language, text) }
+            .onSuccess { count ->
+                message = "Imported $count snippet${if (count == 1) "" else "s"} for ${Languages.displayName(language)}"
+                log("Imported $fileName as the $language snippets ($count)")
+            }
+            .onFailure { message = "Couldn't import $fileName: ${it.message}" }
+    }
+
     /** The editor selected a snippet tab stop (see [LspManager.onSnippetStop]). */
     fun onSnippetStop(tab: EditorTab, start: Int, end: Int, choices: List<String>) =
         lsp.onSnippetStop(tab, start, end, choices)
@@ -1709,6 +1752,8 @@ class WorkbenchState(
         val variables = snippetVariables(
             tab.name, tab.path, backend.root, backend.name, selected, lineText, line, snippetClock(),
             currentWord = lineText.substring(wordStart, wordEnd),
+            clipboard = runCatching { getClipboard() }.getOrNull().orEmpty(),
+            workspaceFolder = backend.root.takeIf { it.startsWith('/') }.orEmpty(),
         )
         val expanded = Snippets.expand(snippet.body, indent, tabText, variables)
         val editor = editor
@@ -1718,10 +1763,12 @@ class WorkbenchState(
         } else {
             // No editor view yet: insert the text and select the first stop (no Tab navigation).
             model.sealUndoGroup()
-            model.replace(start, end, expanded.text, false)
+            val inserted = model.replace(start, end, expanded.text, false)
             model.sealUndoGroup()
+            // The model may have converted line endings: place the stop on the text it holds.
+            val offsets = snippetOffsets(expanded.text, model.textRange(start, inserted.coerceIn(start, model.length)))
             val first = expanded.stops.first().ranges.first()
-            model.selection = Sel(start + first.first, start + first.last + 1)
+            model.selection = Sel(start + offsets[first.first], start + offsets[first.last + 1])
             onEditorChanged(tab, true)
         }
     }

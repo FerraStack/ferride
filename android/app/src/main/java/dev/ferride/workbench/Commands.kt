@@ -157,6 +157,8 @@ object CommandIds {
     const val CHANGE_LANGUAGE_MODE = "workbench.action.editor.changeLanguageMode"
     const val CHANGE_ENCODING = "workbench.action.editor.changeEncoding"
     const val INSERT_SNIPPET = "editor.action.insertSnippet"
+    /** Ferride's way to add user snippets: pick a VS Code snippets file (files/snippets is private to the app). */
+    const val IMPORT_SNIPPETS = "ferride.snippets.import"
     const val SAVE = "workbench.action.files.save"
     const val SAVE_ALL = "workbench.action.files.saveAll"
     const val NEW_FILE = "workbench.action.files.newUntitledFile"

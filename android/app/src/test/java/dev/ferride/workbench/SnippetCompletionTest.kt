@@ -43,9 +43,12 @@ class SnippetCompletionTest {
         """{ "link": { "prefix": "link", "body": "[${'$'}{1:${'$'}{TM_SELECTED_TEXT:text}}](${'$'}{2:https://link})${'$'}0", "description": "Insert link" } }""",
     )
 
-    private fun state(file: String = "a.rs", text: String = ""): WorkbenchState {
+    private fun state(file: String = "a.rs", text: String = ""): WorkbenchState =
+        stateOver(FakeWorkspaceBackend(initialFiles = mapOf(file to text)), file)
+
+    private fun stateOver(backend: FakeWorkspaceBackend, file: String): WorkbenchState {
         val s = WorkbenchState(
-            FakeWorkspaceBackend(initialFiles = mapOf(file to text)),
+            backend,
             CoroutineScope(Dispatchers.Unconfined),
             Dispatchers.Unconfined,
             settingsStore = InMemorySettingsStore(),
@@ -817,5 +820,163 @@ class SnippetCompletionTest {
         val sn = Snippets.parse("""{ "h": { "prefix": "h", "body": "// ${'$'}TM_FILENAME ${'$'}CURRENT_YEAR-${'$'}CURRENT_MONTH-${'$'}CURRENT_DATE ${'$'}{WORKSPACE_NAME}" } }""").single()
         s.insertSnippet(sn)
         assertEquals("// a.rs 2026-12-03 ${SampleProject.NAME}", s.activeModel!!.text())
+    }
+
+    // ----- $CLIPBOARD and $WORKSPACE_FOLDER ----------------------------------------------------
+
+    private val clipboardAndFolder = "[${'$'}{CLIPBOARD:no clipboard}] [${'$'}{WORKSPACE_FOLDER:no folder}]"
+
+    @Test
+    fun theClipboardAndTheWorkspaceFolderAreFilledIn() {
+        val s = state(text = "")
+        s.getClipboard = { "copied text" }
+        s.insertSnippet(variableSnippet(clipboardAndFolder))
+        assertEquals("[copied text] [/sample/${SampleProject.NAME}]", s.activeModel!!.text())
+    }
+
+    @Test
+    fun withoutAClipboardOrAFolderPathTheDefaultsAreUsed() {
+        // A storage-access-framework tree has no path; an empty or unreadable clipboard has no text.
+        val saf = FakeWorkspaceBackend(kind = dev.ferride.core.WorkspaceKind.SAF, initialFiles = mapOf("a.rs" to ""))
+        val s = stateOver(saf, "a.rs")
+        s.getClipboard = { null }
+        s.insertSnippet(variableSnippet(clipboardAndFolder))
+        assertEquals("[no clipboard] [no folder]", s.activeModel!!.text())
+        s.activeModel!!.undo()
+        s.getClipboard = { "" }
+        s.insertSnippet(variableSnippet(clipboardAndFolder))
+        assertEquals("an empty clipboard is no clipboard", "[no clipboard] [no folder]", s.activeModel!!.text())
+        s.activeModel!!.undo()
+        s.getClipboard = { error("clipboard access denied") }
+        s.insertSnippet(variableSnippet(clipboardAndFolder))
+        assertEquals("an unreadable clipboard is no clipboard", "[no clipboard] [no folder]", s.activeModel!!.text())
+    }
+
+    @Test
+    fun theOtherVariablesVsCodeDefinesAreFilledIn() {
+        val gmt530 = GregorianCalendar(java.util.TimeZone.getTimeZone("GMT+05:30")).apply {
+            clear()
+            set(2026, Calendar.MARCH, 4, 5, 6, 7)
+        }
+        val v = snippetVariables(
+            "a.rs", "/p/a.rs", "/p", "p", "", "", 0, gmt530,
+            clipboard = "clip", workspaceFolder = "/p", random = java.util.Random(7),
+        )
+        assertEquals("clip", v["CLIPBOARD"])
+        assertEquals("/p", v["WORKSPACE_FOLDER"])
+        assertEquals("March", v["CURRENT_MONTH_NAME"])
+        assertEquals("Mar", v["CURRENT_MONTH_NAME_SHORT"])
+        assertEquals("Wednesday", v["CURRENT_DAY_NAME"])
+        assertEquals("Wed", v["CURRENT_DAY_NAME_SHORT"])
+        assertEquals("+05:30", v["CURRENT_TIMEZONE_OFFSET"])
+        assertEquals((gmt530.timeInMillis / 1000).toString(), v["CURRENT_SECONDS_UNIX"])
+        assertEquals("0", v["CURSOR_INDEX"])
+        assertEquals("1", v["CURSOR_NUMBER"])
+        assertTrue(v["RANDOM"]!!.matches(Regex("\\d{6}")))
+        assertTrue(v["RANDOM_HEX"]!!.matches(Regex("[0-9a-f]{6}")))
+        assertTrue(v["UUID"]!!.matches(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")))
+        val west = GregorianCalendar(java.util.TimeZone.getTimeZone("GMT-03:00")).apply { clear(); set(2026, Calendar.MARCH, 4) }
+        assertEquals("-03:00", snippetVariables("a", "/a", "/", "p", "", "", 0, west)["CURRENT_TIMEZONE_OFFSET"])
+    }
+
+    // ----- importing a user snippets file ----------------------------------------------------
+
+    private val helloFile = """{ "Hello": { "prefix": "hello", "body": "println!(\"hi\");", "description": "Say hi" } }"""
+
+    private fun importingState(files: MutableMap<String, String>, text: String = ""): WorkbenchState {
+        val store = SnippetStore(builtIn = { null }, user = { files[it] }, writeUser = { language, json -> files[language] = json })
+        val s = state(text = text)
+        s.snippetLoader = store::forLanguage
+        s.snippetInstaller = store::install
+        return s
+    }
+
+    @Test
+    fun anImportedFileShowsInThePickerAndInCompletionAtOnce() {
+        val files = HashMap<String, String>()
+        val s = importingState(files)
+        assertEquals(listOf("No snippets for Rust"), s.snippetPick().items().map { it.label })
+        type(s, "hel")
+        assertNull("nothing to offer before the import", s.lsp.completionPopup)
+
+        s.importSnippets("rust.json", helloFile)
+        assertEquals("Imported 1 snippet for Rust", s.message)
+        assertEquals(helloFile, files["rust"])
+        val items = s.snippetPick().items()
+        assertEquals(listOf("hello"), items.map { it.label })
+        assertEquals(listOf("Say hi"), items.map { it.description })
+
+        s.lsp.dismissCompletion()
+        s.activeModel!!.let { it.replace(0, it.length, "", false) }
+        type(s, "hel")
+        assertEquals(listOf("hello"), labels(s))
+        assertTrue(key(s, KeyEvent.KEYCODE_ENTER))
+        assertEquals("println!(\"hi\");", s.activeModel!!.text())
+    }
+
+    @Test
+    fun aFileNotNamedAfterALanguageGoesToTheActiveFilesLanguage() {
+        val files = HashMap<String, String>()
+        val s = importingState(files)
+        s.importSnippets("my-snippets.code-snippets", helloFile)
+        assertEquals(setOf("rust"), files.keys)
+        assertEquals(listOf("hello"), s.snippetPick().items().map { it.label })
+    }
+
+    @Test
+    fun aFileThatIsNotASnippetsFileChangesNothingAndSaysWhy() {
+        val files = HashMap<String, String>()
+        val s = importingState(files)
+        s.importSnippets("rust.json", "{ not json")
+        assertTrue(s.message!!.startsWith("Couldn't import rust.json: "))
+        assertTrue("nothing was written", files.isEmpty())
+        assertEquals(listOf("No snippets for Rust"), s.snippetPick().items().map { it.label })
+    }
+
+    @Test
+    fun withoutAnOpenFileOfThatLanguageAnUnnamedFileHasNoPlace() {
+        val files = HashMap<String, String>()
+        val s = importingState(files)
+        s.importSnippets("mine.json", helloFile)
+        assertTrue(s.message!!.startsWith("Name the file after its language"))
+        assertTrue(files.isEmpty())
+    }
+
+    @Test
+    fun whereNothingCanBeWrittenImportingSaysSo() {
+        val s = state()
+        s.importSnippets("rust.json", helloFile)
+        assertEquals("User snippets can't be imported here", s.message)
+    }
+
+    @Test
+    fun theImportCommandNeedsTheFilePickerAndAnInstaller() {
+        val s = importingState(HashMap())
+        val command = s.commands.get(CommandIds.IMPORT_SNIPPETS)!!
+        assertEquals("Import Snippets File…", command.title)
+        assertFalse("no picker yet", command.enabled())
+        var picked = 0
+        s.pickSnippetsFile = { picked++ }
+        assertTrue(command.enabled())
+        command.run()
+        assertEquals(1, picked)
+    }
+
+    @Test
+    fun installingReplacesTheUsersFileAndTheStoreReloadsIt() {
+        val files = HashMap<String, String>()
+        val store = SnippetStore(builtIn = { builtIn[it] }, user = { files[it] }, writeUser = { l, t -> files[l] = t })
+        assertEquals(listOf("fn"), store.forLanguage("rust").map { it.name })
+        assertEquals(1, store.install("rust", helloFile))
+        assertEquals(listOf("fn", "Hello"), store.forLanguage("rust").map { it.name })
+        assertEquals(2, store.install("rust", """{ "a": { "prefix": "a", "body": "x" }, "b": { "prefix": "b", "body": "y" } }"""))
+        assertEquals(listOf("fn", "a", "b"), store.forLanguage("rust").map { it.name })
+        assertThrowsAny { store.install("rust", "[") }
+        assertEquals("a failed install keeps the file", listOf("fn", "a", "b"), store.forLanguage("rust").map { it.name })
+    }
+
+    private fun assertThrowsAny(block: () -> Unit) {
+        val failed = runCatching(block).isFailure
+        assertTrue("expected an exception", failed)
     }
 }

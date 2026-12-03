@@ -2,6 +2,7 @@ package dev.ferride.editor
 
 import android.app.Activity
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import androidx.test.core.app.ApplicationProvider
@@ -270,5 +271,172 @@ class SnippetsTest {
         view.insertSnippet(Snippets.expand("[\$1]"))
         assertEquals("[] cd\n", model.text())
         assertEquals(Sel.caret(1), model.selection)
+    }
+
+    // ----- line endings the model converts -----------------------------------------------------
+
+    private fun CodeEditorView.selected(): String = model!!.let { it.textRange(it.selection.start, it.selection.end) }
+
+    private fun CodeEditorView.press(code: Int, shift: Boolean = false): Boolean =
+        onKeyDown(code, KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, code, 0, if (shift) KeyEvent.META_SHIFT_ON else 0))
+
+    @Test
+    fun aCrlfBodyInAnLfFileKeepsItsStopsOnTheStoredTextAndTheTextAroundIt() {
+        val (view, model) = editorOver(RustEditorModel.create("TAIL", "a.rs"))
+        model.selection = Sel.caret(0)
+        view.insertSnippet(Snippets.expand("line\r\n\${1:name}\$0"))
+        assertEquals("the model stores LF", "line\nnameTAIL", model.text())
+        assertEquals("the stop is `name`, not `ameT`", "name", view.selected())
+        view.keyboard().commitText("x", 1)
+        assertEquals("line\nxTAIL", model.text())
+        view.indent() // $0
+        assertEquals("line\nx".length, model.selection.head)
+    }
+
+    @Test
+    fun anLfBodyInACrlfFileKeepsItsStopsOnTheStoredTextAndTheTextAroundIt() {
+        val (view, model) = editorOver(RustEditorModel.create("x\r\nTAIL", "a.rs"))
+        model.selection = Sel.caret(3)
+        view.insertSnippet(Snippets.expand("a\n\${1:one}\n\${2:two}\$0"))
+        assertEquals("x\r\na\r\none\r\ntwoTAIL", model.text())
+        assertEquals("one", view.selected())
+        view.keyboard().commitText("1", 1)
+        view.indent()
+        assertEquals("two", view.selected())
+        view.keyboard().commitText("2", 1)
+        assertEquals("x\r\na\r\n1\r\n2TAIL", model.text())
+    }
+
+    @Test
+    fun mixedLineEndingsInTheBodyLandOnTheFilesEndingWithEveryStopInPlace() {
+        val (view, model) = editorOver(RustEditorModel.create("a\nb\r\nTAIL", "a.rs"))
+        model.selection = Sel.caret("a\nb\r\n".length)
+        view.insertSnippet(Snippets.expand("m1\r\n\${1:A}\n\${2:B}\r\${3:C}\$0"))
+        assertEquals("a\nb\r\nm1\r\nA\r\nB\r\nCTAIL", model.text())
+        assertEquals("A", view.selected())
+        view.indent()
+        assertEquals("B", view.selected())
+        view.indent()
+        assertEquals("C", view.selected())
+        view.keyboard().commitText("z", 1)
+        assertEquals("a\nb\r\nm1\r\nA\r\nB\r\nzTAIL", model.text())
+    }
+
+    @Test
+    fun theStopsOfALineEndingFreeBodyDoNotMove() {
+        val (view, model) = editorOver(RustEditorModel.create("TAIL", "a.rs"))
+        model.selection = Sel.caret(0)
+        view.insertSnippet(Snippets.expand("\${1:a}\${2:b}\$0"))
+        assertEquals("ab" + "TAIL", model.text())
+        assertEquals("a", view.selected())
+    }
+
+    @Test
+    fun snippetOffsetsFollowTheLineBreaksTheModelConverted() {
+        // CRLF stored as LF: the offsets after the break come one earlier.
+        assertEquals(listOf(0, 1, 1, 2, 3), snippetOffsets("a\r\nb", "a\nb").toList())
+        // LF stored as CRLF: one later.
+        assertEquals(listOf(0, 1, 3, 4), snippetOffsets("a\nb", "a\r\nb").toList())
+        // A lone CR is a break too, and the kinds mix freely.
+        assertEquals(listOf(0, 1, 2, 3), snippetOffsets("x\ry", "x\ny").toList())
+        assertEquals(listOf(0, 1, 3, 4, 6, 7), snippetOffsets("a\rb\nc", "a\r\nb\r\nc").toList())
+        // Identical texts map to themselves; anything else is kept in step inside the text.
+        assertEquals(listOf(0, 1, 2), snippetOffsets("ab", "ab").toList())
+        assertEquals(listOf(0, 1, 2), snippetOffsets("ab", "xyz").toList())
+        assertEquals("never past the end of the stored text", listOf(0, 1, 1), snippetOffsets("ab", "x").toList())
+    }
+
+    // ----- a mirror next to the stop, nested stops, Shift+Tab ------------------------------------
+
+    @Test
+    fun anEmptyMirrorNextToTheStopNeverTakesTheCaret() {
+        val (view, model) = editor("tail")
+        model.selection = Sel.caret(0)
+        view.insertSnippet(Snippets.expand("\$1\$1\$0"))
+        val ic = view.keyboard()
+        ic.commitText("a", 1)
+        assertEquals("aatail", model.text())
+        assertEquals("the caret stays after the typed text, before its mirror", Sel.caret(1), model.selection)
+        ic.commitText("b", 1)
+        assertEquals("abab" + "tail", model.text())
+        assertEquals(Sel.caret(2), model.selection)
+        // Deleting walks back the same way: the mirror follows and the caret stays put.
+        view.press(KeyEvent.KEYCODE_DEL)
+        assertEquals("aatail", model.text())
+        assertEquals(Sel.caret(1), model.selection)
+        view.press(KeyEvent.KEYCODE_DEL)
+        assertEquals("tail", model.text())
+        assertEquals(Sel.caret(0), model.selection)
+        ic.commitText("c", 1)
+        assertEquals("cctail", model.text())
+        view.indent() // Tab: on to $0, after both copies
+        assertEquals(Sel.caret(2), model.selection)
+    }
+
+    @Test
+    fun aNestedStopShowsTheSameTextInEveryCopyAndEditsAllOfThem() {
+        val (view, model) = editor()
+        view.insertSnippet(Snippets.expand("\${2:z} \${1:a\${2:b}c} = \$1\$0"))
+        assertEquals("z azc = azc\n", model.text())
+        assertEquals("azc", view.selected())
+        view.indent() // stop 2
+        assertEquals("z", view.selected())
+        assertEquals(Sel(0, 1), model.selection)
+        view.keyboard().commitText("Q", 1)
+        assertEquals("every copy of stop 2 changed", "Q aQc = aQc\n", model.text())
+        view.indent() // $0
+        assertEquals("Q aQc = aQc".length, model.selection.head)
+    }
+
+    @Test
+    fun shiftTabGoesBackToThePreviousStopAndTabForwardAgain() {
+        val (view, model) = editor()
+        view.insertSnippet(Snippets.expand("\${1:one} \${2:two} \${3:three}\$0"))
+        assertEquals("one", view.selected())
+        assertTrue(view.press(KeyEvent.KEYCODE_TAB))
+        assertEquals("two", view.selected())
+        assertTrue(view.press(KeyEvent.KEYCODE_TAB))
+        assertEquals("three", view.selected())
+        assertTrue(view.press(KeyEvent.KEYCODE_TAB, shift = true))
+        assertEquals("Shift+Tab went back, it didn't advance to \$0", "two", view.selected())
+        assertTrue(view.snippetActive)
+        assertTrue(view.press(KeyEvent.KEYCODE_TAB, shift = true))
+        assertEquals("one", view.selected())
+        assertTrue(view.press(KeyEvent.KEYCODE_TAB, shift = true))
+        assertEquals("at the first stop it stays", "one", view.selected())
+        assertEquals("one two three\n", model.text())
+        assertTrue(view.press(KeyEvent.KEYCODE_TAB))
+        assertEquals("two", view.selected())
+    }
+
+    @Test
+    fun shiftTabSkipsAStopThatWasOverwritten() {
+        val (view, model) = editor()
+        view.insertSnippet(Snippets.expand("\${1:a \${2:b}}\${3:c}\$0"))
+        view.keyboard().commitText("X", 1) // replaces stop 1 and with it stop 2
+        view.press(KeyEvent.KEYCODE_TAB)
+        assertEquals("c", view.selected())
+        view.press(KeyEvent.KEYCODE_TAB, shift = true)
+        assertEquals("stop 2 is gone: back to stop 1", "X", view.selected())
+        assertEquals("Xc\n", model.text())
+    }
+
+    @Test
+    fun shiftTabOutsideASnippetIsNotASnippetMove() {
+        val (view, model) = editor("x\n")
+        model.selection = Sel.caret(0)
+        view.press(KeyEvent.KEYCODE_TAB, shift = true)
+        assertFalse(view.snippetActive)
+        assertTrue("it indents like Tab did before snippets", model.text().length > "x\n".length)
+    }
+
+    @Test
+    fun endSnippetLeavesTheTextAndStopsTheWalk() {
+        val (view, model) = editor()
+        view.insertSnippet(Snippets.expand("\${1:name} = \$1\$0"))
+        view.endSnippet()
+        assertFalse(view.snippetActive)
+        view.keyboard().commitText("v", 1)
+        assertEquals("the mirror no longer follows", "v = name\n", model.text())
     }
 }

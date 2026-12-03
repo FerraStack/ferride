@@ -185,6 +185,24 @@ fn every_copy_of_a_nested_stop_shows_the_same_text() {
 }
 
 #[test]
+fn a_nested_stop_shows_its_canonical_text_in_every_copy() {
+    // Stop 2 is defined first as `z`: the copy nested in stop 1 and the copy inside the `$1` mirror
+    // both show `z`, never the nested placeholder's own default `b`.
+    let e = plain("${2:z} ${1:a${2:b}c} = $1$0");
+    assert_eq!(e.text, "z azc = azc");
+    assert_eq!(stop(&e, 1).ranges, [2..5, 8..11]);
+    assert_eq!(stop(&e, 2).ranges, [0..1, 3..4, 9..10]);
+    // A nested choice follows the same rule.
+    let e = plain("${2:z} ${1:a${2|x,y|}c} = $1$0");
+    assert_eq!(e.text, "z azc = azc");
+    assert_eq!(stop(&e, 2).ranges, [0..1, 3..4, 9..10]);
+    // When the nested one is the first definition its own default is the canonical one.
+    let e = plain("${1:a${2:b}c} = $1 ${2:z}$0");
+    assert_eq!(e.text, "abc = abc b");
+    assert_eq!(stop(&e, 2).ranges, [1..2, 7..8, 10..11]);
+}
+
+#[test]
 fn an_empty_placeholder_does_not_hide_a_later_default() {
     let e = plain("${1:} / ${1:default}$0");
     assert_eq!(e.text, "default / default");

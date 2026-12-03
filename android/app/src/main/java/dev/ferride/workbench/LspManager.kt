@@ -444,7 +444,13 @@ class LspManager(
                 if (typedPrefix.any { !isWordChar(it) }) {
                     // Past a word boundary only a snippet whose prefix holds it ("fenced codeblock") goes on.
                     next = next.copy(items = emptyList(), loading = false)
-                    if (next.hasSpanningSnippet()) completionPopup = next else dismissCompletion()
+                    if (next.hasSpanningSnippet()) {
+                        // The server's request was for the word before the boundary: its answer is stale.
+                        retireServerRequest()
+                        completionPopup = next
+                    } else {
+                        dismissCompletion()
+                    }
                 } else if (next.items.isEmpty() && !next.loading && !next.hasPrefixMatch()) {
                     // A popup of snippets alone closes once no snippet prefix starts with what was typed.
                     dismissCompletion()
@@ -624,7 +630,12 @@ class LspManager(
                     snippets = snippets,
                     linePrefix = currentModel?.let { CompletionPopupState.linePrefixOf(it, currentCaret) }.orEmpty(),
                 )
-                if (latestPrefix.any { !isWordChar(it) } || (items.isEmpty() && next.filteredItems.isEmpty())) {
+                if (latestPrefix.any { !isWordChar(it) }) {
+                    // Typed past a word boundary while the server was answering: its items are for the old
+                    // word, but a snippet whose prefix holds the boundary ("fenced codeblock") stays valid.
+                    val snippetsOnly = next.copy(items = emptyList())
+                    if (snippetsOnly.hasSpanningSnippet()) completionPopup = snippetsOnly else dismissCompletion()
+                } else if (items.isEmpty() && next.filteredItems.isEmpty()) {
                     dismissCompletion()
                 } else {
                     completionPopup = next
@@ -721,10 +732,15 @@ class LspManager(
     }
 
     fun dismissCompletion() {
+        retireServerRequest()
+        completionPopup = null
+    }
+
+    /** Drops the server's pending completion request: its answer, when it comes, is ignored. */
+    private fun retireServerRequest() {
         completionGen++
         completionCancel?.cancel()
         completionCancel = null
-        completionPopup = null
     }
 
     fun requestHover(tab: EditorTab? = state.activeTab) {
@@ -840,6 +856,9 @@ class LspManager(
 
         val editor = state.editor
         if (editor != null && state.activeTab === tab) {
+            // The offsets above are positions in the text before the batch: an active snippet would rewrite
+            // its mirrors between two edits and move every later one off its target.
+            editor.endSnippet()
             resolved.forEach { (start, end, text) -> editor.replaceRange(start, end, text) }
         } else {
             model.sealUndoGroup()

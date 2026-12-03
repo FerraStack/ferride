@@ -24,10 +24,14 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+/** Between the phone and the tablet: 700dp wide (1400x2000 px). */
+private const val MIDDLE = "w700dp-h1000dp-xhdpi"
+
 /**
  * Snippets in the UI, with the built-in Rust snippets from the app's assets: the completion popup that
  * opens while typing a prefix (the server's items would sit in the same list), the snippet inserted with
- * its first placeholder selected, and the Insert Snippet quick pick. Phone and tablet, dark and light.
+ * its first placeholder selected, a choice stop and the Insert Snippet quick pick. Phone (1080x2400), an
+ * intermediate width (700dp) and tablet (2560x1600), dark and light.
  */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -137,4 +141,53 @@ class SnippetScreenshotTest {
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
     fun tabletSnippetCompletionLight() = shoot("tablet_snippet_completion", dark = false, setup = ::popupWithSecondRowSelected)
+
+    // The tablet and the intermediate width show the same scenes as the phone: the popup rows, the
+    // selected placeholder, the choice stop and the picker must read at every width in both themes.
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletSnippetInsertedDark() = shoot("tablet_snippet_inserted", dark = true, setup = ::inserted)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletSnippetInsertedLight() = shoot("tablet_snippet_inserted", dark = false, setup = ::inserted)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletInsertSnippetDark() = shoot("tablet_insert_snippet", dark = true, setup = ::insertSnippetPick)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletInsertSnippetLight() = shoot("tablet_insert_snippet", dark = false, setup = ::insertSnippetPick)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletSnippetChoiceDark() =
+        shoot("tablet_snippet_choice", dark = true, file = "notes.md", text = "# Todo\n\n", setup = ::choiceStop)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletSnippetChoiceLight() =
+        shoot("tablet_snippet_choice", dark = false, file = "notes.md", text = "# Todo\n\n", setup = ::choiceStop)
+
+    @Test @Config(qualifiers = MIDDLE)
+    fun middleSnippetCompletionDark() = shoot("middle_snippet_completion", dark = true, setup = ::popupWithSecondRowSelected)
+
+    @Test @Config(qualifiers = MIDDLE)
+    fun middleSnippetCompletionLight() = shoot("middle_snippet_completion", dark = false, setup = ::popupWithSecondRowSelected)
+
+    @Test @Config(qualifiers = MIDDLE)
+    fun middleSnippetInsertedDark() = shoot("middle_snippet_inserted", dark = true, setup = ::inserted)
+
+    @Test @Config(qualifiers = MIDDLE)
+    fun middleSnippetInsertedLight() = shoot("middle_snippet_inserted", dark = false, setup = ::inserted)
+
+    @Test @Config(qualifiers = MIDDLE)
+    fun middleInsertSnippetDark() = shoot("middle_insert_snippet", dark = true, setup = ::insertSnippetPick)
+
+    @Test @Config(qualifiers = MIDDLE)
+    fun middleInsertSnippetLight() = shoot("middle_insert_snippet", dark = false, setup = ::insertSnippetPick)
+
+    @Test @Config(qualifiers = MIDDLE)
+    fun middleSnippetChoiceDark() =
+        shoot("middle_snippet_choice", dark = true, file = "notes.md", text = "# Todo\n\n", setup = ::choiceStop)
+
+    @Test @Config(qualifiers = MIDDLE)
+    fun middleSnippetChoiceLight() =
+        shoot("middle_snippet_choice", dark = false, file = "notes.md", text = "# Todo\n\n", setup = ::choiceStop)
 }

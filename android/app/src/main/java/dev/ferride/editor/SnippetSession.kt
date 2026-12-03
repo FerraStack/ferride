@@ -60,6 +60,15 @@ internal class SnippetSession private constructor(
         return stops[k]
     }
 
+    /** The previous stop that is still there, or null when [currentStop] is the first one. */
+    fun retreat(): Stop? {
+        var k = current - 1
+        while (k >= 0 && !stops[k].alive) k--
+        if (k < 0) return null
+        current = k
+        return stops[k]
+    }
+
     /** A selection change: false when the caret left the snippet. */
     fun onSelection(m: EditorModel): Boolean {
         if (!contains(m.selection.head)) return false
@@ -191,13 +200,17 @@ internal class SnippetSession private constructor(
             val e = mirror.end
             if (m.textRange(s, e) == text) continue
             // Joined to the edit that caused it: one Undo (and Redo) covers the stop and its mirrors.
+            // A mirror at or after the stop's end: a caret at that boundary stays with the stop being
+            // typed into (`$1$1`: typing `a` then `b` gives `abab`, not `aab`).
+            val after = s >= stop.primary.end
             val inserted = m.replaceJoined(s, e, text) - s
             onMirrorReplaced?.invoke(s, e, inserted)
             val d = inserted - (e - s)
             apply(s, e - s, inserted) { it === mirror }
             regionEnd += d
-            if (anchor >= e) anchor += d
-            if (head >= e) head += d
+            fun shifts(at: Int): Boolean = at >= e && !(after && s == e && at == e)
+            if (shifts(anchor)) anchor += d
+            if (shifts(head)) head += d
         }
         m.selection = Sel(anchor, head)
     }
@@ -205,20 +218,15 @@ internal class SnippetSession private constructor(
     companion object {
         /**
          * The session for [expanded], inserted at [base] (the model reported
-         * [insertedLength] characters: more than the text when it converted
-         * line endings, which moves every offset after a newline).
+         * [insertedLength] characters). The model may have converted line endings
+         * (`\r\n` to `\n` in an LF file, `\n` to `\r\n` in a CRLF one): every
+         * stop is placed on the text the model really holds, found by walking it
+         * beside [ExpandedSnippet.text] ([snippetOffsets]).
          */
         fun create(m: EditorModel, expanded: ExpandedSnippet, base: Int, insertedLength: Int): SnippetSession {
-            val extraPerNewline = expanded.text.count { it == '\n' }.let { newlines ->
-                val extra = insertedLength - expanded.text.length
-                if (newlines > 0 && extra > 0 && extra % newlines == 0) extra / newlines else 0
-            }
-            fun at(offset: Int): Int {
-                if (extraPerNewline == 0) return base + offset
-                var newlines = 0
-                for (i in 0 until offset.coerceAtMost(expanded.text.length)) if (expanded.text[i] == '\n') newlines++
-                return base + offset + newlines * extraPerNewline
-            }
+            val actual = m.textRange(base, (base + insertedLength).coerceAtMost(m.length))
+            val map = snippetOffsets(expanded.text, actual)
+            fun at(offset: Int): Int = base + map[offset.coerceIn(0, expanded.text.length)]
             val stops = expanded.stops.map { stop ->
                 Stop(
                     stop.index,
@@ -229,4 +237,46 @@ internal class SnippetSession private constructor(
             return SnippetSession(stops, base, base + insertedLength).also { it.snapshot(m) }
         }
     }
+}
+
+/**
+ * For every offset of [expected] (the text a snippet expanded to, `0..length`), where it is in
+ * [actual] (what the model stored). The two differ only in line breaks: a `\r\n`, `\r` or `\n` of
+ * [expected] is one break, and it is one break of any of those kinds in [actual]. A position inside
+ * a `\r\n` pair maps to the start of the break. If the texts differ in anything else the rest is
+ * mapped one to one, clamped to [actual].
+ */
+internal fun snippetOffsets(expected: String, actual: String): IntArray {
+    val map = IntArray(expected.length + 1)
+    fun breakLength(text: String, at: Int): Int = when {
+        at >= text.length -> 0
+        text[at] == '\n' -> 1
+        text[at] == '\r' -> if (at + 1 < text.length && text[at + 1] == '\n') 2 else 1
+        else -> 0
+    }
+    var i = 0
+    var j = 0
+    while (i < expected.length) {
+        val e = breakLength(expected, i)
+        val a = breakLength(actual, j)
+        if (e > 0 && a > 0) {
+            for (k in 0 until e) map[i + k] = j
+            i += e
+            j += a
+        } else if (e == 0 && a == 0 && j < actual.length && expected[i] == actual[j]) {
+            map[i] = j
+            i++
+            j++
+        } else {
+            break
+        }
+    }
+    // A difference other than line breaks: keep the rest in step, inside the text.
+    while (i < expected.length) {
+        map[i] = j.coerceAtMost(actual.length)
+        i++
+        j++
+    }
+    map[expected.length] = j.coerceAtMost(actual.length)
+    return map
 }

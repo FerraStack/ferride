@@ -84,7 +84,10 @@ fun FerrideWorkbench(
         )
     }
     val clipboard = LocalClipboardManager.current
-    SideEffect { state.setClipboard = { clipboard.setText(AnnotatedString(it)) } }
+    SideEffect {
+        state.setClipboard = { clipboard.setText(AnnotatedString(it)) }
+        state.getClipboard = { clipboard.getText()?.text }
+    }
     val config = LocalConfiguration.current
     val keyboardUp = imeVisible ?: WindowInsets.isImeVisible
     val hasHardwareKeyboard = hardwareKeyboard ?: (

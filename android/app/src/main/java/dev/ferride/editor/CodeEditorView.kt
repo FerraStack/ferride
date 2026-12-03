@@ -522,6 +522,13 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             val rowBase = rowStartOf(vl.line)
             val indent = indentOf(vl.line)
             val colors = colorsFor(vl)
+            if (!sel.isEmpty && sel.end > lineStart && sel.start < lineEnd) {
+                // Text over the selection fill keeps 4.5:1 whatever its token color (a theme's function
+                // color on the light fill is 4.1:1).
+                for (i in (max(sel.start, lineStart) - lineStart) until (min(sel.end, lineEnd) - lineStart)) {
+                    colors[i] = onSelection(colors[i])
+                }
+            }
             for (r in breaks.indices) {
                 val a = breaks[r]
                 val b = if (r + 1 < breaks.size) breaks[r + 1] else vl.text.length
@@ -638,6 +645,18 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             }
             i = j
         }
+    }
+
+    private val onSelectionCache = HashMap<Int, Int>()
+    private var onSelectionFill = 0
+
+    /** [color] as drawn over the selection fill: readable on it ([Contrast.readable]), cached per color. */
+    private fun onSelection(color: Int): Int {
+        if (onSelectionFill != style.selection) {
+            onSelectionCache.clear()
+            onSelectionFill = style.selection
+        }
+        return onSelectionCache.getOrPut(color) { Contrast.readable(color, style.selection) }
     }
 
     /** Theme font style bits (italic/bold/underline/strikethrough) of the line last passed to [colorsFor]. */
@@ -1559,7 +1578,11 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             KeyEvent.KEYCODE_DEL -> { m.backspace(); afterKeyEdit() }
             KeyEvent.KEYCODE_FORWARD_DEL -> { m.deleteForward(); afterKeyEdit() }
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { m.newline(); afterKeyEdit() }
-            KeyEvent.KEYCODE_TAB -> if (!event.isCtrlPressed) indent() else return super.onKeyDown(keyCode, event)
+            KeyEvent.KEYCODE_TAB -> when {
+                event.isCtrlPressed -> return super.onKeyDown(keyCode, event)
+                shift && previousSnippetStop() -> {} // Shift+Tab goes back a stop
+                else -> indent()
+            }
             KeyEvent.KEYCODE_ESCAPE -> escape()
             KeyEvent.KEYCODE_DPAD_LEFT -> moveCursor(EditorActions.Direction.Left, shift)
             KeyEvent.KEYCODE_DPAD_RIGHT -> moveCursor(EditorActions.Direction.Right, shift)
@@ -1672,7 +1695,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         onSnippetStop?.invoke(span?.start ?: -1, span?.end ?: -1, stop?.choices.orEmpty())
     }
 
-    private fun endSnippet() {
+    override fun endSnippet() {
         if (snippet == null) return
         snippet = null
         announceStop(null)
@@ -1699,6 +1722,26 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         afterSelectionChange(fromIme = false)
         imeSink.restartInput(this)
         announceStop(stop.takeIf { !session.isLast })
+        return true
+    }
+
+    /** Shift+Tab inside a snippet: back to the previous tab stop that is still there. False when no snippet is active. */
+    private fun previousSnippetStop(): Boolean {
+        val m = liveModel ?: return false
+        val session = snippet ?: return false
+        if (!session.contains(m.selection.head)) {
+            endSnippet()
+            return false
+        }
+        // Already at the first stop: it stays selected.
+        val stop = session.retreat() ?: session.currentStop
+        clearComposing()
+        m.sealUndoGroup()
+        selectStop(m, stop.primary.start, stop.primary.end)
+        session.snapshot(m)
+        afterSelectionChange(fromIme = false)
+        imeSink.restartInput(this)
+        announceStop(stop)
         return true
     }
 

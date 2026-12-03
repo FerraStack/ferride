@@ -427,7 +427,8 @@ private fun CompletionPopup(
                             Spacer(Modifier.width(10.dp))
                             Text(
                                 detail,
-                                color = if (selected) c.menuSelectionForeground.copy(alpha = 0.8f) else c.descriptionForeground,
+                                // Full strength on the selected row: a dimmed foreground falls under 4.5:1 on the blue fill.
+                                color = if (selected) c.menuSelectionForeground else c.descriptionForeground,
                                 fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

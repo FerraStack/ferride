@@ -16,6 +16,8 @@
 //! and the escapes `\$`, `\}` and `\\` (plus `\,` and `\|` inside choices).
 //! Mirrors (the same index twice) show the placeholder's default text, nested
 //! placeholders included (each copy of `${1:a${2:b}}` has its own stop 2 range).
+//! A nested stop shows the same text in every copy: the canonical default of its
+//! index, the first one in the body (`${2:z} ${1:a${2:b}c} = $1` is `z azc = azc`).
 //! The first placeholder of an index that has a default is the one Tab selects;
 //! an empty `${1:}` before it is a mirror.
 //! A variable VS Code doesn't define (`$SomeName`) is not dropped: like VS Code
@@ -581,9 +583,9 @@ impl<'a> Renderer<'a> {
                 Node::Placeholder(n, children) => {
                     let start = self.len16;
                     if mirror {
-                        if !self.active.contains(n) {
-                            self.render(children, true);
-                        }
+                        // Another copy of a stop that has its own placeholder: it shows that stop's
+                        // canonical text, not this copy's own default (`${2:z} ${1:a${2:b}} $1`).
+                        self.mirror_text(*n);
                         self.add_range(*n, start, false);
                     } else if !(children.is_empty() && self.defaults.contains_key(n))
                         && self.defined.insert(*n)
@@ -603,13 +605,8 @@ impl<'a> Renderer<'a> {
                         self.verbatim(options.first().map_or("", String::as_str));
                         self.add_range(*n, start, true);
                         self.choices.insert(*n, options.clone());
-                    } else if !mirror {
-                        self.mirror_text(*n);
-                        self.add_range(*n, start, false);
                     } else {
-                        if !self.active.contains(n) {
-                            self.verbatim(options.first().map_or("", String::as_str));
-                        }
+                        self.mirror_text(*n);
                         self.add_range(*n, start, false);
                     }
                 }

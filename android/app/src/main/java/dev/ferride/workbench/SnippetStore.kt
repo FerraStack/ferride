@@ -16,6 +16,8 @@ class SnippetStore(
     /** The text of the user's snippets file for a language id, or null when there is none. */
     private val user: (language: String) -> String?,
     private val onError: (file: String, message: String) -> Unit = { _, _ -> },
+    /** Stores the user's snippets file for a language id (replacing the one there); see [install]. */
+    private val writeUser: (language: String, text: String) -> Unit = { _, _ -> error("user snippets can't be written here") },
 ) {
     private val cache = HashMap<String, List<Snippet>>()
 
@@ -28,6 +30,18 @@ class SnippetStore(
             }
             load("snippets/$shared.json") { builtIn(shared) } + load("snippets/$language.json (yours)") { user(language) }
         }
+    }
+
+    /**
+     * Installs [json] (a VS Code snippets file) as the user's snippets of [language] and reloads, so the
+     * picker and the completion popup offer them at once. Returns how many snippets it holds; a file that
+     * isn't a snippets file throws and changes nothing.
+     */
+    fun install(language: String, json: String): Int {
+        val count = Snippets.parse(json).size
+        writeUser(language, json)
+        reload()
+        return count
     }
 
     /** Forgets what was loaded, so the next use reads the files again (the user edited theirs). */
@@ -55,8 +69,25 @@ fun snippetVariables(
     now: Calendar,
     /** The word the caret is in or touches (empty when there is none). */
     currentWord: String = "",
+    /** The system clipboard's text (`$CLIPBOARD`); empty when there is none or it can't be read. */
+    clipboard: String = "",
+    /**
+     * The workspace folder's path (`$WORKSPACE_FOLDER`); empty when the workspace has no path (a
+     * storage-access-framework tree), which leaves the variable unset.
+     */
+    workspaceFolder: String = "",
+    /** The text the `$RANDOM` and `$UUID` variables draw from. */
+    random: java.util.Random = java.util.Random(),
 ): Map<String, String> {
     fun two(n: Int) = n.toString().padStart(2, '0')
+    val offsetMinutes = (now.get(Calendar.ZONE_OFFSET) + now.get(Calendar.DST_OFFSET)) / 60_000
+    val offset = "%s%s:%s".format(
+        if (offsetMinutes < 0) "-" else "+",
+        two(kotlin.math.abs(offsetMinutes) / 60),
+        two(kotlin.math.abs(offsetMinutes) % 60),
+    )
+    val monthName = now.getDisplayName(Calendar.MONTH, Calendar.LONG, java.util.Locale.ENGLISH).orEmpty()
+    val dayName = now.getDisplayName(Calendar.DAY_OF_WEEK, Calendar.LONG, java.util.Locale.ENGLISH).orEmpty()
     return mapOf(
         "TM_FILENAME" to name,
         "TM_FILENAME_BASE" to name.substringBeforeLast('.'),
@@ -70,6 +101,10 @@ fun snippetVariables(
         "TM_LINE_INDEX" to line.toString(),
         "TM_LINE_NUMBER" to (line + 1).toString(),
         "WORKSPACE_NAME" to workspaceName,
+        "WORKSPACE_FOLDER" to workspaceFolder,
+        "CLIPBOARD" to clipboard,
+        "CURSOR_INDEX" to "0",
+        "CURSOR_NUMBER" to "1",
         "CURRENT_YEAR" to now.get(Calendar.YEAR).toString(),
         "CURRENT_YEAR_SHORT" to two(now.get(Calendar.YEAR) % 100),
         "CURRENT_MONTH" to two(now.get(Calendar.MONTH) + 1),
@@ -77,5 +112,14 @@ fun snippetVariables(
         "CURRENT_HOUR" to two(now.get(Calendar.HOUR_OF_DAY)),
         "CURRENT_MINUTE" to two(now.get(Calendar.MINUTE)),
         "CURRENT_SECOND" to two(now.get(Calendar.SECOND)),
+        "CURRENT_MONTH_NAME" to monthName,
+        "CURRENT_MONTH_NAME_SHORT" to monthName.take(3),
+        "CURRENT_DAY_NAME" to dayName,
+        "CURRENT_DAY_NAME_SHORT" to dayName.take(3),
+        "CURRENT_SECONDS_UNIX" to (now.timeInMillis / 1000).toString(),
+        "CURRENT_TIMEZONE_OFFSET" to offset,
+        "RANDOM" to (0 until 6).joinToString("") { random.nextInt(10).toString() },
+        "RANDOM_HEX" to (0 until 6).joinToString("") { random.nextInt(16).toString(16) },
+        "UUID" to java.util.UUID(random.nextLong(), random.nextLong()).toString(),
     )
 }
