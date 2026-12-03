@@ -233,7 +233,8 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                     view.claimSelection()
                     if (state.editorFocusPending) {
                         state.editorFocusPending = false
-                        view.requestFocus()
+                        // After this update has been applied: a view cannot take the focus in the middle of it.
+                        view.post { if (group === state.activeGroup) view.requestFocus() }
                     }
                 }
             },

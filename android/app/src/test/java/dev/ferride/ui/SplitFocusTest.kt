@@ -108,6 +108,29 @@ class SplitFocusTest {
     }
 
     @Test
+    fun diagnoseFocusHandOver() {
+        boot()
+        state.splitEditor()
+        state.openFile("$root/web/app.ts", preview = false)
+        compose.waitForIdle()
+        val log = StringBuilder()
+        log.append("start ").append(focusState()).append('\n')
+        val got1 = editorOf(1).requestFocus()
+        compose.waitForIdle()
+        log.append("view1.requestFocus=").append(got1).append(' ').append(focusState()).append('\n')
+        state.focusGroup(0)
+        compose.waitForIdle()
+        log.append("after focusGroup(0) ").append(focusState()).append('\n')
+        val got0 = editorOf(0).requestFocus()
+        log.append("view0.requestFocus=").append(got0).append(' ').append(focusState()).append('\n')
+        compose.waitForIdle()
+        log.append("idle ").append(focusState()).append(" focusable0=").append(editorOf(0).isFocusable)
+            .append(" touchable0=").append(editorOf(0).isFocusableInTouchMode)
+            .append(" touchMode=").append(editorOf(0).isInTouchMode).append('\n')
+        throw AssertionError(log.toString())
+    }
+
+    @Test
     fun theKeyboardStaysPutWhenNoEditorHadIt() {
         boot()
         state.splitEditor()
