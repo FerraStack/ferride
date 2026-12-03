@@ -4,7 +4,7 @@
 # grammar's language, which comes from the native document), open a file
 # through Quick Open, filter the Command Palette and run Change Language Mode,
 # then Snippets: Import Snippets File… through the system document picker (a
-# snippets file, and one that is not made of snippets), in both themes: a frame of the command in the
+# snippets file, one that is not made of snippets, and one whose prefix is too long), in both themes: a frame of the command in the
 # palette, one of the system picker listing the file, one of the result, and one of the snippet in the
 # editor (the light run inserts text of its own, so its frame cannot be the dark run's).
 # Usage: emulator-release-smoke.sh <apk> <out-dir>
@@ -99,10 +99,11 @@ alive "closing the picker"
 # ---- Snippets: Import Snippets File… through the system document picker (the release build) ----------
 # The real route: the palette command opens the document picker, the app reads the file and installs
 # it. A snippets file reports its count and its prefix is usable at once; a file that is not made of
-# snippets is refused and the installed ones stay. Dark, then light.
+# snippets, or has a prefix over 64 UTF-16 units, is refused with that wording and the installed ones
+# stay. Dark, then light.
 fixtures="$(dirname "$0")/../fixtures/snippets"
 adb shell mkdir -p /sdcard/Download
-for f in rust.json rust-light.json python.json; do
+for f in rust.json rust-light.json python.json long-prefix.json; do
   adb push "$fixtures/$f" "/sdcard/Download/$f" > /dev/null
   adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Download/$f" > /dev/null 2>&1 || true
 done
@@ -196,6 +197,7 @@ expect_text "Rust" "status bar language after opening main.rs"
 
 import_through_picker rust.json "Imported 1 snippet for Rust" emulator_release_import_ok_dark
 import_through_picker python.json "import python.json:" emulator_release_import_refused_dark
+import_through_picker long-prefix.json "64 UTF-16 units" emulator_release_import_prefix_refused_dark
 use_imported_snippet emulator_release_import_usable_dark name
 
 adb shell cmd uimode night no
@@ -203,6 +205,7 @@ sleep 4
 alive "switching to the light theme"
 import_through_picker rust-light.json "Imported 1 snippet for Rust" emulator_release_import_ok_light
 import_through_picker python.json "import python.json:" emulator_release_import_refused_light
+import_through_picker long-prefix.json "64 UTF-16 units" emulator_release_import_prefix_refused_light
 use_imported_snippet emulator_release_import_usable_light light
 echo "snippet import through the document picker: OK"
 

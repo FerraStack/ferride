@@ -159,7 +159,7 @@ pub fn parse_snippets_strict(source: &str) -> Result<Vec<Snippet>, SnippetError>
             let shown: String = long.chars().take(16).collect();
             return Err(bad(
                 &name,
-                &format!("has a prefix longer than {MAX_PREFIX} characters (\"{shown}…\")"),
+                &format!("has a prefix longer than {MAX_PREFIX} UTF-16 units (an emoji is 2) (\"{shown}…\")"),
             ));
         }
         let description = match entry.get("description") {
@@ -210,7 +210,7 @@ fn clean_jsonc(source: &str) -> (String, bool) {
             out.push(c);
             i += 1;
         } else if c == '/' && chars.get(i + 1) == Some(&'/') {
-            while i < chars.len() && chars[i] != '\n' {
+            while i < chars.len() && !matches!(chars[i], '\n' | '\r') {
                 i += 1;
             }
             out.push(' '); // a comment separates tokens: `tr//x\nue` is not `true`
@@ -247,7 +247,7 @@ fn closes_next(chars: &[char], mut i: usize) -> bool {
         match chars[i] {
             c if c.is_whitespace() => i += 1,
             '/' if chars.get(i + 1) == Some(&'/') => {
-                while i < chars.len() && chars[i] != '\n' {
+                while i < chars.len() && !matches!(chars[i], '\n' | '\r') {
                     i += 1;
                 }
             }

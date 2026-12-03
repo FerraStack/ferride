@@ -71,8 +71,10 @@ class SnippetStore(
  * exactly as they were: the new text and a copy of the current file are first written to temporary files
  * of their own ([createTemp]: a name no other import uses, so two writers never share one), then the new
  * text is renamed over the file and the copy over the backup; if the second rename fails the first is
- * undone. The backup is never touched before the new text is safely on disk. The caller serializes the
- * writers of one language ([SnippetStore.install]); the temporary files of a failure are removed.
+ * undone (a rename that throws counts as one that returns false, and each rename is taken to be atomic:
+ * it happened or it didn't). The backup is never touched before the new text is safely on disk. The
+ * caller serializes the writers of one language ([SnippetStore.install]); the temporary files of a
+ * failure are removed.
  * [writeTemp] and [rename] are the steps a test makes fail.
  */
 fun userSnippetWriter(
@@ -85,6 +87,16 @@ fun userSnippetWriter(
     val target = File(dir, "$language.json")
     val backup = File(dir, "$language.json.bak")
     val staged = ArrayList<File>()
+    // A step that throws instead of returning false is a failure like any other: it is undone the
+    // same way, and its exception is kept as the cause of the error that is reported.
+    var cause: Exception? = null
+    fun move(from: File, to: File): Boolean = try {
+        rename(from, to)
+    } catch (e: Exception) {
+        cause = e
+        false
+    }
+    fun fail(what: String): Nothing = throw IllegalStateException(what, cause)
     try {
         val fresh = createTemp(dir, language).also { staged += it }
         writeTemp(fresh, text)
@@ -94,14 +106,14 @@ fun userSnippetWriter(
             null
         }
         // Everything that can fail without touching the installed files has run; now publish.
-        if (!rename(fresh, target)) error("couldn't replace $language.json")
-        if (previous != null && !rename(previous, backup)) {
+        if (!move(fresh, target)) fail("couldn't replace $language.json")
+        if (previous != null && !move(previous, backup)) {
             // Put the file back as it was; the backup was not touched.
-            if (!rename(previous, target)) {
+            if (!move(previous, target)) {
                 staged -= previous // its bytes are the only copy of the old file: keep them
-                error("couldn't back up $language.json, and couldn't put the old one back (it is in ${previous.name})")
+                fail("couldn't back up $language.json, and couldn't put the old one back (it is in ${previous.name})")
             }
-            error("couldn't back up $language.json")
+            fail("couldn't back up $language.json")
         }
     } finally {
         staged.forEach { it.delete() } // gone after a rename; the leftovers of a failure otherwise

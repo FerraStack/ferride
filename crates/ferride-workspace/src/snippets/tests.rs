@@ -995,6 +995,69 @@ fn a_comment_separates_tokens_and_a_comma_needs_a_member_before_it() {
 }
 
 #[test]
+fn a_line_comment_ends_at_lf_crlf_or_a_lone_cr() {
+    for (what, eol) in [("LF", "\n"), ("CRLF", "\r\n"), ("a lone CR", "\r")] {
+        // The comment ends with the line: the key after it is read, by both readers.
+        let after = format!("{{ // a comment{eol}\"a\": {{ \"prefix\": \"p\", \"body\": \"x\" }} }}");
+        for (reader, list) in [
+            ("strict", parse_snippets_strict(&after).unwrap()),
+            ("lenient", parse_snippets(&after).unwrap()),
+        ] {
+            assert_eq!(
+                list.len(),
+                1,
+                "{what}, {reader}: the key after the comment is kept"
+            );
+            assert_eq!(list[0].name, "a", "{what}, {reader}");
+        }
+        // A comment before a trailing comma (the look-ahead skips it the same way).
+        let trailing =
+            format!("{{ \"a\": {{ \"prefix\": \"p\", \"body\": \"x\", // last{eol}}}, // end{eol}}}");
+        assert_eq!(
+            parse_snippets_strict(&trailing).unwrap().len(),
+            1,
+            "{what}: trailing comma"
+        );
+        // A comment hides what is on its own line only: the entry that is commented out is not there,
+        // and the one on the next line is.
+        let hidden =
+            format!("{{ // \"gone\": {{ \"body\": \"no\" }},{eol}\"kept\": {{ \"body\": \"yes\" }} }}");
+        let list = parse_snippets_strict(&hidden).unwrap();
+        assert_eq!(
+            list.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["kept"],
+            "{what}: the commented-out entry stays out and the next line's stays in"
+        );
+        // A comment that swallowed the rest of the file made an empty object: it must stay an error.
+        let swallowed = format!("{{ \"a\": {{ \"body\": \"x\" }}, // \"b\": {{ \"body\": \"y\" }}{eol}}}");
+        assert_eq!(
+            parse_snippets_strict(&swallowed).unwrap().len(),
+            1,
+            "{what}: swallowed"
+        );
+        // A line comment inside a literal still separates tokens: `tr// c<eol>ue` is not `true`.
+        let literal = format!("{{\"a\":{{\"body\":\"x\",\"flag\":tr// c{eol}ue}}}}");
+        assert!(
+            parse_snippets_strict(&literal).is_err(),
+            "{what}: comment inside a literal"
+        );
+    }
+    // The old false OK: with a lone CR the comment used to run to the end of the file, taking the
+    // keys after it, and the import still reported success with the entries before it.
+    let source = "{ \"a\": { \"body\": \"x\" }, // note\r \"b\": { \"body\": \"y\" } }";
+    let names: Vec<_> = parse_snippets_strict(source)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert_eq!(
+        names,
+        ["a", "b"],
+        "the key after a CR-ended comment is not hidden"
+    );
+}
+
+#[test]
 fn an_import_refuses_a_prefix_longer_than_the_completion_window_can_replace() {
     let at = |n: usize| format!(r#"{{ "a": {{ "prefix": ["{}"], "body": "x" }} }}"#, "a".repeat(n));
     let at_limit = parse_snippets_strict(&at(MAX_PREFIX)).unwrap();
@@ -1002,7 +1065,14 @@ fn an_import_refuses_a_prefix_longer_than_the_completion_window_can_replace() {
     let e = parse_snippets_strict(&at(MAX_PREFIX + 1))
         .unwrap_err()
         .to_string();
-    assert!(e.contains("\"a\"") && e.contains("longer than 64"), "{e}");
+    assert!(
+        e.contains("\"a\"") && e.contains("longer than 64 UTF-16 units"),
+        "{e}"
+    );
+    assert!(
+        !e.contains("characters"),
+        "the limit is not counted in characters: {e}"
+    );
     // A string prefix and one of several are checked alike; the limit counts UTF-16 units, as Kotlin does.
     let one = format!(
         r#"{{ "a": {{ "prefix": "{}", "body": "x" }} }}"#,

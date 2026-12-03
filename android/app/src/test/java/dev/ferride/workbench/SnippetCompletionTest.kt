@@ -1254,6 +1254,7 @@ class SnippetCompletionTest {
         var failCreate = 0 // the nth temporary file created fails (1-based), 0 = never
         var failWrite = false
         var failRename = 0 // the nth rename fails (1-based), 0 = never
+        var throwRenames = emptySet<Int>() // these renames (1-based) throw instead of returning false
         private var creates = 0
         private var renames = 0
         val write = userSnippetWriter(
@@ -1269,7 +1270,11 @@ class SnippetCompletionTest {
                 }
                 file.writeText(text)
             },
-            rename = { from, to -> ++renames != failRename && from.renameTo(to) },
+            rename = { from, to ->
+                val n = ++renames
+                if (n in throwRenames) throw java.io.IOException("rename $n threw")
+                n != failRename && from.renameTo(to)
+            },
         )
 
         init {
@@ -1312,6 +1317,28 @@ class SnippetCompletionTest {
             assertThrowsAny { w.write("rust", byeInstalled) }
             assertNothingChanged(w)
         }
+    }
+
+    @Test
+    fun aRenameThatThrowsLeavesTheFileAndItsBackupAlone() {
+        for (nth in 1..2) { // the new text over the file, then the copy of the old over the backup
+            val w = FailingWrites()
+            w.throwRenames = setOf(nth)
+            val e = assertThrowsAny { w.write("rust", byeInstalled) }
+            assertEquals("rename $nth threw", e.cause?.message)
+            assertNothingChanged(w)
+        }
+    }
+
+    @Test
+    fun whenTheBackupRenameThrowsTheNewFileIsTakenBackOutAndTheOldBytesAreKeptIfThatThrowsToo() {
+        val w = FailingWrites()
+        w.throwRenames = setOf(2, 3) // the backup, then putting the old file back
+        val e = assertThrowsAny { w.write("rust", byeInstalled) }
+        assertTrue(e.message.orEmpty(), "couldn't put the old one back" in e.message.orEmpty())
+        val kept = w.dir.listFiles()!!.filter { it.name.endsWith(".tmp") }
+        assertEquals("the only copy of the old file is kept", listOf(secondFile), kept.map { it.readText() })
+        assertEquals("the backup is as it was", helloFile, w.backup.readText())
     }
 
     @Test
@@ -1430,8 +1457,9 @@ class SnippetCompletionTest {
         assertNull(s.lsp.completionPopup)
     }
 
-    private fun assertThrowsAny(block: () -> Unit) {
-        val failed = runCatching(block).isFailure
-        assertTrue("expected an exception", failed)
+    private fun assertThrowsAny(block: () -> Unit): Throwable {
+        val failure = runCatching(block).exceptionOrNull()
+        assertNotNull("expected an exception", failure)
+        return failure!!
     }
 }
