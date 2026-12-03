@@ -494,11 +494,9 @@ audit_find_focus_across_rotation() {
     if [ "$field" = Find ]; then
       other=Replace
       seed=main
-      want=maXin
     else
       other=Find
       seed=Table
-      want=TabXle
     fi
     adb shell input keycombination 113 36 # Ctrl+H (Replace): both fields are showing
     tap_field "$field"
@@ -506,8 +504,35 @@ audit_find_focus_across_rotation() {
     # Start from an empty field without depending on a Select All binding: End, then more Deletes than it can hold.
     adb shell input keyevent 123 67 67 67 67 67 67 67 67 67 67 67 67 67 67 67 67
     adb shell input text "$seed"
-    adb shell input keyevent 21 21 # caret two characters before the end
+    sleep 1
+    adb shell input keyevent 21 # caret two characters before the end, one press at a time: the keyboard's composing text
+    sleep 1                     # makes two quick presses land unevenly
+    adb shell input keyevent 21
+    sleep 1
     assert_field_state "$field" "$other" 0 "$seed" "$field holds its seed text before the rotations"
+    # Where the caret really is is whatever the keyboard made of those presses, so read it back: type a marker character,
+    # see where it lands, delete it. After each rotation the same character has to land in the same place.
+    adb shell input text X
+    want=""
+    for _ in $(seq 1 10); do
+      want="$(dump_attr "$(ui_dump)" "$field" text)"
+      [ "$want" != "$seed" ] && [ -n "$want" ] && break
+      sleep 1
+    done
+    case "$want" in
+      *X*) ;;
+      *)
+        echo "::error::$field: the marker character did not land in the field (it holds '$want')"
+        adb exec-out screencap -p > "$out/failure.png" || true
+        exit 1
+        ;;
+    esac
+    if [ "$want" = "${seed}X" ]; then
+      echo "::error::$field: the caret is at the end ('$want'), so a caret left in the middle cannot be told apart"
+      exit 1
+    fi
+    adb shell input keyevent 67
+    assert_field_state "$field" "$other" 0 "$seed" "$field is back to its seed text after the marker is deleted"
     for keyboard in shown dismissed; do
       if [ "$keyboard" = dismissed ]; then
         adb shell input keyevent 4 # the first Back hides the keyboard and keeps Find open
