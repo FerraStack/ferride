@@ -220,6 +220,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
                 onSyntaxUpdated?.invoke()
             }
         }
+        snippet = null
         hideSelectionControls()
         sx = 0f
         sy = 0f
@@ -619,7 +620,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             val breaks = breaksOf(vl.line)
             val rowBase = rowStartOf(vl.line)
             val indent = indentOf(vl.line)
-            val colors = colorsFor(vl)
+            val colors = drawnColors(vl, sel)
             for (r in breaks.indices) {
                 val a = breaks[r]
                 val b = if (r + 1 < breaks.size) breaks[r + 1] else vl.text.length
@@ -736,6 +737,35 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             }
             i = j
         }
+    }
+
+    /**
+     * The color every character of [vl] is drawn in: its token color, and over the selection fill [sel]
+     * the nearest one of the same hue that reads there at 4.5:1 (a theme's function color on the light
+     * fill is 4.1:1). What [onDraw] draws, and what the tests read.
+     */
+    internal fun drawnColors(vl: ViewLine, sel: Sel): IntArray {
+        val colors = colorsFor(vl)
+        val lineStart = vl.startOffset
+        val lineEnd = lineStart + vl.text.length
+        if (!sel.isEmpty && sel.end > lineStart && sel.start < lineEnd) {
+            for (i in (max(sel.start, lineStart) - lineStart) until (min(sel.end, lineEnd) - lineStart)) {
+                colors[i] = onSelection(colors[i])
+            }
+        }
+        return colors
+    }
+
+    private val onSelectionCache = HashMap<Int, Int>()
+    private var onSelectionFill = 0
+
+    /** [color] as drawn over the selection fill: readable on it ([Contrast.readable]), cached per color. */
+    private fun onSelection(color: Int): Int {
+        if (onSelectionFill != style.selection) {
+            onSelectionCache.clear()
+            onSelectionFill = style.selection
+        }
+        return onSelectionCache.getOrPut(color) { Contrast.readable(color, style.selection) }
     }
 
     /** Theme font style bits (italic/bold/underline/strikethrough) of the line last passed to [colorsFor]. */
@@ -1484,6 +1514,14 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     /** After any content change: refresh, keep the caret visible, notify. */
     internal fun afterEdit(fromIme: Boolean) {
+        snippet?.let { session ->
+            val m = liveModel
+            if (m == null || !session.onEdit(m)) {
+                val why = session.endReason
+                endSnippet()
+                if (why != null) onSnippetEnded?.invoke(why)
+            }
+        }
         hideSelectionControls()
         extractedStale = true
         invalidateLines()
@@ -1496,6 +1534,10 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     internal fun afterSelectionChange(fromIme: Boolean) {
+        snippet?.let { session ->
+            val m = liveModel
+            if (m == null || !session.onSelection(m)) endSnippet()
+        }
         invalidate()
         ensureCaretVisible()
         restartBlink()
@@ -1658,7 +1700,11 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             KeyEvent.KEYCODE_DEL -> { m.backspace(); afterKeyEdit() }
             KeyEvent.KEYCODE_FORWARD_DEL -> { m.deleteForward(); afterKeyEdit() }
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { m.newline(); afterKeyEdit() }
-            KeyEvent.KEYCODE_TAB -> if (!event.isCtrlPressed) indent() else return super.onKeyDown(keyCode, event)
+            KeyEvent.KEYCODE_TAB -> when {
+                event.isCtrlPressed -> return super.onKeyDown(keyCode, event)
+                shift && previousSnippetStop() -> {} // Shift+Tab goes back a stop
+                else -> indent()
+            }
             KeyEvent.KEYCODE_ESCAPE -> escape()
             KeyEvent.KEYCODE_DPAD_LEFT -> moveCursor(EditorActions.Direction.Left, shift)
             KeyEvent.KEYCODE_DPAD_RIGHT -> moveCursor(EditorActions.Direction.Right, shift)
@@ -1698,6 +1744,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     override fun indent() {
         val m = liveModel ?: return
+        if (nextSnippetStop()) return
         clearComposing()
         if (style.insertSpaces) {
             val head = m.selection.head
@@ -1707,6 +1754,120 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             m.insert("\t", true)
         }
         afterExternalEdit()
+    }
+
+    // ----- snippets ----------------------------------------------------------------------------
+    // After a snippet is inserted its first tab stop is selected; Tab moves to
+    // the next one that is still there, ending at $0. The stops follow the
+    // edits ([SnippetSession]). Moving out of the snippet or pressing Esc ends it.
+
+    private var snippet: SnippetSession? = null
+
+    override val snippetActive: Boolean get() = snippet != null
+
+    /**
+     * Tab stop selected: its range and, for `${1|a,b|}`, the options to pick
+     * from (empty otherwise, which also says "no stop is selected any more").
+     */
+    var onSnippetStop: ((start: Int, end: Int, choices: List<String>) -> Unit)? = null
+
+    /** The walk of a snippet's stops ended by itself for a reason the user should read (an edit that would grow it too far). */
+    var onSnippetEnded: ((reason: String) -> Unit)? = null
+
+    override fun insertSnippet(expanded: ExpandedSnippet) {
+        val m = liveModel ?: return
+        clearComposing()
+        hideSelectionControls()
+        m.sealUndoGroup()
+        val sel = m.selection
+        val base = sel.start
+        val end = m.replace(sel.start, sel.end, expanded.text, false)
+        m.sealUndoGroup()
+        val session = SnippetSession.create(m, expanded, base, end - base)
+        session.onMirrorReplaced = ::remapComposing
+        val stop = session.currentStop
+        selectStop(m, stop.primary.start, stop.primary.end)
+        session.snapshot(m)
+        snippet = session.takeIf { it.hasStops }
+        afterExternalEdit()
+        announceStop(snippet?.currentStop)
+    }
+
+    /**
+     * A snippet mirror was rewritten from [start] to [end] (now [inserted] long): an IME composition
+     * after it moves with the text, so the keyboard's next update replaces the word it is composing
+     * and not text at its old place.
+     */
+    private fun remapComposing(start: Int, end: Int, inserted: Int) {
+        if (composingStart < 0) return
+        val d = inserted - (end - start)
+        when {
+            end <= composingStart -> {
+                composingStart += d
+                composingEnd += d
+            }
+            start >= composingEnd -> {}
+            else -> clearComposing()
+        }
+    }
+
+    private fun selectStop(m: EditorModel, start: Int, end: Int) {
+        m.selection = Sel(start.coerceIn(0, m.length), end.coerceIn(0, m.length))
+    }
+
+    private fun announceStop(stop: SnippetSession.Stop?) {
+        val span = stop?.primary
+        onSnippetStop?.invoke(span?.start ?: -1, span?.end ?: -1, stop?.choices.orEmpty())
+    }
+
+    override fun endSnippet() {
+        if (snippet == null) return
+        snippet = null
+        announceStop(null)
+    }
+
+    /** Tab inside a snippet: jump to the next tab stop. False when there's no active snippet. */
+    private fun nextSnippetStop(): Boolean {
+        val m = liveModel ?: return false
+        val session = snippet ?: return false
+        if (!session.contains(m.selection.head)) {
+            endSnippet()
+            return false
+        }
+        val stop = session.advance()
+        if (stop == null) {
+            endSnippet()
+            return false
+        }
+        clearComposing()
+        m.sealUndoGroup()
+        selectStop(m, stop.primary.start, stop.primary.end)
+        session.snapshot(m)
+        if (session.isLast) snippet = null
+        afterSelectionChange(fromIme = false)
+        imeSink.restartInput(this)
+        announceStop(stop.takeIf { !session.isLast })
+        return true
+    }
+
+    /** Shift+Tab inside a snippet: back to the previous tab stop that is still there. False when no snippet is active. */
+    private fun previousSnippetStop(): Boolean {
+        val m = liveModel ?: return false
+        val session = snippet ?: return false
+        if (!session.contains(m.selection.head)) {
+            endSnippet()
+            return false
+        }
+        // Already at the first stop: it stays selected.
+        val stop = session.retreat() ?: session.currentStop
+        clearComposing()
+        m.sealUndoGroup()
+        selectStop(m, stop.primary.start, stop.primary.end)
+        session.snapshot(m)
+        afterSelectionChange(fromIme = false)
+        imeSink.restartInput(this)
+        announceStop(stop)
+        return true
     }
 
     override fun moveCursor(direction: EditorActions.Direction, extend: Boolean) {
@@ -1760,11 +1921,13 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     override fun undo() {
         val m = liveModel ?: return
+        endSnippet()
         if (m.undo()) afterExternalEdit()
     }
 
     override fun redo() {
         val m = liveModel ?: return
+        endSnippet()
         if (m.redo()) afterExternalEdit()
     }
 
@@ -1783,6 +1946,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     override fun escape() {
         val m = liveModel ?: return
+        endSnippet()
         hideSelectionControls()
         if (m.selection.isEmpty) return
         m.selection = Sel.caret(m.selection.head)

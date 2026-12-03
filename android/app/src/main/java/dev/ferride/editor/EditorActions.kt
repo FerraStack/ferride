@@ -21,6 +21,19 @@ interface EditorActions {
     /** Replaces a range as one undo step (find/replace). */
     fun replaceRange(start: Int, end: Int, text: String)
 
+    /** Inserts an expanded snippet at the selection and starts tab-stop navigation. */
+    fun insertSnippet(expanded: ExpandedSnippet) {}
+
+    /** Whether a snippet's tab stops are being walked (Tab goes to the next stop). */
+    val snippetActive: Boolean get() = false
+
+    /**
+     * Ends the walk of a snippet's tab stops, leaving the text as it is. A batch of edits that are
+     * positioned against the text before them (a formatter's) must not meet the snippet's mirrors,
+     * which rewrite their copies between the edits and shift every later position.
+     */
+    fun endSnippet() {}
+
     enum class Direction { Left, Right, Up, Down, LineStart, LineEnd, PageUp, PageDown }
 }
 

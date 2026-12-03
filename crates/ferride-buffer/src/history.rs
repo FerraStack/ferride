@@ -84,6 +84,29 @@ impl History {
         self.undo.push(tx);
     }
 
+    /// Folds `tx` into the previous transaction (it becomes its last changes),
+    /// so one undo reverts both; records it on its own when there is none.
+    pub fn join(&mut self, tx: Transaction, now: Instant) {
+        self.redo.clear();
+        self.last_recorded = Some(now);
+        match self.undo.last_mut() {
+            Some(last) => {
+                last.changes.extend(tx.changes);
+                last.selections_after = tx.selections_after;
+                last.mergeable = false;
+            }
+            None => self.undo.push(tx),
+        }
+    }
+
+    /// Makes `sels` the selection that redoing the last undo step restores (what the user sees after
+    /// that step and everything joined to it).
+    pub fn set_last_selections_after(&mut self, sels: Selections) {
+        if let Some(last) = self.undo.last_mut() {
+            last.selections_after = sels;
+        }
+    }
+
     /// Stops the current typing run from absorbing further edits.
     pub fn seal(&mut self) {
         if let Some(last) = self.undo.last_mut() {

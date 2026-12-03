@@ -1,7 +1,10 @@
 package dev.ferride.workbench
 
+import android.app.Activity
+import android.os.Looper
 import android.view.KeyEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.ferride.editor.CodeEditorView
 import dev.ferride.core.FerruxStatus
 import dev.ferride.core.LspCompletion
 import dev.ferride.core.LspTextEdit
@@ -9,6 +12,7 @@ import dev.ferride.core.WorkspaceKind
 import dev.ferride.editor.EditorModel
 import dev.ferride.editor.RustEditorModel
 import dev.ferride.editor.Sel
+import dev.ferride.editor.Snippets
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -23,8 +27,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LspManagerTest {
     private data class SpawnCall(
         val argv: List<String>,
@@ -48,6 +56,7 @@ class LspManagerTest {
         val events = CopyOnWriteArrayList<String>()
         var initializedRoot: String? = null
         var nextCompletions: List<LspCompletion> = emptyList()
+        var completionError: Throwable? = null
         var nextHover: String? = null
         var nextFormatting: List<LspTextEdit> = emptyList()
         var closed = false
@@ -91,6 +100,7 @@ class LspManagerTest {
 
         override fun completion(path: String, line: Int, column: Int, cancel: LspCancellationToken?): List<LspCompletion> {
             events += "completion:$path:$line:$column"
+            completionError?.let { throw it }
             return nextCompletions
         }
 
@@ -375,6 +385,619 @@ class LspManagerTest {
             pool.shutdownNow()
         }
     }
+
+    private val printSnippets = Snippets.parse(
+        """{ "println": { "prefix": "println", "body": "println!(\"${'$'}{1}\");${'$'}0", "description": "println!" } }""",
+    )
+
+    /**
+     * The `io` dispatcher of the snippet tests: work queued on it runs only when the test calls [runPending], on
+     * the test thread. A fake server's answer is therefore released exactly where the test says, and nothing here
+     * waits on the clock.
+     */
+    private class ManualDispatcher : kotlinx.coroutines.CoroutineDispatcher() {
+        private val queue = java.util.ArrayDeque<Runnable>()
+
+        override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+            synchronized(queue) { queue.addLast(block) }
+        }
+
+        /** Runs the queued work, and what that queues, until none is left. Returns how many blocks ran. */
+        fun runPending(): Int {
+            var ran = 0
+            while (true) {
+                val next = synchronized(queue) { queue.pollFirst() } ?: break
+                next.run()
+                ran++
+            }
+            return ran
+        }
+    }
+
+    private fun rustStateWithServer(launcher: FakeLspLauncher, io: ManualDispatcher): WorkbenchState {
+        val backend = FakeWorkspaceBackend(
+            root = "/data/user/0/dev.ferrux/files/home/proj",
+            kind = WorkspaceKind.FERRUX,
+            initialFiles = linkedMapOf("src/main.rs" to "fn main() {}\n"),
+            ferruxProvider = { FerruxStatus.Ready("Ferrux (API v1)") },
+            modelFactory = RustEditorModel::create,
+        )
+        val state = WorkbenchState(
+            backend = backend,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            io = io,
+            lspLauncher = launcher,
+        )
+        state.snippetLoader = { if (it == "rust") printSnippets else emptyList() }
+        state.start(openFirst = "src/main.rs")
+        io.runPending()
+        assertEquals("the server was started once", 1, launcher.spawns.size)
+        assertEquals("the document was opened on it", 0L, launcher.spawns[0].session.openedLatch.count)
+        return state
+    }
+
+    /** Types [text] at the end of the active file one character at a time, as the keyboard would. */
+    private fun typeAtEnd(state: WorkbenchState, text: String) {
+        val tab = state.activeTab!!
+        val model = tab.model!!
+        for (ch in text) {
+            model.selection = Sel.caret(model.length)
+            model.insert(ch.toString(), true)
+            state.onEditorChanged(tab, contentChanged = true)
+        }
+    }
+
+    private fun labels(state: WorkbenchState) = state.lsp.completionPopup!!.filteredItems.map { it.label }
+
+    @Test
+    fun snippetsJoinTheServersCompletionsInOnePopup() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ ->
+            FakeLspSession().apply {
+                nextCompletions = listOf(
+                    LspCompletion("println!", "macro", "println!(\"\")"),
+                    LspCompletion("print!", "macro", "print!()"),
+                )
+            }
+        }
+        val state = rustStateWithServer(launcher, io)
+        val model = state.activeModel!!
+        typeAtEnd(state, "pr")
+        // Typing alone offers the snippet, without asking the server.
+        assertEquals(listOf("println"), labels(state))
+        assertTrue(launcher.spawns.single().session.events.none { it.startsWith("completion:") })
+
+        state.lsp.triggerCompletion()
+        assertTrue("the server's answer is held until the test releases it", state.lsp.completionPopup!!.loading)
+        assertEquals("the snippet is on screen meanwhile", listOf("println"), labels(state))
+        io.runPending()
+        assertFalse(state.lsp.completionPopup!!.loading)
+        val rows = state.lsp.completionPopup!!.filteredItems
+        assertEquals(listOf("println!", "print!", "println"), rows.map { it.label })
+        assertNull(rows[0].snippet)
+        assertEquals("Snippet: println!", rows[2].detail)
+        assertEquals("macro", rows[0].detail)
+
+        // The server's item inserts its text; the snippet expands.
+        assertTrue(state.lsp.acceptCompletion(rows[2]))
+        assertEquals("fn main() {}\nprintln!(\"\");", model.text())
+        assertNull(state.lsp.completionPopup)
+        state.closeLspNow()
+    }
+
+    private fun serverWithTwoPrintRows() = FakeLspLauncher { _, _ ->
+        FakeLspSession().apply {
+            nextCompletions = listOf(
+                LspCompletion("println!", "macro", "println!(\"\")"),
+                LspCompletion("print!", "macro", "print!()"),
+            )
+        }
+    }
+
+    private fun storeOver(files: MutableMap<String, String>, state: WorkbenchState): SnippetStore {
+        val store = SnippetStore(builtIn = { null }, user = { files[it] }, writeUser = { l, t -> files[l] = t })
+        state.snippetLoader = store::forLanguage
+        state.snippetInstaller = store::install
+        return store
+    }
+
+    @Test
+    fun anImportThatFinishesWhileThePopupIsOpenTakesOnlyTheOldSnippetRowsOut() {
+        val io = ManualDispatcher()
+        val launcher = serverWithTwoPrintRows()
+        val state = rustStateWithServer(launcher, io)
+        val files = hashMapOf("rust" to """{ "println": { "prefix": "println", "body": "old" } }""")
+        storeOver(files, state)
+        typeAtEnd(state, "pr")
+        state.lsp.triggerCompletion()
+        io.runPending()
+        assertEquals(listOf("println!", "print!", "println"), labels(state))
+
+        state.importSnippets("rust.json", """{ "other": { "prefix": "other", "body": "new" } }""")
+        assertEquals("the import runs on io, so it hasn't finished", listOf("println!", "print!", "println"), labels(state))
+        io.runPending()
+        assertEquals("Imported 1 snippet for Rust", state.message)
+        assertEquals("the server's rows stay, the old snippet's row is gone", listOf("println!", "print!"), labels(state))
+        assertFalse(state.lsp.completionPopup!!.loading)
+        state.closeLspNow()
+    }
+
+    @Test
+    fun theNotificationAfterTheServerAnswerKeepsTheRowsOfTheNewList() {
+        // The import wrote the new list, the server's answer (built from it) was handled, and only then
+        // the import's own notification arrives: it must not clear the rows it was about.
+        val io = ManualDispatcher()
+        val launcher = serverWithTwoPrintRows()
+        val state = rustStateWithServer(launcher, io)
+        val files = hashMapOf("rust" to """{ "println": { "prefix": "println", "body": "old" } }""")
+        val store = storeOver(files, state)
+        typeAtEnd(state, "pr")
+        state.lsp.triggerCompletion()
+        assertEquals("the old row meanwhile", listOf("println"), labels(state))
+
+        store.install("rust", """{ "printn": { "prefix": "printn", "body": "new" } }""")
+        io.runPending() // the server answers, and the popup is built from the new list
+        assertEquals(listOf("println!", "print!", "printn"), labels(state))
+
+        state.lsp.onSnippetsReplaced("rust") // the late notification
+        assertEquals("server rows and the new snippet stay", listOf("println!", "print!", "printn"), labels(state))
+        assertTrue(state.lsp.completionPopup!!.filteredItems.last().snippet != null)
+        assertTrue("and the new row still expands", state.lsp.acceptCompletion(state.lsp.completionPopup!!.filteredItems.last()))
+        assertEquals("fn main() {}\nnew", state.activeModel!!.text())
+        state.closeLspNow()
+    }
+
+    @Test
+    fun theNotificationBeforeTheServerAnswerTakesTheOldRowsOutAndTheAnswerBringsTheNewOnes() {
+        // The notification arrives while the old rows are on screen and the answer hasn't: they go, the
+        // server's items and the new snippet come with the answer.
+        val io = ManualDispatcher()
+        val launcher = serverWithTwoPrintRows()
+        val state = rustStateWithServer(launcher, io)
+        val files = hashMapOf("rust" to """{ "println": { "prefix": "println", "body": "old" } }""")
+        val store = storeOver(files, state)
+        typeAtEnd(state, "pr")
+        state.lsp.triggerCompletion()
+        io.runPending()
+        assertEquals(listOf("println!", "print!", "println"), labels(state))
+
+        store.install("rust", """{ "printn": { "prefix": "printn", "body": "new" } }""")
+        state.lsp.onSnippetsReplaced("rust")
+        assertEquals("the old row is gone, the server's stay", listOf("println!", "print!"), labels(state))
+
+        state.lsp.triggerCompletion() // a second request, answered with the current list
+        io.runPending()
+        assertEquals(listOf("println!", "print!", "printn"), labels(state))
+        state.lsp.onSnippetsReplaced("rust") // a repeated notification changes nothing
+        assertEquals(listOf("println!", "print!", "printn"), labels(state))
+        state.closeLspNow()
+    }
+
+    @Test
+    fun aServerAnswerThatArrivesAfterAnImportCarriesTheNewSnippetsNotTheOldOnes() {
+        val io = ManualDispatcher()
+        val launcher = serverWithTwoPrintRows()
+        val state = rustStateWithServer(launcher, io)
+        val files = hashMapOf("rust" to """{ "println": { "prefix": "println", "body": "old" } }""")
+        val store = storeOver(files, state)
+        typeAtEnd(state, "pr")
+        state.lsp.triggerCompletion()
+        assertTrue(state.lsp.completionPopup!!.loading)
+        assertEquals(listOf("println"), labels(state))
+
+        // The import finishes (and the UI hears of it) before the server has answered.
+        store.install("rust", """{ "printn": { "prefix": "printn", "body": "new" } }""")
+        state.lsp.onSnippetsReplaced("rust")
+        assertTrue("still waiting for the server", state.lsp.completionPopup!!.loading)
+        assertTrue("the old row is gone meanwhile", labels(state).isEmpty())
+
+        io.runPending()
+        assertFalse(state.lsp.completionPopup!!.loading)
+        assertEquals(listOf("println!", "print!", "printn"), labels(state))
+        state.closeLspNow()
+    }
+
+    @Test
+    fun aServerErrorStillLeavesTheSnippetsInThePopup() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ ->
+            FakeLspSession().apply { completionError = IllegalStateException("server crashed") }
+        }
+        val state = rustStateWithServer(launcher, io)
+        typeAtEnd(state, "pr")
+        state.lsp.triggerCompletion()
+        io.runPending()
+        assertTrue(launcher.spawns.single().session.events.any { it.startsWith("completion:") })
+        assertFalse(state.lsp.completionPopup!!.loading)
+        assertEquals(listOf("println"), labels(state))
+
+        // With nothing matching what was typed, the failed request leaves no popup.
+        state.lsp.dismissCompletion()
+        typeAtEnd(state, "z")
+        state.lsp.triggerCompletion()
+        assertNotNull("while the request is out", state.lsp.completionPopup)
+        io.runPending()
+        assertNull(state.lsp.completionPopup)
+        state.closeLspNow()
+    }
+
+    @Test
+    fun serverRowsKeepTheirOrderWhateverSnippetsJoin() {
+        val items = listOf(LspCompletion("profile", "fn", "profile_a()"), LspCompletion("pro", "fn", "pro_b()"))
+        val serverOnly = CompletionPopupState("p", 0, 3, "pro", items)
+        assertEquals(listOf("profile", "pro"), serverOnly.filteredItems.map { it.label })
+
+        // A snippet typed exactly goes first; the server's rows stay as they were among themselves.
+        val snippets = Snippets.parse("""{ "s": { "prefix": "pro", "body": "x" } }""")
+        val mixed = serverOnly.copy(snippets = snippets, linePrefix = "pro")
+        assertEquals(
+            listOf("pro" to true, "profile" to false, "pro" to false),
+            mixed.filteredItems.map { it.label to (it.snippet != null) },
+        )
+    }
+
+    @Test
+    fun withoutSnippetsEnterAcceptsTheServersFirstRow() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ ->
+            FakeLspSession().apply {
+                nextCompletions = listOf(LspCompletion("profile", "fn", "profile_a()"), LspCompletion("pro", "fn", "pro_b()"))
+            }
+        }
+        val state = rustStateWithServer(launcher, io)
+        val model = state.activeModel!!
+        typeAtEnd(state, "pro")
+        state.lsp.triggerCompletion()
+        io.runPending()
+        assertFalse(state.lsp.completionPopup!!.loading)
+        assertEquals(listOf("profile", "pro"), labels(state))
+        assertTrue(state.onEditorKeyDown(KeyEvent.KEYCODE_ENTER, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+        assertEquals("fn main() {}\nprofile_a()", model.text())
+        state.closeLspNow()
+    }
+
+    @Test
+    fun aCaretMoveKeepsTheServersRowsWhenNoSnippetRowIsShown() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ ->
+            FakeLspSession().apply { nextCompletions = listOf(LspCompletion("query", "fn", "query()")) }
+        }
+        // The language has snippets, but none starts with "qu": the popup holds only the server's row.
+        val state = rustStateWithServer(launcher, io)
+        val tab = state.activeTab!!
+        val model = tab.model!!
+        typeAtEnd(state, "qu")
+        state.lsp.triggerCompletion()
+        io.runPending()
+        assertFalse(state.lsp.completionPopup!!.loading)
+        assertEquals(listOf("query"), labels(state))
+
+        model.selection = Sel.caret(model.length - 1) // Left: still inside the word
+        state.onEditorChanged(tab, contentChanged = false)
+        assertEquals(listOf("query"), labels(state))
+        assertTrue(state.lsp.acceptCompletion())
+        assertEquals("a server row replaces the word up to the caret", "fn main() {}\nquery()u", model.text())
+        state.closeLspNow()
+    }
+
+    @Test
+    fun aCaretMoveDropsOnlyTheStaleSnippetRowsFromAMixedPopup() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ ->
+            FakeLspSession().apply {
+                nextCompletions = listOf(
+                    LspCompletion("println!", "macro", "println!(\"\")"),
+                    LspCompletion("print!", "macro", "print!()"),
+                )
+            }
+        }
+        val state = rustStateWithServer(launcher, io)
+        val tab = state.activeTab!!
+        val model = tab.model!!
+        typeAtEnd(state, "pr")
+        state.lsp.triggerCompletion()
+        io.runPending()
+        assertFalse(state.lsp.completionPopup!!.loading)
+        assertEquals(listOf("println!", "print!", "println"), labels(state))
+
+        model.selection = Sel.caret(model.length - 1)
+        state.onEditorChanged(tab, contentChanged = false)
+        val rows = state.lsp.completionPopup!!.filteredItems
+        assertEquals("the server's rows stay", listOf("println!", "print!"), rows.map { it.label })
+        assertTrue("the snippet row, which replaced text up to the old caret, is gone", rows.all { it.snippet == null })
+        state.closeLspNow()
+    }
+
+    @Test
+    fun aPopupOfSnippetsAloneStillClosesWhenTheCaretMoves() {
+        val io = ManualDispatcher()
+        val state = rustStateWithServer(FakeLspLauncher { _, _ -> FakeLspSession() }, io)
+        val tab = state.activeTab!!
+        val model = tab.model!!
+        typeAtEnd(state, "pr")
+        assertNotNull(state.lsp.completionPopup)
+        model.selection = Sel.caret(model.length - 1)
+        state.onEditorChanged(tab, contentChanged = false)
+        assertNull(state.lsp.completionPopup)
+        state.closeLspNow()
+    }
+
+    @Test
+    fun tabAcceptsTheServersRowOutsideASnippet() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ ->
+            FakeLspSession().apply {
+                nextCompletions = listOf(LspCompletion("profile", "fn", "profile_a()"))
+            }
+        }
+        val state = rustStateWithServer(launcher, io)
+        val model = state.activeModel!!
+        typeAtEnd(state, "pro")
+        state.lsp.triggerCompletion()
+        io.runPending()
+        assertFalse(state.lsp.completionPopup!!.loading)
+        assertTrue(state.onEditorKeyDown(KeyEvent.KEYCODE_TAB, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)))
+        assertEquals("fn main() {}\nprofile_a()", model.text())
+        state.closeLspNow()
+    }
+
+    @Test
+    fun tabWalksTheSnippetWhenAServerRowArrivesWhileTypingInAStop() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ ->
+            FakeLspSession().apply { nextCompletions = listOf(LspCompletion("len", "fn", "len()")) }
+        }
+        val state = rustStateWithServer(launcher, io)
+        val view = viewFor(state)
+        val model = state.activeModel!!
+        model.selection = Sel.caret(model.length)
+        state.insertSnippet(twoStops)
+        assertEquals("value", view.selectedText())
+        view.insertText("thing.") // "." is the server's trigger character
+        // The server answers after the keystroke: its row is on screen when Tab is pressed.
+        assertTrue("the answer is still held", state.lsp.completionPopup!!.loading)
+        io.runPending()
+        assertTrue(state.lsp.completionPopup!!.let { !it.loading && it.items.isNotEmpty() })
+        assertTrue(view.snippetActive)
+
+        assertTrue(view.tab())
+        assertEquals("Tab went to the next stop", "next", view.selectedText())
+        assertNull("the stale row is gone", state.lsp.completionPopup)
+        assertEquals("fn main() {}\nthing. next", model.text())
+        state.closeLspNow()
+    }
+
+    @Test
+    fun shiftTabGoesBackAndTabForwardWithTheServersPopupOpen() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ ->
+            FakeLspSession().apply { nextCompletions = listOf(LspCompletion("len", "fn", "len()")) }
+        }
+        val state = rustStateWithServer(launcher, io)
+        val view = viewFor(state)
+        val model = state.activeModel!!
+        model.selection = Sel.caret(model.length)
+        state.insertSnippet(twoStops)
+        assertEquals("value", view.selectedText())
+        assertTrue(view.tab())
+        assertEquals("next", view.selectedText())
+
+        // On the second stop with the server's row on screen: Shift+Tab goes back to the first.
+        view.insertText("x.")
+        io.runPending()
+        assertTrue(state.lsp.completionPopup!!.items.isNotEmpty())
+        assertTrue(view.shiftTab())
+        assertEquals("value", view.selectedText())
+        assertNull("the stale row is gone", state.lsp.completionPopup)
+        assertTrue(view.snippetActive)
+        assertEquals("fn main() {}\nvalue x.", model.text())
+
+        // On the first stop with the row on screen: Tab goes forward to the second.
+        view.insertText("a.")
+        io.runPending()
+        assertTrue(state.lsp.completionPopup!!.items.isNotEmpty())
+        assertTrue(view.tab())
+        assertEquals("x.", view.selectedText())
+        assertNull(state.lsp.completionPopup)
+        assertEquals("fn main() {}\na. x.", model.text())
+        state.closeLspNow()
+    }
+
+    // ----- a late answer from the server ---------------------------------------------------------
+
+    private val choiceAfterAStop = Snippets.parse(
+        """{ "c": { "prefix": "cc", "body": "${'$'}{1:q}${'$'}{2|,x|}${'$'}0" } }""",
+    ).single()
+
+    @Test
+    fun aLateServerAnswerDoesNotReplaceTheOptionsOfAChoiceStop() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ ->
+            FakeLspSession().apply { nextCompletions = listOf(LspCompletion("query", "fn", "query()")) }
+        }
+        val state = rustStateWithServer(launcher, io)
+        val view = viewFor(state)
+        val model = state.activeModel!!
+        model.selection = Sel.caret(model.length)
+        state.insertSnippet(choiceAfterAStop)
+        assertEquals("q", view.selectedText())
+        view.moveCursor(dev.ferride.editor.EditorActions.Direction.Right, false) // the caret after `q`
+        assertTrue(view.snippetActive)
+
+        // No snippet starts with "q": the popup holds nothing but the request, which the test holds.
+        state.lsp.triggerCompletion()
+        assertTrue(state.lsp.completionPopup!!.loading)
+        assertTrue(state.lsp.completionPopup!!.filteredItems.isEmpty())
+
+        assertTrue(view.tab()) // on to the choice stop: its options open
+        val choice = state.lsp.completionPopup!!
+        assertTrue(choice.isChoice)
+        assertEquals(2, choice.filteredItems.size)
+
+        io.runPending() // the held answer for "q" arrives
+        val after = state.lsp.completionPopup
+        assertNotNull("the options are still there", after)
+        assertTrue("and are still the choice's, not the server's rows", after!!.isChoice)
+        assertTrue(after.filteredItems.none { it.label == "query" })
+        assertEquals(2, after.filteredItems.size)
+
+        // The option is still actionable: picking the second one writes it into the stop.
+        assertTrue(state.lsp.acceptCompletion(after.filteredItems[1]))
+        assertEquals("fn main() {}\nqx", model.text())
+        assertNull(state.lsp.completionPopup)
+        state.closeLspNow()
+    }
+
+    private val fenced = Snippets.parse(
+        """{ "fenced": { "prefix": "fenced codeblock", "body": "```${'$'}0```", "description": "Fenced code block" } }""",
+    )
+
+    private fun rustStateWithFencedSnippet(io: ManualDispatcher, launcher: FakeLspLauncher): WorkbenchState {
+        val state = rustStateWithServer(launcher, io)
+        state.snippetLoader = { if (it == "rust") fenced else emptyList() }
+        return state
+    }
+
+    @Test
+    fun aLateServerAnswerLeavesAValidMultiwordSnippetPopupOpen() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ ->
+            FakeLspSession().apply { nextCompletions = listOf(LspCompletion("fenced_item", "fn", "fenced_item()")) }
+        }
+        val state = rustStateWithFencedSnippet(io, launcher)
+        typeAtEnd(state, "fenced")
+        assertEquals(listOf("fenced codeblock"), labels(state))
+        state.lsp.triggerCompletion() // the server is asked about "fenced"; its answer is not released yet
+        assertTrue(state.lsp.completionPopup!!.loading)
+
+        typeAtEnd(state, " codeblock")
+        assertEquals("the snippet whose prefix holds the space stays", listOf("fenced codeblock"), labels(state))
+
+        io.runPending() // the answer for "fenced" arrives late
+        val popup = state.lsp.completionPopup
+        assertNotNull("a late answer must not dismiss a valid snippet popup", popup)
+        assertEquals(listOf("fenced codeblock"), labels(state))
+        assertFalse(popup!!.loading)
+        assertTrue("the server's rows were for the old word", popup.items.isEmpty())
+        // Enter still expands it over what was typed.
+        assertTrue(state.onEditorKeyDown(KeyEvent.KEYCODE_ENTER, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+        assertEquals("fn main() {}\n``````", state.activeModel!!.text())
+        state.closeLspNow()
+    }
+
+    @Test
+    fun aLateServerAnswerForAnEditorNotToldOfTheTypingStillKeepsTheSnippetRow() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ ->
+            FakeLspSession().apply { nextCompletions = listOf(LspCompletion("fenced_item", "fn", "fenced_item()")) }
+        }
+        val state = rustStateWithFencedSnippet(io, launcher)
+        typeAtEnd(state, "fenced")
+        state.lsp.triggerCompletion()
+        // The text moves on without a change notification (the answer is the first to see it).
+        val model = state.activeModel!!
+        model.selection = Sel.caret(model.length)
+        model.insert(" codeblock", true)
+        io.runPending()
+        val popup = state.lsp.completionPopup
+        assertNotNull(popup)
+        assertEquals(listOf("fenced codeblock"), labels(state))
+        assertTrue(popup!!.items.isEmpty())
+        state.closeLspNow()
+    }
+
+    @Test
+    fun aLateServerAnswerForAWordThatNoSnippetSpansStillDismissesThePopup() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ ->
+            FakeLspSession().apply { nextCompletions = listOf(LspCompletion("println!", "macro", "println!()")) }
+        }
+        val state = rustStateWithServer(launcher, io)
+        typeAtEnd(state, "pr")
+        state.lsp.triggerCompletion()
+        typeAtEnd(state, " x") // past the boundary, and no snippet prefix has a space
+        assertNull(state.lsp.completionPopup)
+        io.runPending()
+        assertNull("the stale answer opens nothing", state.lsp.completionPopup)
+        state.closeLspNow()
+    }
+
+    // ----- Format Document while a snippet is being walked ---------------------------------------
+
+    private val mirrored = Snippets.parse(
+        """{ "m": { "prefix": "m", "body": "${'$'}1 | X | ${'$'}{1:aa}${'$'}0" } }""",
+    ).single()
+
+    @Test
+    fun formatDocumentWithAnActiveMirroredStopLandsEveryEditOnItsOriginalTarget() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ -> FakeLspSession() }
+        val state = rustStateWithServer(launcher, io)
+        val view = viewFor(state)
+        val model = state.activeModel!!
+        model.selection = Sel.caret(model.length)
+        state.insertSnippet(mirrored)
+        assertEquals("fn main() {}\naa | X | aa", model.text())
+        assertTrue(view.snippetActive)
+        assertEquals("Tab selects the placeholder, the second copy", Sel(22, 24), model.selection)
+
+        // UTF-16 columns of line 1, in the document as it is when the formatter answers.
+        launcher.spawns.single().session.nextFormatting = listOf(
+            LspTextEdit(1, 9, 1, 11, "long"),
+            LspTextEdit(1, 5, 1, 6, "Y"),
+        )
+        state.lsp.formatDocument()
+        io.runPending()
+        assertEquals("each edit lands on the text it was computed for", "fn main() {}\naa | Y | long", model.text())
+        assertFalse("the snippet's walk ended before the batch", view.snippetActive)
+        state.closeLspNow()
+    }
+
+    @Test
+    fun formatDocumentWithoutASnippetStillAppliesItsEditsInOrder() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ -> FakeLspSession() }
+        val state = rustStateWithServer(launcher, io)
+        val view = viewFor(state)
+        val model = state.activeModel!!
+        model.selection = Sel.caret(model.length)
+        view.insertText("aa | X | aa")
+        launcher.spawns.single().session.nextFormatting = listOf(
+            LspTextEdit(1, 9, 1, 11, "long"),
+            LspTextEdit(1, 5, 1, 6, "Y"),
+        )
+        state.lsp.formatDocument()
+        io.runPending()
+        assertEquals("fn main() {}\naa | Y | long", model.text())
+        state.closeLspNow()
+    }
+
+    private val twoStops = Snippets.parse(
+        """{ "two": { "prefix": "two", "body": "${'$'}{1:value} ${'$'}{2:next}${'$'}0" } }""",
+    ).single()
+
+    private fun viewFor(state: WorkbenchState): CodeEditorView {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val tab = state.activeTab!!
+        val view = CodeEditorView(activity).apply { magnifierEnabled = false }
+        view.setModel(state.activeModel!!)
+        view.onChange = { changed -> state.onEditorChanged(tab, changed) }
+        view.onSnippetStop = { start, end, choices -> state.onSnippetStop(tab, start, end, choices) }
+        view.onInterceptKeyDown = { code, event -> state.onEditorKeyDown(code, event) }
+        activity.setContentView(view)
+        shadowOf(Looper.getMainLooper()).idle()
+        state.editor = view
+        return view
+    }
+
+    private fun CodeEditorView.tab() = onKeyDown(KeyEvent.KEYCODE_TAB, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB))
+
+    private fun CodeEditorView.shiftTab() = onKeyDown(
+        KeyEvent.KEYCODE_TAB,
+        KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, 0, KeyEvent.META_SHIFT_ON),
+    )
+
+    private fun CodeEditorView.selectedText(): String = model!!.let { it.textRange(it.selection.start, it.selection.end) }
 
     private fun waitUntil(timeoutMs: Long = 5000L, predicate: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs

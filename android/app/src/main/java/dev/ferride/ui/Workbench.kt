@@ -89,7 +89,10 @@ fun FerrideWorkbench(
         )
     }
     val clipboard = LocalClipboardManager.current
-    SideEffect { state.setClipboard = { clipboard.setText(AnnotatedString(it)) } }
+    SideEffect {
+        state.setClipboard = { clipboard.setText(AnnotatedString(it)) }
+        state.getClipboard = { clipboard.getText()?.text }
+    }
     val config = LocalConfiguration.current
     val keyboardUp = imeVisible ?: WindowInsets.isImeVisible
     val hasHardwareKeyboard = hardwareKeyboard ?: (
@@ -230,9 +233,11 @@ fun FerrideWorkbench(
                         delay(4000)
                         if (state.message == msg) state.message = null
                     }
+                    // Above the status and activity bars, and above the symbols row (45 dp) when it is shown.
+                    val above = if (showSymbols) 80.dp + 45.dp else 80.dp
                     // Not drawn while a context menu is open: the menu is modal, so the toast neither takes the outside
                     // tap nor is announced behind it. The timer above keeps running.
-                    if (state.contextMenu == null) Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 80.dp), contentAlignment = Alignment.BottomCenter) {
+                    if (state.contextMenu == null) Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = above), contentAlignment = Alignment.BottomCenter) {
                         Text(
                             msg,
                             color = colors.inputForeground,

@@ -170,6 +170,7 @@ jobs:
     needs: android
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    # The release smoke test also imports snippet files through the system document picker, in both themes.
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
