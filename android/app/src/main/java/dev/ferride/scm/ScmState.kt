@@ -275,23 +275,50 @@ class ScmState(
 
     fun discardAll() {
         val r = repo ?: return
-        val n = unstaged.size
+        // The confirmation covers exactly these files: what it names is what it discards, so a
+        // file that shows up in the working tree after this point is never touched.
+        val covered = unstaged.toList()
+        val n = covered.size
         if (n == 0) return
-        // Discarding everything deletes the untracked files (their editors and previews close)
-        // and rewrites the tracked ones (their previews read them again).
-        val untracked = unstaged.filter { it.letter == "U" }.map { absolute(r, it.path) }
+        val paths = covered.map { it.path }
+        val untracked = covered.filter { it.letter == "U" }.map { it.path }
         confirm = Confirm(
             "Are you sure you want to discard ALL changes in $n ${if (n == 1) "file" else "files"}?",
             "This is IRREVERSIBLE!\nYour current working set will be FOREVER LOST if you proceed.",
-            listOf(
-                "Discard All $n ${if (n == 1) "File" else "Files"}" to {
-                    gitOp(r, afterSuccess = {
-                        untracked.forEach { wb.pathRemoved(it) }
-                        wb.filesRestored()
-                    }) { it.discardAll() }
-                },
-            ),
+            listOf("Discard All $n ${if (n == 1) "File" else "Files"}" to { discardExactly(r, paths, untracked) }),
         )
+    }
+
+    /**
+     * Discards [paths] (and only them), then closes what the discard really removed. The run stops at
+     * its first failure, so afterwards the repository's status says which untracked files are gone:
+     * their editors and previews close (unsaved editors stay), the others stay open, and the error is
+     * reported. Tracked files git rewrote are read again by the previews that have no editor.
+     */
+    private fun discardExactly(origin: ScmRepo, paths: List<String>, untracked: List<String>) {
+        val r = repo ?: return
+        if (origin !== r) {
+            wb.message = "The workspace changed, so nothing was changed in the previous repository."
+            return
+        }
+        scope.launch {
+            val (failure, stillThere) = withContext(io) {
+                val failure = runCatching { r.discard(paths) }.exceptionOrNull()
+                // After a failure some files are gone and some are not: ask the repository which.
+                val stillThere: Set<String>? = if (failure == null) {
+                    emptySet()
+                } else {
+                    runCatching { r.status().map { it.path }.toSet() }.getOrNull()
+                }
+                failure to stillThere
+            }
+            // With the status unreadable after a failure nothing is closed: no editor is lost on a guess.
+            untracked.filter { stillThere != null && it !in stillThere }.forEach { wb.pathRemoved(absolute(r, it)) }
+            wb.filesRestored()
+            // Last, so the error is not replaced by the notice about an unsaved editor.
+            failure?.let { handleError(it) }
+            refresh()
+        }
     }
 
     // ----- commit ---------------------------------------------------------------
@@ -414,6 +441,9 @@ class ScmState(
         val r = repo ?: return
         scope.launch {
             val result = withContext(io) { runCatching { r.checkout(name) } }
+            // The branch's files are on disk now: previews that have no editor read them again.
+            // A refused checkout changed nothing, so nothing is re-read.
+            result.onSuccess { wb.filesRestored() }
             result.onFailure { e ->
                 if (e is GitException.WouldOverwrite) {
                     wb.message = "Your local changes would be overwritten by checkout. Commit or discard them first."
@@ -493,7 +523,7 @@ class ScmState(
 
     // ----- sync ----------------------------------------------------------------
 
-    fun pull() = network("Pulling...") { r, cb, c -> r.pull(cb, c) }
+    fun pull() = network("Pulling...", rewritesFiles = true) { r, cb, c -> r.pull(cb, c) }
     fun fetch() = network("Fetching...") { r, cb, c -> r.fetch(cb, c) }
     fun push() = network("Pushing...") { r, cb, c -> r.push(false, false, cb, c) }
     fun publish() = network("Publishing branch...") { r, cb, c -> r.push(true, false, cb, c) }
@@ -501,13 +531,14 @@ class ScmState(
     /** "Sync Changes": pull then push, like VS Code's sync button. */
     fun sync() {
         if (head?.upstream == null) return publish()
-        network("Synchronizing...") { r, cb, c ->
+        network("Synchronizing...", rewritesFiles = true) { r, cb, c ->
             r.pull(cb, c)
             if ((r.head().ahead) > 0) r.push(false, false, cb, c)
         }
     }
 
-    private fun network(title: String, work: (ScmRepo, NetworkCallbacks, CancelSignal) -> Unit) {
+    /** [rewritesFiles]: the operation can change files in the working tree (a pull), even if it fails later. */
+    private fun network(title: String, rewritesFiles: Boolean = false, work: (ScmRepo, NetworkCallbacks, CancelSignal) -> Unit) {
         val r = repo ?: return
         if (operation != null) return
         val cancel = CancelSignal()
@@ -516,6 +547,7 @@ class ScmState(
             val result = withContext(io) { runCatching { work(r, callbacks(title, cancel), cancel) } }
             operation = null
             result.onFailure { handleError(it) }
+            if (rewritesFiles) wb.filesRestored()
             refresh()
             wb.loadDir(root)
         }

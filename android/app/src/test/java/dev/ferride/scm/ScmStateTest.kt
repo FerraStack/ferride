@@ -1,6 +1,7 @@
 package dev.ferride.scm
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.ferride.core.GitException
 import dev.ferride.core.ScmChange
 import dev.ferride.core.ScmGroup
 import dev.ferride.editor.Sel
@@ -192,6 +193,99 @@ class ScmStateTest {
         assertNull(n.s.sidePreview)
         assertTrue(n.s.hasEditor(n.otherPath))
         assertTrue(unrelated.dirty)
+    }
+
+    /** A workspace with untracked `a.md`, `b.md`, `c.md`, each open with its editor and its tab preview. */
+    private class ThreeUntracked {
+        val names = listOf("a.md", "b.md", "c.md")
+        val backend = FakeWorkspaceBackend(SampleProject.files + names.associateWith { "# $it\n" })
+        val repo = FakeScmRepo(backend.root, names.map { ScmChange(it, ScmGroup.WORKING_TREE, "U", "Untracked", false) })
+        val s = WorkbenchState(
+            backend,
+            CoroutineScope(Dispatchers.Unconfined),
+            Dispatchers.Unconfined,
+            settingsStore = InMemorySettingsStore(),
+            scmProvider = FakeScmProvider(repo),
+        ).also { it.start(openFirst = null) }
+
+        fun path(name: String) = "${backend.root}/$name"
+
+        fun openWithPreviews() {
+            for (n in names) {
+                s.openFile(path(n), preview = false)
+                s.openMarkdownPreview(toSide = false)
+            }
+        }
+    }
+
+    @Test
+    fun discardAllHandsGitExactlyTheFilesItConfirmedAndLeavesALateFileAlone() {
+        val t = ThreeUntracked()
+        t.openWithPreviews()
+        t.s.scm.discardAll()
+        assertEquals("Discard All 3 Files", t.s.scm.confirm?.buttons?.single()?.first)
+
+        // A file shows up (and is opened) after the confirmation was raised.
+        t.repo.changes += ScmChange("late.md", ScmGroup.WORKING_TREE, "U", "Untracked", false)
+        t.s.openFile(t.path("late.md"), preview = false)
+        t.s.openMarkdownPreview(toSide = false)
+
+        confirmDelete(t.s)
+
+        assertEquals("git got exactly the confirmed paths", t.names, t.repo.discarded)
+        assertTrue("the late file was not discarded", t.repo.changes.any { it.path == "late.md" })
+        assertTrue("its editor is still open", t.s.hasEditor(t.path("late.md")))
+        assertTrue("and its preview", t.s.hasPreviewOf(t.path("late.md")))
+        for (n in t.names) {
+            assertFalse("$n's editor closed", t.s.hasEditor(t.path(n)))
+            assertFalse("$n's preview closed", t.s.hasPreviewOf(t.path(n)))
+        }
+        assertNull(t.s.message)
+    }
+
+    @Test
+    fun aDiscardAllThatFailsMidwayClosesOnlyWhatWasDeletedAndReportsTheError() {
+        val t = ThreeUntracked()
+        t.openWithPreviews()
+        val unsavedB = t.s.tabs.first { it.kind == TabKind.File && it.path == t.path("b.md") }
+        unsavedB.model!!.selection = Sel.caret(0)
+        unsavedB.model.insert("typed ", true)
+        t.s.onEditorChanged(unsavedB, contentChanged = true)
+        val disk = t.s.diskRevision
+        t.repo.onDiscardPath = { if (it == "c.md") throw GitException.Failed("Permission denied: c.md") }
+
+        t.s.scm.discardAll()
+        confirmDelete(t.s)
+
+        // a.md was deleted before the failure: clean editor and preview are gone.
+        assertFalse(t.s.hasEditor(t.path("a.md")))
+        assertFalse(t.s.hasPreviewOf(t.path("a.md")))
+        // b.md was deleted too, but its editor holds unsaved text: it stays, with its preview.
+        assertTrue(t.s.hasEditor(t.path("b.md")))
+        assertTrue(unsavedB.dirty)
+        assertTrue(t.s.hasPreviewOf(t.path("b.md")))
+        // c.md is still on disk: nothing of it closes.
+        assertTrue(t.s.hasEditor(t.path("c.md")))
+        assertTrue(t.s.hasPreviewOf(t.path("c.md")))
+        assertEquals(listOf("c.md"), t.repo.changes.map { it.path })
+        assertTrue("the error is reported: ${t.s.message}", t.s.message!!.contains("Permission denied: c.md"))
+        assertTrue("files may have been rewritten: previews read them again", t.s.diskRevision > disk)
+    }
+
+    @Test
+    fun aDiscardAllKeepsAnUnsavedEditorOpenAndSaysSo() {
+        val t = ThreeUntracked()
+        t.openWithPreviews()
+        val unsaved = openUnsaved(t.s, t.path("a.md"))
+
+        t.s.scm.discardAll()
+        confirmDelete(t.s)
+
+        assertTrue(t.s.hasEditor(t.path("a.md")))
+        assertTrue(unsaved.dirty)
+        assertTrue(t.s.message!!.contains("unsaved"))
+        assertFalse(t.s.hasEditor(t.path("b.md")))
+        assertFalse(t.s.hasPreviewOf(t.path("c.md")))
     }
 
     @Test

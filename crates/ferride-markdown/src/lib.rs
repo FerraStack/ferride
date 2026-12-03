@@ -105,6 +105,9 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
     let mut code: Option<(String, String, u32)> = None;
     // Image being read: (source, line, index in `spans` where its alt text starts).
     let mut image: Option<(String, u32, usize)> = None;
+    // Images inside that description (`![a ![b](b.png) c](a.png)`): their text is part of the
+    // outer image's description, flattened into it; they get no placeholder of their own.
+    let mut nested_images = 0u32;
 
     let push_text = |spans: &mut Vec<Span>, style: &Style, text: &str, code: bool| {
         spans.push(Span {
@@ -220,7 +223,13 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
                 Tag::Strong => style.bold += 1,
                 Tag::Strikethrough => style.strike += 1,
                 Tag::Link { dest_url, .. } => style.link.push(dest_url.to_string()),
-                Tag::Image { dest_url, .. } => image = Some((dest_url.to_string(), line, spans.len())),
+                Tag::Image { dest_url, .. } => {
+                    if image.is_some() {
+                        nested_images += 1;
+                    } else {
+                        image = Some((dest_url.to_string(), line, spans.len()));
+                    }
+                }
                 Tag::HtmlBlock => {
                     // A standalone HTML block is shown as inert literal text.
                     flush(&mut out, &mut current, &mut spans, &lists, quote_depth);
@@ -278,6 +287,8 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
                 TagEnd::Link => {
                     style.link.pop();
                 }
+                // The end of an image inside the outer image's description.
+                TagEnd::Image if nested_images > 0 => nested_images -= 1,
                 TagEnd::Image => {
                     // Only a plain paragraph is split around the image; headings,
                     // list items and table cells keep the placeholder inline.

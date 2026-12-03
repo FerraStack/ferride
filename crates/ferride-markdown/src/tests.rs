@@ -168,6 +168,58 @@ fn a_linked_image_badge_keeps_its_link_on_the_placeholder() {
 }
 
 #[test]
+fn an_image_inside_an_image_description_is_flattened_into_the_outer_image() {
+    let b = blocks("![outer ![inner](inner.png) tail](outer.png)\n");
+    let seen: Vec<_> = b.iter().map(|b| (b.kind.clone(), texts(b))).collect();
+    assert_eq!(
+        seen,
+        vec![(
+            BlockKind::Image {
+                source: "outer.png".into(),
+                link: None
+            },
+            "outer inner tail".to_string()
+        )],
+        "one placeholder, for the outer image: {b:?}"
+    );
+
+    // Text around it, a link around it, and a nested image with no description of its own.
+    let b =
+        blocks("Before [![a ![](x.png) b ![c ![d](d.png)](c.png)](o.png)](https://example.com/ci) after\n");
+    let seen: Vec<_> = b.iter().map(|b| (b.kind.clone(), texts(b))).collect();
+    assert_eq!(
+        seen,
+        vec![
+            (BlockKind::Paragraph, "Before ".to_string()),
+            (
+                BlockKind::Image {
+                    source: "o.png".into(),
+                    link: Some("https://example.com/ci".into())
+                },
+                "a  b c d".to_string()
+            ),
+            (BlockKind::Paragraph, " after".to_string()),
+        ]
+    );
+
+    // The next image after it is its own placeholder again.
+    let b = blocks("![o ![i](i.png)](o.png) then ![second](s.png)\n");
+    let sources: Vec<_> = b
+        .iter()
+        .filter_map(|b| match &b.kind {
+            BlockKind::Image { source, .. } => Some(source.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sources, vec!["o.png", "s.png"]);
+
+    // Inside a list item the placeholder stays inline, whole.
+    let b = blocks("- see ![outer ![inner](inner.png) tail](outer.png) here\n");
+    assert_eq!(b.len(), 1, "{b:?}");
+    assert_eq!(texts(&b[0]), "see outer inner tail here");
+}
+
+#[test]
 fn an_unlinked_image_and_a_non_web_linked_image_are_told_apart() {
     let plain = blocks("![alt](a.png)\n");
     assert!(matches!(&plain[0].kind, BlockKind::Image { link: None, .. }));

@@ -345,6 +345,44 @@ class MarkdownPreviewUiTest {
         assertEquals("the preview still shows the prior content", 1, count("Edited heading"))
     }
 
+    // ----- Source Control: checkout (finding: a closed file's preview kept the old branch's content) -----
+
+    @Test
+    fun aCheckoutRefreshesThePreviewOfAClosedFileInTheSameTab() {
+        val (state, b) = restoreFixture { _, _ -> }
+        val repo = state.scm.repo as FakeScmRepo
+        val tab = state.activeTab!!
+        val disk = state.diskRevision
+        repo.onCheckout = { b.changeOnDisk("${b.root}/A.md", "# Other branch heading\n") }
+
+        state.scm.checkout("feature/python")
+        compose.waitForIdle()
+
+        awaitInPreview("Other branch heading")
+        assertEquals("the old branch's heading is gone", 0, count("Edited heading"))
+        assertSame("the same visible preview tab", tab, state.activeTab)
+        assertEquals(TabKind.MarkdownPreview, state.activeTab!!.kind)
+        assertTrue("the checkout invalidated the disk-backed previews", state.diskRevision > disk)
+    }
+
+    @Test
+    fun aRefusedCheckoutKeepsThePreviewAndReportsWhy() {
+        val (state, _) = restoreFixture { _, _ -> }
+        val repo = state.scm.repo as FakeScmRepo
+        val disk = state.diskRevision
+        repo.onCheckout = { throw GitException.WouldOverwrite("Your local changes would be overwritten by checkout.") }
+
+        state.scm.checkout("feature/python")
+        compose.waitForIdle()
+        Thread.sleep(300)
+        compose.waitForIdle()
+
+        assertTrue("reported: ${state.message}", state.message!!.contains("would be overwritten"))
+        assertEquals("a refused checkout re-reads nothing", disk, state.diskRevision)
+        assertEquals("the preview still shows the same content", 1, count("Edited heading"))
+        assertEquals("still on the same branch", "main", repo.head().branch)
+    }
+
     // ----- scroll positions (finding: a preview tab resets the source scroll) ---------------------------
 
     private val longDoc = (0 until 200).joinToString("\n\n") { "## Section %03d\n\nParagraph %03d keeps the file long enough to scroll.".format(it, it) }

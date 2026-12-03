@@ -73,37 +73,48 @@ impl Repository {
 
     /// VS Code's "Discard Changes": tracked files are restored from the index (`git checkout -- <path>`),
     /// untracked files are deleted (`git clean`). The UI must confirm first; this can't be undone.
+    ///
+    /// Exactly `paths` are touched, in order. The first failure stops the run: the paths before it are
+    /// already restored or deleted (and the index records the restores), the ones after it are untouched.
+    /// A caller that must know what happened reads the status again.
     pub fn discard(&self, paths: &[String]) -> Result<()> {
         let repo = self.repo();
         let mut index = load_index(&repo)?;
         let mut index_changed = false;
-        for path in paths {
-            let path = crate::normalize_rela(path)?;
-            let abs = self.workdir.join(&path);
-            let key = path.as_bytes().as_bstr();
-            match index_entry(&index, key) {
-                Some(blob) if blob.mode.is_commit() => {}
-                Some(blob) => {
-                    let data = blob_data(&repo, blob.id)?;
-                    write_worktree(&abs, &data, blob.mode)?;
-                    set_entry(&mut index, key, blob, stat_of(&abs)?);
-                    index_changed = true;
-                }
-                None => {
-                    if index.entry_range(key).is_some() {
-                        return Err(ScmError::InvalidInput(format!("{path} has unresolved conflicts")));
+        let run = (|| {
+            for path in paths {
+                let path = crate::normalize_rela(path)?;
+                let abs = self.workdir.join(&path);
+                let key = path.as_bytes().as_bstr();
+                match index_entry(&index, key) {
+                    Some(blob) if blob.mode.is_commit() => {}
+                    Some(blob) => {
+                        let data = blob_data(&repo, blob.id)?;
+                        write_worktree(&abs, &data, blob.mode)?;
+                        set_entry(&mut index, key, blob, stat_of(&abs)?);
+                        index_changed = true;
                     }
-                    remove_worktree(&self.workdir, &abs)?;
+                    None => {
+                        if index.entry_range(key).is_some() {
+                            return Err(ScmError::InvalidInput(format!("{path} has unresolved conflicts")));
+                        }
+                        remove_worktree(&self.workdir, &abs)?;
+                    }
                 }
             }
-        }
+            Ok(())
+        })();
+        // Restores that happened before a failure stay recorded.
         if index_changed {
-            write_index(&mut index)?;
+            let written = write_index(&mut index);
+            run.and(written)
+        } else {
+            run
         }
-        Ok(())
     }
 
     /// Discards every change in "Changes" (VS Code: "Discard All Changes"), deleting untracked files.
+    /// This reads the list at execution time: a UI that confirmed a list shows `discard` that list instead.
     pub fn discard_all(&self) -> Result<()> {
         let paths = self.paths_in(&[ChangeGroup::WorkingTree])?;
         if paths.is_empty() {

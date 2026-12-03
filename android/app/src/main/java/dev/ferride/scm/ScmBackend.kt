@@ -186,9 +186,19 @@ class FakeScmRepo(
     /** Runs inside [discard] (tests rewrite the restored files here, or make it throw). */
     var onDiscard: (List<String>) -> Unit = {}
 
+    /** Runs before each path is discarded by [discard]; throwing stops the run there, like git's first failure. */
+    var onDiscardPath: (String) -> Unit = {}
+
+    /** The paths [discard] was asked for, in order (a confirmation must hand over exactly what it named). */
+    val discarded: MutableList<String> = mutableListOf()
+
     override fun discard(paths: List<String>) {
         onDiscard(paths)
-        changes.removeAll { it.group == ScmGroup.WORKING_TREE && it.path in paths }
+        for (p in paths) {
+            onDiscardPath(p)
+            discarded += p
+            changes.removeAll { it.group == ScmGroup.WORKING_TREE && it.path == p }
+        }
     }
     override fun discardAll() = discard(changes.filter { it.group == ScmGroup.WORKING_TREE }.map { it.path })
     override fun stageHunks(path: String, hunks: List<ScmHunk>) = stage(listOf(path))
@@ -225,7 +235,11 @@ class FakeScmRepo(
         branchList.sortWith(compareBy({ it.remote }, { it.name }))
         if (checkout) checkout(name)
     }
+    /** Runs inside [checkout] before the branch changes (tests rewrite the files here, or make it throw). */
+    var onCheckout: (String) -> Unit = {}
+
     override fun checkout(name: String) {
+        onCheckout(name)
         val local = name.substringAfter('/').takeIf { name.startsWith("origin/") } ?: name
         if (branchList.none { it.name == local }) createBranch(local, name, false)
         branchList.replaceAll { it.copy(isHead = it.name == local) }
