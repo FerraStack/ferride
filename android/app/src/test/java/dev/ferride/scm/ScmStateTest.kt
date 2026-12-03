@@ -68,19 +68,20 @@ class ScmStateTest {
 
     /** A workspace whose untracked `notes/todo.md` is open with its tab preview and docked preview. */
     private fun withOpenUntrackedMarkdown(): WorkbenchState {
+        val backend = FakeWorkspaceBackend(SampleProject.files + mapOf("notes/todo.md" to "# Todo\n"))
         val s = WorkbenchState(
-            FakeWorkspaceBackend(SampleProject.files + mapOf("notes/todo.md" to "# Todo\n")),
+            backend,
             CoroutineScope(Dispatchers.Unconfined),
             Dispatchers.Unconfined,
             settingsStore = settings,
-            scmProvider = FakeScmProvider(FakeScmRepo("/sample/sample")),
+            scmProvider = FakeScmProvider(FakeScmRepo(backend.root)),
         )
         s.start(openFirst = null)
         s.sideBarDocked = true
-        s.openFile("/sample/sample/notes/todo.md", preview = false)
+        s.openFile("${backend.root}/notes/todo.md", preview = false)
         s.openMarkdownPreview(toSide = true)
         s.openMarkdownPreview(toSide = false)
-        assertEquals("/sample/sample/notes/todo.md", s.sidePreview)
+        assertEquals("${s.backend.root}/notes/todo.md", s.sidePreview)
         assertTrue(s.tabs.any { it.kind == TabKind.MarkdownPreview })
         return s
     }
@@ -108,7 +109,7 @@ class ScmStateTest {
         val s = withOpenUntrackedMarkdown()
         s.scm.discard(s.scm.unstaged.first { it.path == "README.md" })
         s.scm.confirm!!.buttons.single().second()
-        assertEquals("/sample/sample/notes/todo.md", s.sidePreview)
+        assertEquals("${s.backend.root}/notes/todo.md", s.sidePreview)
         assertTrue(s.tabs.any { it.path.endsWith("todo.md") })
     }
 
