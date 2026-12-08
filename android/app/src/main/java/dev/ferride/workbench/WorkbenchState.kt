@@ -42,6 +42,7 @@ import java.io.Closeable
 import java.util.Calendar
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -1057,6 +1058,12 @@ class WorkbenchState(
 
     /** Parses a Markdown file for the preview (tests count the calls). */
     internal var markdownParser: (String) -> List<MdBlock> = { markdownBlocks(it) }
+
+    /** Copies an open document's text for the preview (tests count the calls). */
+    internal var markdownSnapshot: (EditorModel) -> String = { it.text() }
+
+    /** Where the preview's snapshot and parse run (tests hold the work and release it). */
+    internal var markdownWorker: CoroutineDispatcher = Dispatchers.Default
 
     /**
      * Where each Markdown preview was scrolled (list item, offset px), by source path: a preview

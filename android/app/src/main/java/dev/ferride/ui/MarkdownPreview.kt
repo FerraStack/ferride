@@ -66,7 +66,6 @@ import dev.ferride.core.markdownBlocks
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.theme.WorkbenchColors
 import dev.ferride.workbench.WorkbenchState
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
@@ -101,10 +100,11 @@ private fun MarkdownPane(state: WorkbenchState, sourcePath: String, modifier: Mo
         // Typing restarts this block: parse once the burst settles, later for bigger documents.
         if (contentRevision > 0) delay(editDebounceMs(source?.takeIf { !it.isClosed }?.length ?: 0))
         val parse = state.markdownParser
+        val snapshot = state.markdownSnapshot
         // The text snapshot and the parse both run off the main thread.
-        val result = withContext(Dispatchers.Default) {
+        val result = withContext(state.markdownWorker) {
             runCatching {
-                val open = source?.takeIf { !it.isClosed }?.let { m -> runCatching { m.text() }.getOrNull() }
+                val open = source?.takeIf { !it.isClosed }?.let { m -> runCatching { snapshot(m) }.getOrNull() }
                 parse(open ?: state.readPreviewSource(sourcePath))
             }.getOrDefault(emptyList())
         }
