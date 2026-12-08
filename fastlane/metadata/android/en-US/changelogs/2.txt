@@ -1,0 +1,5 @@
+• Split editor: two files side by side on wide screens, usable with TalkBack
+• Markdown preview, full tab or to the side
+• Snippets in VS Code format, with tab stops and import of your own file
+• New app icon
+• Fixes: typing numbers in Settings, Find after rotating, large fonts, contrast, keyboard and screen reader access in menus and dialogs
