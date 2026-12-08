@@ -5,13 +5,16 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
@@ -42,8 +45,11 @@ import org.robolectric.shadows.ShadowWindowManagerGlobal
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
 class SplitFocusTest {
+    // No activity up front: a window takes the touch mode in force when it is created, so [boot] creates it.
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createEmptyComposeRule()
+
+    private var scenario: ActivityScenario<ComponentActivity>? = null
 
     private val backend = FakeWorkspaceBackend()
     private val state = WorkbenchState(backend, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
@@ -58,12 +64,18 @@ class SplitFocusTest {
     }
 
     @After
-    fun restoreTouchMode() {
-        touchModeBefore?.let { InstrumentationRegistry.getInstrumentation().setInTouchMode(it) }
+    fun closeTheWindowAndRestoreTouchMode() {
+        try {
+            scenario?.close()
+        } finally {
+            touchModeBefore?.let { InstrumentationRegistry.getInstrumentation().setInTouchMode(it) }
+        }
     }
 
     private fun boot() {
-        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        scenario = ActivityScenario.launch(ComponentActivity::class.java).onActivity { activity ->
+            activity.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        }
         state.openFile("$root/src/main.rs", preview = false)
         state.openFile("$root/README.md", preview = false)
         compose.waitForIdle()
@@ -141,6 +153,7 @@ class SplitFocusTest {
     private fun noEditorHadTheKeyboard(touchMode: Boolean) {
         setTouchMode(touchMode)
         boot()
+        assertEquals("the mode under test is in effect", touchMode, editorOf(0).isInTouchMode)
         state.splitEditor()
         compose.waitForIdle()
         editorOf(1).requestFocus()

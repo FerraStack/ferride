@@ -241,8 +241,14 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                     // and takes the keyboard when it is owed it.
                     view.claimSelection()
                     if (state.editorFocusPending) {
-                        state.editorFocusPending = false
-                        view.requestFocus()
+                        // Posted: a view only now being attached (a split, an editor after a page) cannot keep the
+                        // focus yet. Still owed when it runs: no input, page or group change took over meanwhile.
+                        view.post {
+                            if (state.editorFocusPending && view.takesKeyboard) {
+                                state.editorFocusPending = false
+                                view.requestFocus()
+                            }
+                        }
                     }
                 }
             },
