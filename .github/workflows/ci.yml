@@ -177,9 +177,11 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         with:
-          name: ferrux-debug-apk
+          # Release applicationId, debug key: for CI emulators only, so it expires after one day.
+          name: ferrux-emulator-test-apk
           path: ${{ runner.temp }}/ferrux/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@v7
         with:
           name: ferride-foss-debug-apk
@@ -216,7 +218,7 @@ jobs:
           path: apk
       - uses: actions/download-artifact@v8
         with:
-          name: ferrux-debug-apk
+          name: ferrux-emulator-test-apk
           path: ferrux-apk
       - uses: actions/download-artifact@v8
         with:
