@@ -51,7 +51,7 @@ class EncodingTest {
         s.reopenWithEncoding(tab, "utf8")
         assertTrue(s.message!!.contains("before reopening"))
         assertEquals("windows1252", s.activeTab!!.encoding)
-        tab.model!!.markSaved()
+        tab.model.markSaved()
         s.onEditorChanged(tab, contentChanged = false)
         s.reopenWithEncoding(tab, "utf8")
         assertEquals("utf8", s.activeTab!!.encoding)
