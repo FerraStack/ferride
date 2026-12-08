@@ -197,6 +197,8 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
         AndroidView(
             factory = { ctx ->
                 CodeEditorView(ctx).also {
+                    // An editor of the other group is never focusable, not even before its first update.
+                    it.takesKeyboard = group === state.activeGroup
                     // Scroll positions live in the workbench (one set per group), so they outlive this view.
                     it.anchors = group.scrollAnchors
                     viewRef[0] = it
@@ -213,12 +215,12 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                 view.onChange = { changed -> state.onEditorChanged(tab, changed) }
                 view.onSyntaxUpdated = { tab.revision++ }
                 view.onInterceptKeyDown = { keyCode, event -> state.onEditorKeyDown(keyCode, event) }
+                // Focus never moves the group: a user's action on this view does, before it takes the keyboard.
+                view.onActivate = { state.focusGroup(state.groups.indexOf(group)) }
                 view.onFocus = { focused ->
-                    state.editorFocused = focused
-                    if (focused) {
-                        state.editorKeyboardParked = false
-                        state.focusGroup(state.groups.indexOf(group))
-                    }
+                    val holds = focused && group === state.activeGroup
+                    state.editorFocused = holds
+                    if (holds) state.forgetOwedKeyboard()
                 }
                 // The Explorer context menu is modal: the focused native editor must not take keyboard input behind it.
                 view.inputInert = state.contextMenu != null
@@ -232,22 +234,15 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                 group.editor = view
                 // Read the focused group here, not from a value captured at composition: a change of
                 // state this block reads runs it again before the recomposition that replaces it.
+                // Typing must never edit the unfocused group's file: only the focused group's editor is focusable.
+                view.takesKeyboard = group === state.activeGroup && group.showsEditor
                 if (group === state.activeGroup) {
                     // The focused group's editor owns the document's selection (Status Bar, LSP, Find read it),
-                    // and takes the keyboard when the group changed while an editor had it.
+                    // and takes the keyboard when it is owed it.
                     view.claimSelection()
                     if (state.editorFocusPending) {
                         state.editorFocusPending = false
                         view.requestFocus()
-                    }
-                } else {
-                    // Typing must never edit the unfocused group's file. A pending hand-over to the focused group's
-                    // editor takes the keyboard from this view by itself; otherwise (a preview, Settings or Welcome
-                    // there, which have no editor) this view lets go.
-                    val activeHasEditor = state.activeGroup.activeTab?.model?.isClosed == false
-                    if (!activeHasEditor || !state.editorFocusPending) {
-                        if (view.releaseKeyboard() && !activeHasEditor) state.editorKeyboardParked = true
-                        if (!activeHasEditor) state.editorFocusPending = false
                     }
                 }
             },
@@ -255,6 +250,7 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                 view.onSyntaxUpdated = null
                 view.onInterceptKeyDown = null
                 view.onSelectionUi = null
+                view.onActivate = null
                 selectionUi = null
                 if (viewRef[0] === view) viewRef[0] = null
                 if (group.editor === view) group.editor = null

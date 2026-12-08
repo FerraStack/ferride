@@ -1,11 +1,17 @@
 package dev.ferride.ui
 
+import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
@@ -16,6 +22,7 @@ import dev.ferride.workbench.TabKind
 import dev.ferride.workbench.WorkbenchState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -25,6 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowWindowManagerGlobal
 
 /**
  * Two editor groups in the real workbench: the keyboard, the document's selection and the commands
@@ -40,6 +48,19 @@ class SplitFocusTest {
     private val backend = FakeWorkspaceBackend()
     private val state = WorkbenchState(backend, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
     private val root get() = backend.root
+
+    private var touchModeBefore: Boolean? = null
+
+    /** Touch mode is process-wide: remembered here and put back after the test. */
+    private fun setTouchMode(on: Boolean) {
+        if (touchModeBefore == null) touchModeBefore = ShadowWindowManagerGlobal.getInTouchMode()
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(on)
+    }
+
+    @After
+    fun restoreTouchMode() {
+        touchModeBefore?.let { InstrumentationRegistry.getInstrumentation().setInTouchMode(it) }
+    }
 
     private fun boot() {
         compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
@@ -112,7 +133,13 @@ class SplitFocusTest {
     }
 
     @Test
-    fun theKeyboardStaysPutWhenNoEditorHadIt() {
+    fun theKeyboardStaysPutWhenNoEditorHadIt() = noEditorHadTheKeyboard(touchMode = false)
+
+    @Test
+    fun theKeyboardStaysPutWhenNoEditorHadItInTouchMode() = noEditorHadTheKeyboard(touchMode = true)
+
+    private fun noEditorHadTheKeyboard(touchMode: Boolean) {
+        setTouchMode(touchMode)
         boot()
         state.splitEditor()
         compose.waitForIdle()
@@ -151,7 +178,7 @@ class SplitFocusTest {
 
     /** The first group shows pages without an editor while the second group's editor has the keyboard. */
     private fun pagesWithoutAnEditor(touchMode: Boolean) {
-        InstrumentationRegistry.getInstrumentation().setInTouchMode(touchMode)
+        setTouchMode(touchMode)
         boot()
         state.splitEditor()
         state.openFile("$root/web/app.ts", preview = false) // group 1: app.ts
@@ -188,6 +215,290 @@ class SplitFocusTest {
 
     @Test
     fun aPageWithoutAnEditorTakesTheKeyboardFromTheOtherGroupInTouchMode() = pagesWithoutAnEditor(touchMode = true)
+
+    // ----- two mounted editors ---------------------------------------------------------------
+
+    private fun tabIn(group: Int, name: String) = state.groups[group].tabs.indexOfFirst { it.name == name }
+
+    private fun pageIn(group: Int, kind: TabKind) = state.groups[group].tabs.indexOfFirst { it.kind == kind }
+
+    /** The text of every open document. */
+    private fun files() = state.allTabs.filter { it.model != null }.associate { it.name to it.model!!.text() }
+
+    private fun select(group: Int, index: Int) {
+        state.selectTab(index, state.groups[group])
+        compose.waitForIdle()
+    }
+
+    /**
+     * Both groups have a mounted editor: the first shows main.rs, the second (tabs main.rs, app.ts,
+     * README.md) shows README.md and has the keyboard.
+     */
+    private fun twoEditors(touchMode: Boolean) {
+        setTouchMode(touchMode)
+        boot()
+        select(0, tabIn(0, "main.rs"))
+        state.splitEditor()
+        state.openFile("$root/web/app.ts", preview = false)
+        state.openFile("$root/README.md", preview = false)
+        compose.waitForIdle()
+        editorOf(1).requestFocus()
+        compose.waitForIdle()
+        assertEquals("the mode under test is in effect", touchMode, editorOf(1).isInTouchMode)
+        assertTrue(editorOf(1).isFocused)
+        assertFalse("only the focused group's editor is focusable", editorOf(0).isFocusable)
+    }
+
+    /** A key typed now reaches the focused file (so that "no file changed" elsewhere means something). */
+    private fun assertTypes(editor: CodeEditorView, file: String) {
+        val before = files()
+        press(editor)
+        assertNotEquals("control: the key types into $file", before.getValue(file), textOf(file))
+        assertEquals(before - file, files() - file)
+    }
+
+    /** [attached] is still in the window: the key goes through it to whatever holds the Android focus. */
+    private fun assertNoEditorHasTheKeyboard(page: TabKind, group: Int, attached: CodeEditorView, gone: CodeEditorView) {
+        assertEquals("$page: the focused group does not change", group, state.activeGroupIndex)
+        assertEquals(page, state.activeTab!!.kind)
+        assertTrue(attached.isAttachedToWindow)
+        assertFalse("$page: the editor still on screen is not focused", attached.hasFocus())
+        assertFalse("$page: the editor that left is not focused", gone.hasFocus())
+        assertFalse("$page", state.editorFocused)
+        assertFalse("$page", state.editorFocusPending)
+        val before = files()
+        press(attached)
+        assertEquals("$page: typing reaches no file", before, files())
+    }
+
+    private fun theFocusedGroupSwitchesToAPage(touchMode: Boolean) {
+        twoEditors(touchMode)
+        val other = editorOf(0)
+        val pages = listOf<Pair<TabKind, () -> Unit>>(
+            TabKind.Settings to { state.openSettings() },
+            TabKind.Welcome to { state.openWelcome() },
+            TabKind.MarkdownPreview to { state.openMarkdownPreview(toSide = false) },
+        )
+        for ((page, show) in pages) {
+            val editor = editorOf(1)
+            assertTrue("$page: starts with the keyboard", editor.isFocused)
+            assertTypes(editor, "README.md")
+            show()
+            compose.waitForIdle()
+            assertNoEditorHasTheKeyboard(page, group = 1, attached = other, gone = editor)
+            // Back to the file in the same group: the keyboard returns by itself.
+            select(1, tabIn(1, "README.md"))
+            assertTrue("$page: the keyboard comes back with the editor", editorOf(1).isFocused)
+        }
+        // The same with the pages already open: a tap on their tabs.
+        for ((page, _) in pages) {
+            val editor = editorOf(1)
+            select(1, pageIn(1, page))
+            assertNoEditorHasTheKeyboard(page, group = 1, attached = other, gone = editor)
+            select(1, tabIn(1, "README.md"))
+        }
+    }
+
+    @Test
+    fun theFocusedGroupSwitchingToAPageKeepsTheKeyboardFromTheOtherEditor() =
+        theFocusedGroupSwitchesToAPage(touchMode = false)
+
+    @Test
+    fun theFocusedGroupSwitchingToAPageKeepsTheKeyboardFromTheOtherEditorInTouchMode() =
+        theFocusedGroupSwitchesToAPage(touchMode = true)
+
+    private fun closingTheEditorTabLeavesAPage(touchMode: Boolean) {
+        twoEditors(touchMode)
+        state.openSettings() // the second group: main.rs, app.ts, README.md, Settings
+        compose.waitForIdle()
+        select(1, tabIn(1, "README.md"))
+        val editor = editorOf(1)
+        assertTrue(editor.isFocused)
+        state.requestCloseTab(tabIn(1, "README.md"), state.groups[1])
+        compose.waitForIdle()
+        assertNoEditorHasTheKeyboard(TabKind.Settings, group = 1, attached = editorOf(0), gone = editor)
+    }
+
+    @Test
+    fun closingTheFocusedEditorTabBeforeAPageLeavesTheOtherEditorAlone() = closingTheEditorTabLeavesAPage(touchMode = false)
+
+    @Test
+    fun closingTheFocusedEditorTabBeforeAPageLeavesTheOtherEditorAloneInTouchMode() =
+        closingTheEditorTabLeavesAPage(touchMode = true)
+
+    private fun aPageTabOfTheOtherGroupIsTapped(touchMode: Boolean) {
+        twoEditors(touchMode)
+        state.focusGroup(0) // the first group: main.rs, README.md, then the pages
+        state.openSettings()
+        state.openWelcome()
+        state.selectTab(tabIn(0, "README.md"))
+        state.openMarkdownPreview(toSide = false)
+        compose.waitForIdle()
+        for (page in listOf(TabKind.Settings, TabKind.Welcome, TabKind.MarkdownPreview)) {
+            select(0, tabIn(0, "main.rs"))
+            execute(CommandIds.FOCUS_SECOND_GROUP)
+            val shownThere = editorOf(0)
+            val editor = editorOf(1)
+            assertTrue("$page: starts with the keyboard in the second group", editor.isFocused)
+            assertTypes(editor, "README.md")
+            select(0, pageIn(0, page)) // what the tab's click does
+            assertNoEditorHasTheKeyboard(page, group = 0, attached = editor, gone = shownThere)
+        }
+    }
+
+    @Test
+    fun tappingAPageTabOfAGroupShowingAnEditorLeavesBothEditorsWithoutTheKeyboard() =
+        aPageTabOfTheOtherGroupIsTapped(touchMode = false)
+
+    @Test
+    fun tappingAPageTabOfAGroupShowingAnEditorLeavesBothEditorsWithoutTheKeyboardInTouchMode() =
+        aPageTabOfTheOtherGroupIsTapped(touchMode = true)
+
+    private fun tap(editor: CodeEditorView) {
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(down, down, action, editor.width / 2f, editor.height / 2f, 0)
+            editor.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        compose.waitForIdle()
+    }
+
+    private fun assertKeyboardIn(group: Int) {
+        assertEquals(focusState(), group, state.activeGroupIndex)
+        assertTrue(focusState(), editorOf(group).isFocused)
+        assertFalse(focusState(), editorOf(1 - group).hasFocus())
+        assertFalse(focusState(), editorOf(1 - group).isFocusable)
+        assertTrue(focusState(), state.editorFocused)
+    }
+
+    private fun theOtherEditorIsTapped(touchMode: Boolean) {
+        twoEditors(touchMode)
+        tap(editorOf(0))
+        assertKeyboardIn(0)
+        assertTypes(editorOf(0), "main.rs")
+        tap(editorOf(1))
+        assertKeyboardIn(1)
+        assertTypes(editorOf(1), "README.md")
+    }
+
+    @Test
+    fun tappingTheOtherGroupsEditorMovesTheKeyboardThere() = theOtherEditorIsTapped(touchMode = false)
+
+    @Test
+    fun tappingTheOtherGroupsEditorMovesTheKeyboardThereInTouchMode() = theOtherEditorIsTapped(touchMode = true)
+
+    @Test
+    fun aScreenReaderCanFocusTheOtherGroupsEditor() {
+        twoEditors(touchMode = false)
+        val node = editorOf(0).createAccessibilityNodeInfo()
+        assertTrue(node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_FOCUS })
+        assertTrue(editorOf(0).performAccessibilityAction(AccessibilityNodeInfo.ACTION_FOCUS, null))
+        compose.waitForIdle()
+        assertKeyboardIn(0)
+    }
+
+    // ----- the parked keyboard and other text inputs -----------------------------------------
+
+    /** The keyboard was parked: the first group went from its editor to Settings while it had it. */
+    private fun parkedOnSettings(touchMode: Boolean) {
+        twoEditors(touchMode)
+        execute(CommandIds.FOCUS_FIRST_GROUP)
+        assertTrue(editorOf(0).isFocused)
+        state.openSettings()
+        compose.waitForIdle()
+        assertTrue(state.editorKeyboardParked)
+        assertFalse(editorOf(1).hasFocus())
+    }
+
+    private fun focusSettingsSearch() {
+        compose.onNodeWithContentDescription("Search settings").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Search settings").assertIsFocused()
+        assertFalse("a text input has the keyboard: no editor is owed it", state.editorKeyboardParked)
+    }
+
+    private fun assertNothingStolen() {
+        assertFalse(editorOf(1).hasFocus())
+        assertFalse(state.editorFocused)
+        assertFalse(state.editorFocusPending)
+        val before = files()
+        press(editorOf(1))
+        assertEquals("typing reaches no file", before, files())
+    }
+
+    private fun changingGroupsFromATextInput(touchMode: Boolean) {
+        parkedOnSettings(touchMode)
+        focusSettingsSearch()
+        execute(CommandIds.FOCUS_SECOND_GROUP)
+        assertNothingStolen()
+    }
+
+    @Test
+    fun changingGroupsDoesNotTakeTheKeyboardFromATextInput() = changingGroupsFromATextInput(touchMode = false)
+
+    @Test
+    fun changingGroupsDoesNotTakeTheKeyboardFromATextInputInTouchMode() = changingGroupsFromATextInput(touchMode = true)
+
+    private fun closingThePageGroupFromATextInput(touchMode: Boolean) {
+        parkedOnSettings(touchMode)
+        focusSettingsSearch()
+        state.closeActiveGroup()
+        compose.waitForIdle()
+        assertEquals(1, state.groups.size)
+        assertFalse(state.editorFocused)
+        assertFalse(state.editorFocusPending)
+        assertFalse((state.editor as CodeEditorView).hasFocus())
+    }
+
+    @Test
+    fun closingThePageGroupDoesNotTakeTheKeyboardFromATextInput() = closingThePageGroupFromATextInput(touchMode = false)
+
+    @Test
+    fun closingThePageGroupDoesNotTakeTheKeyboardFromATextInputInTouchMode() =
+        closingThePageGroupFromATextInput(touchMode = true)
+
+    private fun changingGroupsAfterTheCommandPalette(touchMode: Boolean) {
+        parkedOnSettings(touchMode)
+        execute(CommandIds.SHOW_COMMANDS)
+        assertFalse("the palette's input has the keyboard", state.editorKeyboardParked)
+        state.paletteOpen = false
+        compose.waitForIdle()
+        execute(CommandIds.FOCUS_SECOND_GROUP)
+        assertNothingStolen()
+    }
+
+    @Test
+    fun theCommandPaletteEndsTheParkedKeyboard() = changingGroupsAfterTheCommandPalette(touchMode = false)
+
+    @Test
+    fun theCommandPaletteEndsTheParkedKeyboardInTouchMode() = changingGroupsAfterTheCommandPalette(touchMode = true)
+
+    private fun leavingAPageWithNoOtherInput(touchMode: Boolean) {
+        parkedOnSettings(touchMode)
+        execute(CommandIds.FOCUS_SECOND_GROUP)
+        assertKeyboardRestored()
+        // And by closing the page's group.
+        execute(CommandIds.FOCUS_FIRST_GROUP)
+        assertTrue(state.editorKeyboardParked)
+        state.closeActiveGroup()
+        compose.waitForIdle()
+        assertEquals(1, state.groups.size)
+        assertTrue((state.editor as CodeEditorView).isFocused)
+    }
+
+    private fun assertKeyboardRestored() {
+        assertTrue(editorOf(1).isFocused)
+        assertTrue(state.editorFocused)
+        assertFalse(state.editorKeyboardParked)
+        assertTypes(editorOf(1), "README.md")
+    }
+
+    @Test
+    fun theParkedKeyboardReturnsWhenNoInputTookIt() = leavingAPageWithNoOtherInput(touchMode = false)
+
+    @Test
+    fun theParkedKeyboardReturnsWhenNoInputTookItInTouchMode() = leavingAPageWithNoOtherInput(touchMode = true)
 
     @Test
     fun splittingHandsTheKeyboardToTheNewGroup() {

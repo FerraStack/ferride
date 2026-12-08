@@ -20,6 +20,7 @@ import dev.ferride.core.SymbolHit
 import dev.ferride.core.TerminalSession
 import dev.ferride.core.WorkspaceKind
 import dev.ferride.core.markdownBlocks
+import dev.ferride.editor.CodeEditorView
 import dev.ferride.editor.EditorActions
 import dev.ferride.editor.EditorModel
 import dev.ferride.editor.Sel
@@ -60,6 +61,8 @@ class EditorGroup {
     val tabs = mutableStateListOf<EditorTab>()
     var activeIndex by mutableIntStateOf(-1)
     val activeTab: EditorTab? get() = tabs.getOrNull(activeIndex)
+    /** Whether the active tab is shown in an editor view (not a preview, Settings, Welcome or nothing). */
+    val showsEditor: Boolean get() = activeTab?.model?.isClosed == false
     /** The editor view showing this group's active tab (set by the UI). */
     var editor: EditorActions? = null
     /**
@@ -347,6 +350,7 @@ class WorkbenchState(
         get() = activeGroup.activeIndex
         set(value) {
             activeGroup.activeIndex = value
+            syncEditorKeyboard()
         }
     val activeTab: EditorTab? get() = tabs.getOrNull(activeIndex)
 
@@ -540,10 +544,14 @@ class WorkbenchState(
         }
         lsp.closeAll()
         allTabs.forEach { retire(it.model) }
+        val closing = groups.toList()
         while (groups.size > 1) groups.removeAt(groups.lastIndex)
         groups[0].tabs.clear()
         groups[0].activeIndex = -1
         activeGroupIndex = 0
+        // The other folder's editors are gone: none of them keeps, or is owed, the keyboard.
+        closing.forEach { it.editorView?.takesKeyboard = false }
+        forgetOwedKeyboard()
         sidePreview = null
         tree.clear()
         expanded.clear()
@@ -1023,8 +1031,12 @@ class WorkbenchState(
             // Beside the editor means the other group; focus stays in the editor being written.
             val beside = groups.first { it !== activeGroup }
             val j = beside.tabs.indexOfFirst { it.path == path }
-            if (j >= 0) beside.activeIndex = j
-            else addTab(EditorTab(path, null, TabKind.MarkdownPreview).also { it.preview = false }, beside)
+            if (j >= 0) {
+                beside.activeIndex = j
+                syncEditorKeyboard()
+            } else {
+                addTab(EditorTab(path, null, TabKind.MarkdownPreview).also { it.preview = false }, beside)
+            }
             return
         }
         if (toSide && sideBarDocked) {
@@ -1063,12 +1075,14 @@ class WorkbenchState(
     /** Activates tab [index] of [group] (the focused one by default) and focuses that group. */
     fun selectTab(index: Int, group: EditorGroup = activeGroup) {
         if (index !in group.tabs.indices) return
-        focusGroup(groups.indexOf(group))
         if (group.activeIndex != index) {
             lsp.dismissCompletion()
             lsp.dismissHover()
             group.activeIndex = index
         }
+        // The tab first, then the group: the keyboard's hand-over must see what the group is about to show.
+        val target = groups.indexOf(group)
+        if (target >= 0 && target != activeGroupIndex) focusGroup(target) else syncEditorKeyboard()
     }
 
     fun openFile(path: String, preview: Boolean = true, line: Int? = null) {
@@ -1133,6 +1147,7 @@ class WorkbenchState(
             group.tabs += tab
             group.activeIndex = group.tabs.lastIndex
         }
+        syncEditorKeyboard()
         lsp.onTabOpened(tab)
     }
 
@@ -1250,7 +1265,7 @@ class WorkbenchState(
         }
         tabClosed(tab)
         // Empty groups close (VS Code's workbench.editor.closeEmptyGroups), except the last one.
-        if (group.tabs.isEmpty() && groups.size > 1) closeGroup(group)
+        if (group.tabs.isEmpty() && groups.size > 1) closeGroup(group) else syncEditorKeyboard()
     }
 
     private fun closeGroup(group: EditorGroup) {
@@ -1260,7 +1275,7 @@ class WorkbenchState(
         val activeWasAfter = activeGroupIndex > i
         groups.removeAt(i)
         activeGroupIndex = (if (activeWasAfter) activeGroupIndex - 1 else activeGroupIndex).coerceIn(0, groups.lastIndex)
-        if (activeGroup !== before) activeGroupChanged()
+        if (activeGroup !== before) activeGroupChanged(listOf(group)) else group.editorView?.takesKeyboard = false
     }
 
     /**
@@ -1295,23 +1310,56 @@ class WorkbenchState(
     }
 
     /**
-     * Set when the focused group changed while an editor held the keyboard: the new group's
-     * editor takes the keyboard and the document's selection (the UI consumes it), so typing and
-     * the Status Bar follow the group the user moved to.
+     * Set when the focused group's editor is owed the keyboard: the group changed while an editor held
+     * it, or an editor came back after a page. The editor takes the keyboard and the document's
+     * selection (the UI consumes it), so typing and the Status Bar follow the group the user moved to.
      */
     var editorFocusPending by mutableStateOf(false)
 
     /**
-     * An editor gave up the keyboard because the focused group shows a page without an editor
-     * (a preview, Settings, Welcome): the next group change hands it to an editor again.
+     * The keyboard an editor had when the focused group came to show a page without an editor (a
+     * preview, Settings, Welcome), with two groups open: the next editor shown there or in a newly
+     * focused group gets it back.
      */
     internal var editorKeyboardParked = false
 
-    private fun activeGroupChanged() {
+    /** An editor or a text input holds the keyboard now, or its editors are gone: none is owed it. */
+    fun forgetOwedKeyboard() {
+        editorKeyboardParked = false
+        editorFocusPending = false
+    }
+
+    private val EditorGroup.editorView: CodeEditorView? get() = editor as? CodeEditorView
+
+    private fun activeGroupChanged(removed: List<EditorGroup> = emptyList()) {
         // A popup belongs to the editor it was opened in.
         lsp.dismissCompletion()
         lsp.dismissHover()
-        if (editorFocused || editorKeyboardParked) editorFocusPending = true
+        syncEditorKeyboard(groupChanged = true, removed = removed)
+    }
+
+    /**
+     * Only the focused group's editor may hold the keyboard. Called with every change of the focused
+     * group or of a group's active tab, so it is in place before the UI releases any editor view: the
+     * framework's search for a new focus target then never finds another group's editor.
+     * [removed] are groups that just closed.
+     */
+    private fun syncEditorKeyboard(groupChanged: Boolean = false, removed: List<EditorGroup> = emptyList()) {
+        // Read before any view lets go, which clears editorFocused.
+        val handOver = editorKeyboardParked || (groupChanged && editorFocused)
+        val owed = editorKeyboardParked || editorFocused || editorFocusPending
+        val active = activeGroup
+        // The others first: the focused group's editor is not yet a candidate when one of them lets go.
+        for (group in removed + groups) if (group !== active) group.editorView?.takesKeyboard = false
+        active.editorView?.takesKeyboard = active.showsEditor
+        // Set last: whatever took the Android focus while a view let go does not count as the user's choice.
+        if (active.showsEditor) {
+            if (handOver) editorFocusPending = true
+            editorKeyboardParked = false
+        } else {
+            editorFocusPending = false
+            if (owed && groups.size > 1) editorKeyboardParked = true
+        }
     }
 
     /**
@@ -1347,6 +1395,7 @@ class WorkbenchState(
         }
         // The first group's scroll positions stay; the others only add documents it never showed.
         for (group in groups.drop(1)) for ((m, a) in group.scrollAnchors) first.scrollAnchors.putIfAbsent(m, a)
+        val removed = groups.drop(1)
         while (groups.size > 1) groups.removeAt(groups.lastIndex)
         activeGroupIndex = 0
         // A model nobody shows any more goes with its dropped tab.
@@ -1354,7 +1403,7 @@ class WorkbenchState(
         first.activeIndex = active?.let { a -> first.tabs.indexOfFirst { it === a || (it.kind == a.kind && it.path == a.path) } }
             ?.takeIf { it >= 0 } ?: first.activeIndex.coerceIn(-1, first.tabs.lastIndex)
         // The focused group went away: its keyboard moves to the remaining one.
-        if (activeGroup !== before) activeGroupChanged()
+        if (activeGroup !== before) activeGroupChanged(removed) else removed.forEach { it.editorView?.takesKeyboard = false }
     }
 
     /**

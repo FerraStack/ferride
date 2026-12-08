@@ -149,7 +149,8 @@ fun CommandPalette(state: WorkbenchState, maxWidth: Dp, autoFocus: Boolean = tru
                     cursorBrush = SolidColor(c.editorCursor),
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { items.firstOrNull()?.run?.invoke() }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = state.palettePlaceholder() },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).reportsTextInputFocus()
+                        .semantics { contentDescription = state.palettePlaceholder() },
                 )
             }
             LazyColumn(Modifier.heightIn(max = 440.dp).padding(top = 4.dp)) {

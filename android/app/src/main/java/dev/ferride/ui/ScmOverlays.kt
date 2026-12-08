@@ -164,7 +164,8 @@ private fun QuickField(
                 autoCorrectEnabled = false,
             ),
             keyboardActions = KeyboardActions(onDone = { onDone() }),
-            modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = placeholder },
+            modifier = Modifier.fillMaxWidth().focusRequester(focus).reportsTextInputFocus()
+                .semantics { contentDescription = placeholder },
         )
     }
     if (autoFocus) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }

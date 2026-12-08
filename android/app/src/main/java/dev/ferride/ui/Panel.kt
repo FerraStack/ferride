@@ -258,6 +258,8 @@ private fun TerminalViewport(session: TerminalSessionHandle, state: WorkbenchSta
                 isFocusable = true
                 isFocusableInTouchMode = true
                 clipToOutline = true
+                // The terminal is a text input too: no editor is owed the keyboard once it has it.
+                setOnFocusChangeListener { _, focused -> if (focused) state.forgetOwedKeyboard() }
             }.also { terminalView = it }
         },
         update = { view ->

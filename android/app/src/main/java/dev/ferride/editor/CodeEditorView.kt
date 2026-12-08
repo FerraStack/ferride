@@ -888,7 +888,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             m.sealUndoGroup()
             m.selection = Sel.caret(offset)
             preferredX = -1f
-            requestFocus()
+            takeKeyboard()
             if (hadComposing) imeSink.restartInput(this@CodeEditorView)
             showKeyboard()
             afterSelectionChange(fromIme = false)
@@ -957,7 +957,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         clearComposing()
         m.sealUndoGroup()
         m.selection = m.wordAt(offsetAt(e.x, e.y))
-        requestFocus()
+        takeKeyboard()
         if (hadComposing) imeSink.restartInput(this)
         restoreToolbar = false
         afterSelectionChange(fromIme = false)
@@ -1306,17 +1306,30 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     // ----- focus & blink ------------------------------------------------------------------
 
     /**
-     * Gives the keyboard up (another editor group is the focused one); true if this view held it. With a
-     * hardware keyboard the framework looks for a new focus target at once and must not pick this view
-     * again, so the view is not focusable while it lets go.
+     * Whether this view may hold the keyboard. With two editor groups only the focused group's view
+     * may: any other is not focusable, so the framework's search for a new focus target (after the
+     * focused view goes away) cannot put the keyboard, and the typing, on it. Turning it off gives
+     * the keyboard up. A user's action on such a view goes through [takeKeyboard].
      */
-    internal fun releaseKeyboard(): Boolean {
-        if (!isFocused) return false
-        isFocusable = false
-        clearFocus()
-        // Sets focusable too.
-        isFocusableInTouchMode = true
-        return true
+    internal var takesKeyboard: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value) {
+                isFocusableInTouchMode = true // sets focusable too
+            } else {
+                // Not focusable first: with a hardware keyboard clearFocus looks for a new target at once.
+                isFocusable = false
+                clearFocus()
+            }
+        }
+
+    /** The user acted on this view and it is about to take the keyboard: its group becomes the focused one. */
+    internal var onActivate: (() -> Unit)? = null
+
+    private fun takeKeyboard() {
+        onActivate?.invoke()
+        requestFocus()
     }
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
@@ -1591,11 +1604,17 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             AccessibilityNodeInfo.AccessibilityAction.ACTION_PASTE,
             AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT,
         ).forEach(info::addAction)
+        // The other group's editor is not focusable until asked: a screen reader can still ask.
+        if (!takesKeyboard) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_FOCUS)
     }
 
     override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
         val m = liveModel ?: return super.performAccessibilityAction(action, arguments)
         return when (action) {
+            AccessibilityNodeInfo.ACTION_FOCUS -> {
+                onActivate?.invoke()
+                super.performAccessibilityAction(action, arguments)
+            }
             AccessibilityNodeInfo.ACTION_SET_SELECTION -> {
                 claimSelection()
                 val start = arguments?.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, -1) ?: -1
@@ -1955,7 +1974,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         m.selection = Sel.caret(m.lineStart(l))
         // Center the target line.
         scrollToClamped(0f, rowStartOf(l) * lineHeight - height / 3f)
-        requestFocus()
+        takeKeyboard()
         afterSelectionChange(fromIme = false)
     }
 

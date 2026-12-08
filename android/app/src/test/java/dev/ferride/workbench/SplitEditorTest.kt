@@ -576,6 +576,39 @@ class SplitEditorTest {
         assertTrue(t.editorFocusPending)
     }
 
+    /** An editor had the keyboard, then the focused group became one that shows Settings. */
+    private fun parkedState(): WorkbenchState {
+        val s = stateOn(FakeWorkspaceBackend())
+        s.splitEditor()
+        s.focusGroup(0)
+        s.openSettings()
+        s.focusGroup(1)
+        s.editorFocused = true
+        s.focusGroup(0)
+        assertTrue(s.editorKeyboardParked)
+        assertFalse(s.editorFocusPending)
+        s.editorFocused = false // what the view reports when it lets go
+        return s
+    }
+
+    @Test
+    fun theParkedKeyboardIsHandedOnOnce() {
+        val s = parkedState()
+        s.focusGroup(1)
+        assertTrue(s.editorFocusPending)
+        assertFalse(s.editorKeyboardParked)
+    }
+
+    @Test
+    fun openingAnotherFolderForgetsTheParkedKeyboard() {
+        val s = parkedState()
+        assertTrue(s.openWorkspace(FakeWorkspaceBackend()))
+        assertFalse(s.editorKeyboardParked)
+        assertFalse(s.editorFocusPending)
+        s.openFile("${s.root}/src/main.rs", preview = false)
+        assertFalse("the new folder's editor is owed nothing", s.editorFocusPending)
+    }
+
     // 5. symbols
 
     private fun symbolState() = WorkbenchState(

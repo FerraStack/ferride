@@ -209,6 +209,7 @@ private fun FindField(
             // it used to do nothing.
             keyboardActions = KeyboardActions(onSearch = { onSearch() }),
             modifier = (if (fill) Modifier.fillMaxWidth() else Modifier)
+                .reportsTextInputFocus()
                 .semantics { contentDescription = placeholder },
         )
     }

@@ -330,6 +330,7 @@ private fun NameBox(state: WorkbenchState, edit: ExplorerEdit, depth: Int) {
                     .border(1.dp, if (error != null) c.inputValidationErrorBorder else c.focusBorder)
                     .padding(horizontal = 4.dp, vertical = 4.dp)
                     .focusRequester(focus)
+                    .reportsTextInputFocus()
                     .onFocusChanged { f ->
                         if (f.isFocused) {
                             hadFocus = true
@@ -397,7 +398,7 @@ private fun SearchView(state: WorkbenchState) {
                     cursorBrush = SolidColor(c.editorCursor),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { state.runSearch() }),
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search" },
+                    modifier = Modifier.fillMaxWidth().reportsTextInputFocus().semantics { contentDescription = "Search" },
                 )
             }
             Toggle("Aa", "Match Case", state.searchCaseSensitive) { state.searchCaseSensitive = it; state.runSearch() }

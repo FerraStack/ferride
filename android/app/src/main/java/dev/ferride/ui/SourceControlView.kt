@@ -309,7 +309,7 @@ private fun CommitInput(state: WorkbenchState, scm: ScmState) {
             textStyle = TextStyle(color = c.inputForeground, fontSize = 13.sp),
             cursorBrush = SolidColor(c.editorCursor),
             maxLines = 10,
-            modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { e ->
+            modifier = Modifier.fillMaxWidth().reportsTextInputFocus().onPreviewKeyEvent { e ->
                 val native = e.nativeKeyEvent
                 if (native.action == AndroidKeyEvent.ACTION_DOWN && native.keyCode == AndroidKeyEvent.KEYCODE_ENTER && native.isCtrlPressed) {
                     state.commands.execute(GitCommandIds.COMMIT)

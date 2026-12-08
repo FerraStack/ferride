@@ -222,7 +222,7 @@ fun SettingsEditor(state: WorkbenchState, modifier: Modifier = Modifier) {
                     singleLine = true,
                     textStyle = TextStyle(color = c.inputForeground, fontSize = 13.sp),
                     cursorBrush = SolidColor(c.editorCursor),
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search settings" },
+                    modifier = Modifier.fillMaxWidth().reportsTextInputFocus().semantics { contentDescription = "Search settings" },
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -350,6 +350,7 @@ private fun NumberField(value: Int, range: IntRange, label: String, onChange: (I
             cursorBrush = SolidColor(c.editorCursor),
             modifier = Modifier
                 .semantics { contentDescription = label }
+                .reportsTextInputFocus()
                 .onFocusChanged { if (!it.isFocused) text = value.toString() },
         )
     }
