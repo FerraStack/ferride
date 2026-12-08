@@ -392,7 +392,7 @@ class MultiCursorFollowupTest {
         assertEquals(listOf(Sel(6, 10)), model.selections)
     }
 
-    // ----- the fake model deletes around selections like the core --------------------------------
+    // ----- the fake model edits around selections like the core ----------------------------------
 
     private class Case(val text: String, val selections: List<Sel>, val before: Int, val after: Int)
 
@@ -412,7 +412,7 @@ class MultiCursorFollowupTest {
         Case("abc", sels(1, 2), 0, 0),
     )
 
-    private fun assertFakeMatchesTheCore(delete: (EditorModel, Int, Int) -> Unit) {
+    private fun assertFakeMatchesTheCore(edit: (EditorModel, Int, Int) -> Unit) {
         for (case in cases) {
             for (primary in case.selections.indices) {
                 val fake = FakeEditorModel(case.text, "a.txt")
@@ -421,7 +421,7 @@ class MultiCursorFollowupTest {
                     val name = "${case.text} ${case.selections} -${case.before} +${case.after} primary $primary"
                     for (m in listOf(fake, core)) {
                         m.setSelections(case.selections, primary)
-                        delete(m, case.before, case.after)
+                        edit(m, case.before, case.after)
                     }
                     assertEquals(name, state(core), state(fake))
                     assertEquals("$name: undo", core.undo(), fake.undo())
@@ -443,4 +443,8 @@ class MultiCursorFollowupTest {
     @Test
     fun theFakeDeletesCodePointsAroundSelectionsLikeTheCore() =
         assertFakeMatchesTheCore { m, before, after -> m.deleteCodePointsAroundSelections(before, after) }
+
+    @Test
+    fun theFakeReplacesCodePointsAroundSelectionsLikeTheCore() =
+        assertFakeMatchesTheCore { m, before, after -> m.replaceCodePointsAroundSelections(before, after, "-", true) }
 }

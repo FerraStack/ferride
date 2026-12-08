@@ -97,18 +97,36 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         setSelections(carets, primaryIndex)
     }
 
-    override fun replaceAroundSelections(before: Int, after: Int, text: String, typing: Boolean) =
-        editEach { s -> Triple(s.start - before, s.end + after, text) }
+    override fun replaceCodePointsAroundSelections(before: Int, after: Int, text: String, typing: Boolean) {
+        // How far each cursor reaches, in units, measured in the text before the edit, like the core.
+        var previousEnd = 0
+        val reaches = sels.mapIndexed { i, s ->
+            val from = maxOf(outOfCrlf(codePointsBack(s.start, before), -1), previousEnd)
+            val next = sels.getOrNull(i + 1)?.start ?: sb.length
+            previousEnd = maxOf(minOf(outOfCrlf(codePointsOn(s.end, after), 1), next), s.end)
+            (s.start - from) to (previousEnd - s.end)
+        }.iterator()
+        editEach { s ->
+            val (back, on) = reaches.next()
+            Triple(s.start - back, s.end + on, text)
+        }
+    }
 
     override fun deleteAroundSelections(before: Int, after: Int) = deleteAround(
         { at -> startOfPair(at - minOf(before, at)) },
         { at -> startOfPair(at + minOf(after, sb.length - at)) },
     )
 
-    override fun deleteCodePointsAroundSelections(before: Int, after: Int) = deleteAround(
-        { at -> sb.offsetByCodePoints(at, -minOf(before, sb.codePointCount(0, at))) },
-        { at -> sb.offsetByCodePoints(at, minOf(after, sb.codePointCount(at, sb.length))) },
-    )
+    override fun deleteCodePointsAroundSelections(before: Int, after: Int) =
+        deleteAround({ at -> codePointsBack(at, before) }, { at -> codePointsOn(at, after) })
+
+    /** [count] code points before [at], stopping at the start. */
+    private fun codePointsBack(at: Int, count: Int): Int =
+        sb.offsetByCodePoints(at, -count.coerceIn(0, sb.codePointCount(0, at)))
+
+    /** [count] code points after [at], stopping at the end. */
+    private fun codePointsOn(at: Int, count: Int): Int =
+        sb.offsetByCodePoints(at, count.coerceIn(0, sb.codePointCount(at, sb.length)))
 
     override fun insertEach(texts: List<String>) {
         require(texts.size == sels.size) { "${texts.size} texts for ${sels.size} selections" }
