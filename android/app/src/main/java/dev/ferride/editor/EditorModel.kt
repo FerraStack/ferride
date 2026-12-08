@@ -112,9 +112,10 @@ interface EditorModel {
     fun insert(text: String, typing: Boolean)
     /**
      * Multi-cursor IME input: at every selection, replaces the selection plus
-     * [before] chars before and [after] chars after it with [text].
+     * [before] code points before and [after] after it, each cursor over its
+     * own text, with [text].
      */
-    fun replaceAroundSelections(before: Int, after: Int, text: String, typing: Boolean)
+    fun replaceCodePointsAroundSelections(before: Int, after: Int, text: String, typing: Boolean)
     /** [before]/[after] UTF-16 units around every selection go, the selected text stays. */
     fun deleteAroundSelections(before: Int, after: Int)
     /** [deleteAroundSelections] counting code points, each cursor over its own text (the keyboard's deletions). */
@@ -224,8 +225,8 @@ class RustEditorModel(private val doc: Document, override val fileName: String) 
         doc.insert(text, typing)
     }
 
-    override fun replaceAroundSelections(before: Int, after: Int, text: String, typing: Boolean) {
-        doc.replaceAroundSelections(before, after, text, typing)
+    override fun replaceCodePointsAroundSelections(before: Int, after: Int, text: String, typing: Boolean) {
+        doc.replaceCodePointsAroundSelections(before, after, text, typing)
     }
 
     override fun deleteAroundSelections(before: Int, after: Int) {

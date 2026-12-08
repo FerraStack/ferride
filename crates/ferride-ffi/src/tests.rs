@@ -1203,12 +1203,16 @@ fn multi_cursor_selections_and_ime_typing() {
     assert_eq!(doc.selections().len(), 3);
     assert_eq!(doc.primary_selection_index(), 1);
     // Composition "c" then "cd" at every cursor, then a commit of "cd!".
-    doc.replace_around_selections(0, 0, "c".into(), true).unwrap();
-    doc.replace_around_selections(1, 0, "cd".into(), true).unwrap();
-    doc.replace_around_selections(2, 0, "cd!".into(), true).unwrap();
+    doc.replace_code_points_around_selections(0, 0, "c".into(), true)
+        .unwrap();
+    doc.replace_code_points_around_selections(1, 0, "cd".into(), true)
+        .unwrap();
+    doc.replace_code_points_around_selections(2, 0, "cd!".into(), true)
+        .unwrap();
     assert_eq!(doc.text(), "abcd!\nabcd!\nabcd!");
     // Backspace through the IME at every cursor.
-    doc.replace_around_selections(1, 0, String::new(), true).unwrap();
+    doc.replace_code_points_around_selections(1, 0, String::new(), true)
+        .unwrap();
     assert_eq!(doc.text(), "abcd\nabcd\nabcd");
     assert_eq!(doc.selection(), SelectionRange { anchor: 9, head: 9 });
     // One undo step for the whole run.
@@ -1262,7 +1266,8 @@ fn cursors_closer_than_the_deleted_run_never_overlap() {
     assert_eq!(doc.text(), "ef");
     doc.undo();
     doc.set_selections(carets(), 0);
-    doc.replace_around_selections(3, 0, "-".into(), true).unwrap();
+    doc.replace_code_points_around_selections(3, 0, "-".into(), true)
+        .unwrap();
     assert_eq!(doc.text(), "--ef");
     doc.undo();
     assert_eq!(doc.text(), "abcdef");
@@ -1289,7 +1294,9 @@ fn selections_of(doc: &Document) -> Vec<(i32, i32)> {
 fn replacing_past_the_next_cursor_stops_at_it_and_drops_nothing() {
     let doc = with_selections("a\nb\nc", &[(0, 0), (2, 2), (4, 4)]);
     doc.set_selections(doc.selections(), 1);
-    let out = doc.replace_around_selections(0, 5, "X".into(), true).unwrap();
+    let out = doc
+        .replace_code_points_around_selections(0, 5, "X".into(), true)
+        .unwrap();
     assert!(out.changed);
     assert_eq!(doc.text(), "XXX");
     assert_eq!(selections_of(&doc), vec![(1, 1), (2, 2), (3, 3)]);
@@ -1303,7 +1310,8 @@ fn replacing_past_the_next_cursor_stops_at_it_and_drops_nothing() {
 
     // Two cursors: the first one's reach ends where the second one starts.
     let doc = with_selections("a\nb\nc", &[(0, 0), (2, 2)]);
-    doc.replace_around_selections(0, 5, "X".into(), true).unwrap();
+    doc.replace_code_points_around_selections(0, 5, "X".into(), true)
+        .unwrap();
     assert_eq!(doc.text(), "XX");
     assert_eq!(selections_of(&doc), vec![(1, 1), (2, 2)]);
 }
@@ -1317,7 +1325,7 @@ fn replacing_around_adjacent_selections_keeps_one_cursor_each() {
         (1, 1, "XYXY", [(2, 2), (4, 4)]),
     ] {
         let doc = with_selections("abcdef", &[(1, 3), (5, 3)]);
-        doc.replace_around_selections(before, after, "XY".into(), true)
+        doc.replace_code_points_around_selections(before, after, "XY".into(), true)
             .unwrap();
         assert_eq!(doc.text(), text, "before={before} after={after}");
         assert_eq!(
@@ -1335,25 +1343,29 @@ fn replacing_around_adjacent_selections_keeps_one_cursor_each() {
 fn replacing_overlapping_reaches_never_overwrites_a_neighbour() {
     // Carets one apart, each reaching two to both sides.
     let doc = with_selections("abcdef", &[(2, 2), (3, 3)]);
-    doc.replace_around_selections(2, 2, "X".into(), true).unwrap();
+    doc.replace_code_points_around_selections(2, 2, "X".into(), true)
+        .unwrap();
     assert_eq!(doc.text(), "XXf");
     assert_eq!(selections_of(&doc), vec![(1, 1), (2, 2)]);
 
     // Selections whose reaches cross: the first stops where the second starts.
     let doc = with_selections("0123456789", &[(2, 4), (5, 7)]);
-    doc.replace_around_selections(3, 3, "X".into(), true).unwrap();
+    doc.replace_code_points_around_selections(3, 3, "X".into(), true)
+        .unwrap();
     assert_eq!(doc.text(), "XX");
     assert_eq!(selections_of(&doc), vec![(1, 1), (2, 2)]);
 
     // A deletion that brings two cursors to one place leaves one cursor.
     let doc = with_selections("abcdef", &[(2, 2), (3, 3)]);
-    doc.replace_around_selections(1, 1, String::new(), true).unwrap();
+    doc.replace_code_points_around_selections(1, 1, String::new(), true)
+        .unwrap();
     assert_eq!(doc.text(), "aef");
     assert_eq!(selections_of(&doc), vec![(1, 1)]);
 
     // The same with CRLF line endings: a reach ending inside "\r\n" stops at the next cursor.
     let doc = with_selections("a\r\nb\r\nc", &[(0, 0), (3, 3), (6, 6)]);
-    doc.replace_around_selections(0, 5, "X".into(), true).unwrap();
+    doc.replace_code_points_around_selections(0, 5, "X".into(), true)
+        .unwrap();
     assert_eq!(doc.text(), "XXX");
     assert_eq!(selections_of(&doc), vec![(1, 1), (2, 2), (3, 3)]);
 }
@@ -1393,15 +1405,38 @@ fn deleting_code_points_counts_them_at_each_cursor() {
 }
 
 #[test]
+fn replacing_code_points_counts_them_at_each_cursor() {
+    // Two emoji before and after one caret, letters around the other.
+    for primary in [0, 1] {
+        let doc = with_selections("x😀😀😀y\nabcde", &[(5, 5), (12, 12)]);
+        doc.set_selections(doc.selections(), primary);
+        doc.replace_code_points_around_selections(2, 1, "-".into(), true)
+            .unwrap();
+        assert_eq!(doc.text(), "x-y\na-e");
+        assert_eq!(selections_of(&doc), vec![(2, 2), (6, 6)]);
+        assert_eq!(doc.primary_selection_index(), primary);
+        doc.undo();
+        assert_eq!(doc.text(), "x😀😀😀y\nabcde");
+    }
+    // A count past the document stops at its ends.
+    let doc = with_selections("😀a", &[(2, 2)]);
+    doc.replace_code_points_around_selections(i32::MAX, i32::MAX, "-".into(), true)
+        .unwrap();
+    assert_eq!(doc.text(), "-");
+}
+
+#[test]
 fn the_pinned_clock_decides_when_a_pause_splits_multi_cursor_typing() {
     let doc = with_selections("a\na", &[(1, 1), (3, 3)]);
     let start = std::time::Instant::now();
     doc.set_clock_for_test(Some(start));
-    doc.replace_around_selections(0, 0, "b".into(), true).unwrap();
+    doc.replace_code_points_around_selections(0, 0, "b".into(), true)
+        .unwrap();
     doc.set_clock_for_test(Some(
         start + ferride_buffer::TYPING_PAUSE + std::time::Duration::from_millis(1),
     ));
-    doc.replace_around_selections(1, 0, String::new(), true).unwrap();
+    doc.replace_code_points_around_selections(1, 0, String::new(), true)
+        .unwrap();
     doc.undo();
     assert_eq!(doc.text(), "ab\nab");
     doc.undo();

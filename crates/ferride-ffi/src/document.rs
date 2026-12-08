@@ -739,10 +739,11 @@ impl Document {
     }
 
     /// Multi-cursor typing from the IME: at every selection, replaces the
-    /// selection plus `before` UTF-16 units before it and `after` after it
-    /// with `text` (composition updates replace what was composed so far).
-    /// Every cursor ends up after its own copy of `text`.
-    pub fn replace_around_selections(
+    /// selection plus `before` code points before it and `after` after it,
+    /// measured at each cursor's own text, with `text` (composition updates
+    /// replace what was composed so far). Every cursor ends up after its own
+    /// copy of `text`.
+    pub fn replace_code_points_around_selections(
         &self,
         before: i32,
         after: i32,
@@ -757,8 +758,8 @@ impl Document {
         let mut edits = Vec::new();
         let mut prev_end = 0;
         for (i, s) in ranges.iter().enumerate() {
-            let a = b.utf16_to_char(b.char_to_utf16(s.start()).saturating_sub(ix(before)));
-            let z = b.utf16_to_char(b.char_to_utf16(s.end()).saturating_add(ix(after)));
+            let a = s.start().saturating_sub(ix(before));
+            let z = s.end().saturating_add(ix(after)).min(b.len_chars());
             let range = b.widen_crlf(a..z.max(a));
             // Cursors close together: a range never reaches back into the one
             // before it, nor into the next cursor's selection.

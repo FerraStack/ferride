@@ -64,6 +64,8 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
      * composition typed at all of them) the whole range is replaced; where one
      * differs (a keyboard re-composing the word before the primary cursor) only
      * what the keyboard changed is, so that word is never written over theirs.
+     * The keyboard's counts are UTF-16 units of the primary cursor's text: they
+     * become code points there, then apply at every cursor, as for deletion.
      * The composing region stays the primary cursor's.
      */
     private fun replaceAtEveryCursor(
@@ -78,7 +80,14 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
         val before = primary.start - start
         val after = end - primary.end
         if (!composing && typed == "\n") {
-            if (before > 0 || after > 0) m.replaceAroundSelections(before, after, "", true)
+            if (before > 0 || after > 0) {
+                m.replaceCodePointsAroundSelections(
+                    codePointsBefore(m, primary.start, before),
+                    codePointsAfter(m, primary.end, after),
+                    "",
+                    true,
+                )
+            }
             view.clearComposing()
             m.newline()
             view.afterEdit(fromIme = true)
@@ -95,16 +104,36 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
             head = commonPrefix(old, s, before)
             tail = commonSuffix(old, s, minOf(after, old.length - head, s.length - head))
         }
-        m.replaceAroundSelections(before - head, after - tail, s.substring(head, s.length - tail), true)
+        m.replaceCodePointsAroundSelections(
+            codePointsBefore(m, primary.start, before - head),
+            codePointsAfter(m, primary.end, after - tail),
+            s.substring(head, s.length - tail),
+            true,
+        )
         val composedEnd = m.selection.head + tail
         if (composing && s.isNotEmpty()) view.setComposing(composedEnd - s.length, composedEnd) else view.clearComposing()
         // commitText's cursor rules, applied at every cursor.
-        val shift = if (newCursorPosition > 0) tail + newCursorPosition - 1 else tail - s.length + newCursorPosition
-        if (shift != 0) {
-            m.setSelections(m.selections.map { Sel.caret((it.head + shift).coerceIn(0, m.length)) }, m.primaryIndex)
+        val shift = if (newCursorPosition > 0) {
+            tail.toLong() + newCursorPosition - 1
+        } else {
+            tail.toLong() - s.length + newCursorPosition
         }
+        if (shift != 0L) moveEveryCursor(m, shift.coerceIn(-Int.MAX_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt())
         view.afterEdit(fromIme = true)
         return true
+    }
+
+    /** Moves every cursor past as many code points as the [units] from the primary one hold. */
+    private fun moveEveryCursor(m: EditorModel, units: Int) {
+        val at = m.selection.head
+        val moved = if (units > 0) {
+            val count = codePointsAfter(m, at, units)
+            m.selections.map { Sel.caret(it.head + unitsAfter(m, it.head, count)) }
+        } else {
+            val count = codePointsBefore(m, at, -units)
+            m.selections.map { Sel.caret(it.head - unitsBefore(m, it.head, count)) }
+        }
+        m.setSelections(moved, m.primaryIndex)
     }
 
     private fun sameTextAroundEveryCursor(m: EditorModel, before: Int, after: Int): Boolean {
@@ -206,9 +235,10 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
             return true
         }
         val sel = m.selection
-        // After first, so the "before" offsets stay valid.
-        if (afterLength > 0) m.replace(sel.end, minOf(m.length, sel.end + afterLength), "", true)
-        if (beforeLength > 0) m.replace(maxOf(0, sel.start - beforeLength), sel.start, "", true)
+        // After first, so the "before" offsets stay valid. A length is clamped to what is there before it
+        // is added: a keyboard may pass Int.MAX_VALUE for "everything".
+        if (afterLength > 0) m.replace(sel.end, sel.end + minOf(afterLength, m.length - sel.end), "", true)
+        if (beforeLength > 0) m.replace(sel.start - minOf(beforeLength, sel.start), sel.start, "", true)
         view.clearComposing()
         view.afterEdit(fromIme = true)
         return true
@@ -244,11 +274,26 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
             return true
         }
         val sel = m.selection
-        val before = m.textRange(maxOf(0, sel.start - beforeLength * 2), sel.start)
-        val after = m.textRange(sel.end, minOf(m.length, sel.end + afterLength * 2))
-        val b = before.length - before.offsetByCodePointsSafe(before.length, -beforeLength)
-        val a = after.offsetByCodePointsSafe(0, afterLength)
-        return deleteSurroundingText(b, a)
+        return deleteSurroundingText(
+            unitsBefore(m, sel.start, beforeLength.coerceAtLeast(0)),
+            unitsAfter(m, sel.end, afterLength.coerceAtLeast(0)),
+        )
+    }
+
+    /** UTF-16 units of the [count] code points before [at], or of all there are. */
+    private fun unitsBefore(m: EditorModel, at: Int, count: Int): Int {
+        // A code point is one or two units: a count this high takes everything, unread. Doubled in Long.
+        if (count >= at) return at
+        val text = m.textRange(at - minOf(count * 2L, at.toLong()).toInt(), at)
+        return text.length - text.offsetByCodePointsSafe(text.length, -count)
+    }
+
+    /** Like [unitsBefore], after [at]. */
+    private fun unitsAfter(m: EditorModel, at: Int, count: Int): Int {
+        val there = m.length - at
+        if (count >= there) return there
+        val text = m.textRange(at, at + minOf(count * 2L, there.toLong()).toInt())
+        return text.offsetByCodePointsSafe(0, count)
     }
 
     private fun String.offsetByCodePointsSafe(index: Int, count: Int): Int {
