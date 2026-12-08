@@ -29,14 +29,15 @@ Android 11 or newer · arm64-v8a or x86_64 · free and open source (Apache-2.0)
 
 ### ⬇️ [Get the latest release](https://github.com/FerraStack/ferride/releases/latest)
 
-**Most phones and tablets want `ferride-foss-arm64-v8a-<version>.apk`.** Android 11 or newer.
+**On a phone, download `ferride-foss-arm64-v8a-<version>.apk`** (the arm64-v8a build). Android 11 or newer.
 
 | File | For |
 |---|---|
-| `ferride-foss-arm64-v8a-<version>.apk` | 64-bit ARM devices, with optional all-files access (recommended) |
-| `ferride-play-arm64-v8a-<version>.apk` | 64-bit ARM devices, folders through the system picker and app-private storage only |
-| `ferride-foss-x86_64-<version>.apk`, `ferride-play-x86_64-<version>.apk` | x86_64 devices and emulators |
-| `ferride-play-<version>.aab` | App-store bundle; can't be installed directly |
+| `ferride-foss-arm64-v8a-<version>.apk` | **Phones and tablets**, with optional all-files access (recommended) |
+| `ferride-play-arm64-v8a-<version>.apk` | Phones and tablets, folders through the system picker and app-private storage only |
+| `ferride-foss-x86_64-<version>.apk`, `ferride-play-x86_64-<version>.apk` | x86_64: emulators and Chromebooks, not phones |
+| `ferride-play-<version>.aab` | App-store bundle; **not installable** on a device |
+| `SHA256SUMS` | Checksums, see [Verify your download](#verify-your-download) |
 
 ### Install
 
@@ -50,8 +51,9 @@ For the terminal and language servers, also install
 
 ### Update
 
-Download the newer APK and install it over the app you have; don't uninstall first. Android
-accepts an update only when it is signed with the same certificate as the installed app.
+To update, install the new APK over the old one. If Android says the package conflicts with an
+existing one, you have a non-release (development) build installed — uninstall it first; in-app
+data is lost.
 
 ### Verify your download
 
