@@ -577,6 +577,31 @@ class MarkdownPreviewUiTest {
         assertTrue("its column is capped", long.getBoundsInRoot().width <= 280.dp)
     }
 
+    @Test
+    fun aColumnIsNeverWiderThanTheDockedPane() {
+        val b = FakeWorkspaceBackend(initialFiles = SampleProject.files + mapOf("T.md" to wideTableMarkdown()))
+        val state = WorkbenchState(b, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined).also { it.start("T.md") }
+        windowWidth.value = 840.dp
+        show(state)
+        awaitSettled(840.dp, docked = true, state = state)
+        state.openMarkdownPreview(toSide = true)
+        compose.waitForIdle()
+        awaitInPreview("Wide table")
+
+        // At 840 dp the pane is narrower than the 280 dp column cap: the long cell wraps to the pane instead.
+        val table = compose.onNodeWithTag(MARKDOWN_TABLE_TAG).fetchSemanticsNode()
+        val long = compose.onNode(inTable(WIDE_TABLE_LONG_CELL))
+        val cell = long.fetchSemanticsNode()
+        val pane = with(compose.density) { table.size.width.toDp() }
+        assertTrue("the pane is narrower than the cap ($pane)", pane < 280.dp)
+        assertTrue(
+            "the cell's lines end inside the pane (${cell.positionInRoot.x} + ${cell.size.width} in $pane)",
+            cell.positionInRoot.x + cell.size.width <= table.positionInRoot.x + table.size.width,
+        )
+        assertTrue("it still wraps", long.textLayout().lineCount > 1)
+        assertFalse(long.textLayout().didOverflowHeight)
+    }
+
     // ----- linked image badges (finding: the link was lost) ------------------------------------------------
 
     private class RecordingUriHandler : UriHandler {

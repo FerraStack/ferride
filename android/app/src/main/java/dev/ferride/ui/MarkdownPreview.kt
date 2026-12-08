@@ -325,8 +325,9 @@ private val TABLE_CELL_PAD_H = 10.dp
 
 /**
  * One GFM table. Every column is as wide as its widest cell, between [TABLE_CELL_MIN] and
- * [TABLE_CELL_MAX]; when that is wider than the pane the whole table scrolls sideways as a unit, so
- * every header and value can be brought fully into view. A narrow table fills the pane.
+ * [TABLE_CELL_MAX], and never wider than the pane (a docked preview can be narrower than the
+ * cap); when the columns together are wider than the pane the whole table scrolls sideways as a
+ * unit, so every header and value can be brought fully into view. A narrow table fills the pane.
  */
 @Composable
 private fun MarkdownTable(rows: List<MdBlock>) {
@@ -348,12 +349,14 @@ private fun MarkdownTable(rows: List<MdBlock>) {
     Row(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
         QuoteBars(rows.first().quoteDepth.toInt())
         BoxWithConstraints(Modifier.weight(1f)) {
-            val total = natural.fold(0.dp) { a, b -> a + b }
+            // A column wider than the pane would wrap its text past the edge, where no scroll shows a whole line.
+            val columnWidths = natural.map { it.coerceAtMost(maxWidth.coerceAtLeast(TABLE_CELL_MIN)) }
+            val total = columnWidths.fold(0.dp) { a, b -> a + b }
             // A table that fits stretches to the pane; a wider one keeps its widths and scrolls.
             val scale = if (total > 0.dp && total < maxWidth) maxWidth / total else 1f
             Box(Modifier.testTag(MARKDOWN_TABLE_TAG).horizontalScroll(rememberScrollState())) {
                 Column(Modifier.border(0.5.dp, c.panelBorder)) {
-                    kinds.forEach { k -> TableRow(k, natural.map { it * scale }) }
+                    kinds.forEach { k -> TableRow(k, columnWidths.map { it * scale }) }
                 }
             }
         }
