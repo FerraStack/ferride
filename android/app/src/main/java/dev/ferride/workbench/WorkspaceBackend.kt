@@ -183,7 +183,13 @@ class FakeWorkspaceBackend(
         return OpenedText(decodedText[rel(path)] ?: readFile(path), id, label, false)
     }
 
-    override fun writeText(path: String, contents: String, encoding: String) = writeFile(path, contents)
+    /** Relative path → the encoding id of its latest successful [writeText] (tests only). */
+    val writtenEncodings = mutableMapOf<String, String>()
+
+    override fun writeText(path: String, contents: String, encoding: String) {
+        writeFile(path, contents)
+        writtenEncodings[rel(path)] = encoding
+    }
     override fun encodings(): List<EncodingInfo> = FAKE_ENCODINGS
 
     override fun createFile(path: String): String {

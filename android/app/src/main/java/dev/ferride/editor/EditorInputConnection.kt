@@ -31,6 +31,8 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
 
     private fun replaceForIme(text: CharSequence, newCursorPosition: Int, composing: Boolean): Boolean {
         val m = view.liveModel ?: return false
+        // The IME acts on the document's selection: make sure it is this view's (a split shows the file twice).
+        view.claimSelection()
         val sel = m.selection
         val (start, end) = view.composingRange() ?: (sel.start to sel.end)
         val s = text.toString()
@@ -68,6 +70,7 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
     ): Boolean {
         if (view.inputInert) return false
         val m = view.liveModel ?: return false
+        view.claimSelection()
         val a = minOf(start, end).coerceIn(0, m.length)
         val b = maxOf(start, end).coerceIn(0, m.length)
         view.clearComposing()
@@ -101,6 +104,7 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
     override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
         if (view.inputInert) return false
         val m = view.liveModel ?: return false
+        view.claimSelection()
         val sel = m.selection
         // After first, so the "before" offsets stay valid.
         if (afterLength > 0) m.replace(sel.end, minOf(m.length, sel.end + afterLength), "", true)
@@ -113,6 +117,7 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
     override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
         if (view.inputInert) return false
         val m = view.liveModel ?: return false
+        view.claimSelection()
         val sel = m.selection
         val before = m.textRange(maxOf(0, sel.start - beforeLength * 2), sel.start)
         val after = m.textRange(sel.end, minOf(m.length, sel.end + afterLength * 2))
@@ -138,6 +143,7 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
     override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence {
         if (view.inputInert) return ""
         val m = view.liveModel ?: return ""
+        view.claimSelection()
         val s = m.selection.start
         return m.textRange(maxOf(0, s - n), s)
     }
@@ -145,6 +151,7 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
     override fun getTextAfterCursor(n: Int, flags: Int): CharSequence {
         if (view.inputInert) return ""
         val m = view.liveModel ?: return ""
+        view.claimSelection()
         val e = m.selection.end
         return m.textRange(e, minOf(m.length, e + n))
     }
@@ -152,6 +159,7 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
     override fun getSelectedText(flags: Int): CharSequence? {
         if (view.inputInert) return null
         val m = view.liveModel ?: return null
+        view.claimSelection()
         val s = m.selection
         return if (s.isEmpty) null else m.textRange(s.start, s.end)
     }
@@ -159,6 +167,7 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
     override fun setSelection(start: Int, end: Int): Boolean {
         if (view.inputInert) return false
         val m = view.liveModel ?: return false
+        view.claimSelection()
         val next = Sel(start.coerceIn(0, m.length), end.coerceIn(0, m.length))
         // The keyboard moved the cursor (e.g. Gboard's space-bar swipe): touch handles go away.
         if (next != m.selection) view.hideSelectionControls()
@@ -168,8 +177,11 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
     }
 
     /** A window of text around the selection; with `GET_EXTRACTED_TEXT_MONITOR` the view keeps it updated. */
-    override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? =
-        if (view.inputInert) null else view.extractedText(request, monitor = flags and InputConnection.GET_EXTRACTED_TEXT_MONITOR != 0)
+    override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? {
+        if (view.inputInert) return null
+        view.claimSelection()
+        return view.extractedText(request, monitor = flags and InputConnection.GET_EXTRACTED_TEXT_MONITOR != 0)
+    }
 
     override fun getCursorCapsMode(reqModes: Int): Int = 0
 
@@ -188,6 +200,7 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
 
     override fun performEditorAction(actionCode: Int): Boolean {
         if (view.inputInert) return false
+        view.claimSelection()
         view.liveModel?.newline() ?: return false
         view.afterEdit(fromIme = true)
         return true

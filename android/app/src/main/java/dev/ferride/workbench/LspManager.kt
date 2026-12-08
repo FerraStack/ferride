@@ -702,7 +702,8 @@ class LspManager(
             dismissCompletion()
             return false
         }
-        val tab = state.tabs.firstOrNull { it.path == popup.path } ?: return false
+        // The popup belongs to the focused group's editor; the file may also be open in the other group.
+        val tab = state.activeTab?.takeIf { it.path == popup.path } ?: state.allTabs.firstOrNull { it.path == popup.path } ?: return false
         val model = tab.model?.takeIf { !it.isClosed } ?: return false
         val sel = model.selection
         val end = sel.head.coerceIn(popup.anchorOffset, model.length)
@@ -925,7 +926,7 @@ class LspManager(
         changeJobs.values.forEach { it.cancel() }
         changeJobs.clear()
         openDocs.clear()
-        state.tabs.forEach { it.model?.takeIf { m -> !m.isClosed }?.enableLspSync(false) }
+        state.allTabs.forEach { it.model?.takeIf { m -> !m.isClosed }?.enableLspSync(false) }
         val existing = slots.values.toList()
         slots.clear()
         statuses.clear()
@@ -979,7 +980,7 @@ class LspManager(
             changeJobs.remove(path)?.cancel()
             openDocs.remove(path)
             state.diagnostics.remove(path)
-            state.tabs.firstOrNull { it.path == path }?.model?.takeIf { !it.isClosed }?.enableLspSync(false)
+            state.allTabs.filter { it.path == path }.forEach { it.model?.takeIf { m -> !m.isClosed }?.enableLspSync(false) }
         }
         val slot = slots.remove(key) ?: return
         statuses[key] = LspServerStatus.Stopped

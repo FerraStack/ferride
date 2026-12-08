@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -100,7 +101,8 @@ fun FerrideWorkbench(
             config.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES
         )
     val chrome = workbenchChrome(colors.activityBarBackground)
-    CompositionLocalProvider(LocalWorkbenchColors provides colors) {
+    val textInputFocused: () -> Unit = remember(state) { state::forgetOwedKeyboard }
+    CompositionLocalProvider(LocalWorkbenchColors provides colors, LocalTextInputFocused provides textInputFocused) {
         MaterialTheme(colorScheme = scheme) {
             BoxWithConstraints(modifier.fillMaxSize().background(chrome)) {
                 val widthClass = when {
