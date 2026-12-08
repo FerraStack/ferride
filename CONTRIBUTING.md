@@ -22,6 +22,13 @@ Thanks for helping! Ferride is early, so the most useful contributions are focus
 3. Open a PR using the template. CI runs fmt/clippy/tests, builds the APK, runs unit + Roborazzi screenshot tests and an emulator smoke test, and posts screenshots on the PR. Please check them.
 4. Add tests with your change: Rust unit/integration tests for the core, Robolectric tests for Kotlin logic, and a screenshot test for new screens.
 
+## Debug builds
+
+Anything not signed with the release key (every `debug` variant, and the release variant under `-Pferride.signReleaseWithDebugKey`) is a separate app: applicationId `dev.ferride.debug`, version suffix `-debug`, launcher label "Ferride (debug)". It installs beside a released Ferride and cannot take its place or block its next update. CI checks that none of its APKs carries `dev.ferride`.
+
+- Start it with the full class name: `adb shell am start -n dev.ferride.debug/dev.ferride.MainActivity`.
+- **Ferrux:** the debug Ferride still talks to the package `dev.ferrux` (the default of `ferrux-client`), never to `dev.ferrux.debug`, which has no Linux environment. That Ferrux has to grant `dev.ferrux.permission.API` to your debug key: use an emulator test build of Ferrux (`./gradlew :app:assembleDebug -Pferrux.emulatorTestApk=true`, x86_64 only), or your own release-variant build signed with your own keystore and `-Pferrux.api.knownSigners=<your debug certificate SHA-256>`. A released Ferrux grants it only to released FerraStack apps.
+
 ## Code style
 
 - Rust: `rustfmt` (config in `rustfmt.toml`), clippy clean with `-D warnings`, no `unwrap()` on user input paths.

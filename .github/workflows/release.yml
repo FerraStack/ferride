@@ -152,6 +152,8 @@ jobs:
               src="android/app/build/outputs/apk/${flavor}/release/app-${flavor}-${abi}-release.apk"
               dst="dist/ferride-${flavor}-${abi}-${VERSION}.apk"
               "$build_tools/apksigner" verify --verbose "$src"
+              package="$("$build_tools/aapt2" dump packagename "$src")"
+              [ "$package" = dev.ferride ] || { echo "::error::$src is $package, not dev.ferride"; exit 1; }
               "$build_tools/zipalign" -c -P 16 -v 4 "$src" | tail -n 3
               cp "$src" "$dst"
             done
@@ -205,12 +207,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
           cd dist
           sha256sum --check SHA256SUMS
+          # The top of the release text; GitHub's generated notes follow it.
+          sed "s/@VERSION@/${VERSION}/g" > "$RUNNER_TEMP/download-notes.md" <<'EOF'
+          ## Which file do I download?
+
+          - **Phones and tablets (arm64-v8a):** `ferride-foss-arm64-v8a-@VERSION@.apk` (recommended). `ferride-play-arm64-v8a-@VERSION@.apk` is the same editor without the optional all-files access.
+          - `ferride-foss-x86_64-@VERSION@.apk` and `ferride-play-x86_64-@VERSION@.apk`: x86_64 emulators and Chromebooks, not phones.
+          - `ferride-play-@VERSION@.aab`: an app store bundle; it cannot be installed on a device.
+          - `SHA256SUMS`: checksums of the files above.
+
+          **Updating:** install the new APK over the old version; don't uninstall first. If Android says the package conflicts with an existing package, you have a non-release build installed: uninstall it first (in-app data is lost).
+          EOF
           # Never overwrite an existing release's binaries on a rerun.
-          args=(--verify-tag --generate-notes --title "Ferride ${TAG}")
+          args=(--verify-tag --notes-file "$RUNNER_TEMP/download-notes.md" --generate-notes --title "Ferride ${TAG}")
           if [[ "$TAG" == *-* ]]; then
             args+=(--prerelease --latest=false)
           fi

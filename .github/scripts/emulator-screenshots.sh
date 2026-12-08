@@ -14,11 +14,11 @@ adb shell settings put global hide_error_dialogs 1 || true
 
 shoot() {
   local mode="$1"
-  adb shell am force-stop dev.ferride || true
+  adb shell am force-stop dev.ferride.debug || true
   adb shell cmd uimode night "$([ "$mode" = dark ] && echo yes || echo no)"
-  adb shell am start -W -n dev.ferride/.MainActivity
+  adb shell am start -W -n dev.ferride.debug/dev.ferride.MainActivity
   sleep 8
-  if ! adb shell pidof dev.ferride >/dev/null; then
+  if ! adb shell pidof dev.ferride.debug >/dev/null; then
     echo "::error::Ferride is not running after launch ($mode)"
     adb logcat -d -t 400 | tee "$out/logcat.txt"
     exit 1
@@ -39,7 +39,7 @@ quick_open() {
   sleep 2
 }
 alive() {
-  if ! adb shell pidof dev.ferride >/dev/null; then
+  if ! adb shell pidof dev.ferride.debug >/dev/null; then
     echo "::error::Ferride crashed during: $1"
     adb logcat -d -t 400 | tee "$out/logcat.txt"
     exit 1
@@ -269,9 +269,9 @@ sleep 4
 alive "commit"
 expect_text "Publish Branch" "after the commit the view offers to publish the branch"
 expect_no_text "Staged Changes" "nothing is staged after the commit"
-if ! adb shell run-as dev.ferride cat "$repo_dir/.git/logs/HEAD" | grep -q "commit (initial): First commit from the smoke test"; then
+if ! adb shell run-as dev.ferride.debug cat "$repo_dir/.git/logs/HEAD" | grep -q "commit (initial): First commit from the smoke test"; then
   echo "::error::the commit is not in .git/logs/HEAD"
-  adb shell run-as dev.ferride ls -la "$repo_dir/.git" || true
+  adb shell run-as dev.ferride.debug ls -la "$repo_dir/.git" || true
   exit 1
 fi
 adb exec-out screencap -p > "$out/emulator_scm_dark.png"
@@ -283,24 +283,24 @@ shoot light
 # editor, so after Compose), not the OS starting window (Android chooses that
 # surface before reading the app's settings). The window painted before Compose
 # is covered separately by UiAuditTest.coldStartWindowIsPaintedBeforeComposeContentExists.
-audit_settings="$(adb shell run-as dev.ferride cat files/settings.json 2>/dev/null || true)"
+audit_settings="$(adb shell run-as dev.ferride.debug cat files/settings.json 2>/dev/null || true)"
 audit_ime_setting="$(adb shell settings get secure show_ime_with_hard_keyboard | tr -d '\r')"
 write_audit_settings() {
-  printf '%s\n' "$1" | adb shell -T 'run-as dev.ferride sh -c "cat > files/settings.json"'
+  printf '%s\n' "$1" | adb shell -T 'run-as dev.ferride.debug sh -c "cat > files/settings.json"'
 }
 restore_audit_settings() {
-  adb shell am force-stop dev.ferride >/dev/null 2>&1 || true
+  adb shell am force-stop dev.ferride.debug >/dev/null 2>&1 || true
   if [ -n "$audit_settings" ]; then
     write_audit_settings "$audit_settings" || true
   else
-    adb shell run-as dev.ferride rm -f files/settings.json || true
+    adb shell run-as dev.ferride.debug rm -f files/settings.json || true
   fi
   if [ "$audit_ime_setting" = null ]; then
     adb shell settings delete secure show_ime_with_hard_keyboard || true
   else
     adb shell settings put secure show_ime_with_hard_keyboard "$audit_ime_setting" || true
   fi
-  adb shell run-as dev.ferride rm -f files/themes/ui-audit-theme.json || true
+  adb shell run-as dev.ferride.debug rm -f files/themes/ui-audit-theme.json || true
   adb shell cmd uimode night no || true
 }
 trap restore_audit_settings EXIT
@@ -358,10 +358,10 @@ tap_ime_search() {
 
 audit_launch() {
   local system="$1" theme="$2"
-  adb shell am force-stop dev.ferride
+  adb shell am force-stop dev.ferride.debug
   adb shell cmd uimode night "$system"
   write_audit_settings "{\"window.autoDetectColorScheme\":false,\"workbench.colorTheme\":\"$theme\"}"
-  adb shell am start -W -n dev.ferride/.MainActivity
+  adb shell am start -W -n dev.ferride.debug/dev.ferride.MainActivity
   expect_text "main.rs" "the saved workbench opens on a fresh process"
 }
 
@@ -648,9 +648,9 @@ audit_find_ime light
 audit_symbols_ime light
 
 # Dark-typed custom theme whose independently supplied chrome color is light.
-adb shell run-as dev.ferride mkdir -p files/themes
+adb shell run-as dev.ferride.debug mkdir -p files/themes
 printf '%s\n' '{"name":"Audit Chrome","type":"dark","colors":{"activityBar.background":"#FFFFFF","activityBar.foreground":"#1F1F1F","activityBar.inactiveForeground":"#616161"}}' |
-  adb shell -T 'run-as dev.ferride sh -c "cat > files/themes/ui-audit-theme.json"'
+  adb shell -T 'run-as dev.ferride.debug sh -c "cat > files/themes/ui-audit-theme.json"'
 audit_launch no "Audit Chrome"
 adb exec-out screencap -p > "$out/emulator_audit_custom_white_chrome.png"
 restore_audit_settings

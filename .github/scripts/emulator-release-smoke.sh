@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Smoke test of the R8-minified release build (signed with the debug key for
-# CI only): launch, check the Rust core loaded (the status bar shows the
+# CI only, so installed as dev.ferride.debug): launch, check the Rust core loaded (the status bar shows the
 # grammar's language, which comes from the native document), open a file
 # through Quick Open, filter the Command Palette and run Change Language Mode,
 # then Snippets: Import Snippets File… through the system document picker (a
@@ -20,7 +20,7 @@ fail() {
   adb logcat -d -t 600 > "$out/release_logcat.txt" || true
   exit 1
 }
-alive() { adb shell pidof dev.ferride > /dev/null || fail "crashed during: $1"; }
+alive() { adb shell pidof dev.ferride.debug > /dev/null || fail "crashed during: $1"; }
 ui_dump() {
   for _ in 1 2 3 4 5; do
     adb shell rm -f /sdcard/ui.xml > /dev/null 2>&1 || true
@@ -56,11 +56,11 @@ tap_matching() {
   adb shell input tap "$x" "$y"
 }
 
-adb uninstall dev.ferride > /dev/null 2>&1 || true
+adb uninstall dev.ferride.debug > /dev/null 2>&1 || true
 adb install -r "$apk"
 adb shell cmd uimode night yes
 adb logcat -c || true
-adb shell am start -W -n dev.ferride/.MainActivity
+adb shell am start -W -n dev.ferride.debug/dev.ferride.MainActivity
 sleep 8
 alive "launch"
 # main.rs opens at start; "Rust" in the status bar means libferride_ffi loaded
