@@ -1,17 +1,72 @@
+<div align="center">
+
+<img src="branding/icon/icon-512.png" width="128" alt="Ferride logo">
+
 # Ferride
 
+**A VS Code-style code editor built for Android phones and tablets.**
+
+[![Latest release](https://img.shields.io/github/v/release/FerraStack/ferride)](https://github.com/FerraStack/ferride/releases/latest)
+[![License](https://img.shields.io/github/license/FerraStack/ferride)](LICENSE)
 [![CI](https://github.com/FerraStack/ferride/actions/workflows/ci.yml/badge.svg)](https://github.com/FerraStack/ferride/actions/workflows/ci.yml)
-[![Latest Release](https://img.shields.io/github/v/release/FerraStack/ferride)](https://github.com/FerraStack/ferride/releases/latest)
 
-**A code editor for Android that feels like VS Code, built for phones.** Ferride has its own engine, a **Rust core** (rope buffer, tree-sitter highlighting, LSP client, ripgrep-powered search, `gix` Git support), and a native **Kotlin + Jetpack Compose** UI laid out like VS Code: Activity Bar, Side Bar, tabs, Panel, Status Bar, Command Palette, VS Code command ids, keybindings, `settings.json` keys and color themes. Terminals and language servers run in **[Ferrux](https://github.com/FerraStack/ferrux)**, FerraStack's Linux environment for Android.
+<a href="https://github.com/FerraStack/ferride/releases/latest"><img src="https://img.shields.io/badge/Download-latest%20APK-FF5A2B?style=for-the-badge&logo=android&logoColor=white" height="48" alt="Download the latest APK"></a>
 
-Download the latest release APKs from **[GitHub Releases](https://github.com/FerraStack/ferride/releases/latest)** (`foss` for F-Droid/GitHub with optional all-files access, `play` for SAF + app-private storage).
+Android 11 or newer · arm64-v8a or x86_64 · free and open source (Apache-2.0)
 
-Part of [FerraStack](https://github.com/FerraStack): Ferrux (terminal / Linux environment), Ferride (editor), Lomio (local LLM chat). Same stack everywhere: Rust core, Kotlin/Compose UI.
+<img src="docs/screenshots/editor-dark.png" width="200" alt="Editing Rust in the dark theme">
+<img src="docs/screenshots/editor-light.png" width="200" alt="Editing Rust in the light theme">
+<img src="docs/screenshots/explorer-dark.png" width="200" alt="The file explorer">
+<img src="docs/screenshots/source-control-dark.png" width="200" alt="Source control with staged and unstaged changes">
 
-## Why not just VS Code?
+<img src="docs/screenshots/tablet-split-light.png" width="820" alt="Two editors side by side on a tablet">
 
-Running real VS Code on Android works (see [VSCodroid](https://github.com/rmyndharis/VSCodroid)), but it means a ~200 MB APK, 400–700 MB of RAM, a WebView workbench that wasn't designed for touch, and rebasing dozens of patches every few weeks. Ferride takes the opposite trade: a small native app (tens of MB) designed for thumbs and soft keyboards, that *looks* like VS Code so it's instantly familiar. VS Code extensions don't run; language features come from LSP servers. The full reasoning is in [docs/RESEARCH.md](docs/RESEARCH.md) ("Decision update").
+<sub>Screenshots from the CI emulator and the app's screenshot tests, with sample projects.</sub>
+
+</div>
+
+## Download
+
+### ⬇️ [Get the latest release](https://github.com/FerraStack/ferride/releases/latest)
+
+**Most phones and tablets want `ferride-foss-arm64-v8a-<version>.apk`.** Android 11 or newer.
+
+| File | For |
+|---|---|
+| `ferride-foss-arm64-v8a-<version>.apk` | 64-bit ARM devices, with optional all-files access (recommended) |
+| `ferride-play-arm64-v8a-<version>.apk` | 64-bit ARM devices, folders through the system picker and app-private storage only |
+| `ferride-foss-x86_64-<version>.apk`, `ferride-play-x86_64-<version>.apk` | x86_64 devices and emulators |
+| `ferride-play-<version>.aab` | App-store bundle; can't be installed directly |
+
+### Install
+
+1. On your phone, open the [latest release](https://github.com/FerraStack/ferride/releases/latest) and download `ferride-foss-arm64-v8a-<version>.apk`.
+2. Open the downloaded file. If Android asks, allow your browser or file manager to
+   **install unknown apps**, then go back.
+3. Tap **Install**, then **Open**.
+
+For the terminal and language servers, also install
+[Ferrux](https://github.com/FerraStack/ferrux/releases/latest). The editor works without it.
+
+### Update
+
+Download the newer APK and install it over the app you have; don't uninstall first. Android
+accepts an update only when it is signed with the same certificate as the installed app.
+
+### Verify your download
+
+Each release carries a `SHA256SUMS` file next to the APK. With both in one folder:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+To check who signed it, run `apksigner verify --print-certs` on the APK (from the Android SDK
+build tools). The certificate SHA-256 digest of the current release is:
+
+```
+7074323ff60a47bb09a92ecfba9108d2930e2e3b648e450627583872659347b6
+```
 
 ## Features
 
@@ -21,6 +76,19 @@ Running real VS Code on Android works (see [VSCodroid](https://github.com/rmyndh
 - **Git / Source Control**: Native Git engine (`ferride-scm` on `gix`) with status, inline diffs, staging/unstaging, commits, branch switching/creation, and clone/pull/push with Android Keystore-backed credentials.
 - **Search & navigation**: Ripgrep-powered workspace text search, fuzzy Quick Open (`Ctrl+P`), Command Palette (`>`, `:`, `@`, `#`), in-editor Find & Replace widget, and symbol outline.
 - **Workspaces, encodings & themes**: App-private projects, SAF folder picker, optional all-files access (`foss`), Ferrux `$HOME`, configurable file encodings (UTF-8, UTF-16, Latin-1, Windows-125x, etc.) and line endings (LF/CRLF), `settings.json`, Dark/Light Modern themes, and VS Code color theme loading.
+- **Split editor**: two files side by side on wide screens (`Ctrl+\`), usable with TalkBack.
+- **Markdown preview**: in its own tab or to the side, rendered natively (no WebView, no scripts).
+- **Snippets**: VS Code snippet format with tab stops, and import of your own snippet file.
+
+## Why not just VS Code?
+
+Running real VS Code on Android works (see [VSCodroid](https://github.com/rmyndharis/VSCodroid)), but it means a ~200 MB APK, 400–700 MB of RAM, a WebView workbench that wasn't designed for touch, and rebasing dozens of patches every few weeks. Ferride takes the opposite trade: a small native app (tens of MB) designed for thumbs and soft keyboards, that *looks* like VS Code so it's instantly familiar. VS Code extensions don't run; language features come from LSP servers. The full reasoning is in [docs/RESEARCH.md](docs/RESEARCH.md) ("Decision update").
+
+## About
+
+**A code editor for Android that feels like VS Code, built for phones.** Ferride has its own engine, a **Rust core** (rope buffer, tree-sitter highlighting, LSP client, ripgrep-powered search, `gix` Git support), and a native **Kotlin + Jetpack Compose** UI laid out like VS Code: Activity Bar, Side Bar, tabs, Panel, Status Bar, Command Palette, VS Code command ids, keybindings, `settings.json` keys and color themes. Terminals and language servers run in **[Ferrux](https://github.com/FerraStack/ferrux)**, FerraStack's Linux environment for Android.
+
+Part of [FerraStack](https://github.com/FerraStack): Ferrux (terminal / Linux environment), Ferride (editor), Lomio (local LLM chat). Same stack everywhere: Rust core, Kotlin/Compose UI.
 
 ## Architecture
 
