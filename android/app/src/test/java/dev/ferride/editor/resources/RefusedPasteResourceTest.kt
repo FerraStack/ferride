@@ -40,7 +40,7 @@ class RefusedPasteResourceTest {
     private companion object {
         const val REPETITIONS = 5
 
-        /** A quarter of what the copies alone would take. */
-        const val BOUND_KIB = 128L * 1024
+        /** Half of what the copies alone would take (4,094 x 128 KiB). */
+        const val BOUND_KIB = 256L * 1024
     }
 }

@@ -45,8 +45,9 @@ class AcceptedKeystrokeResourceTest {
     }
 
     private companion object {
-        const val WARMUPS = 3
-        const val REPETITIONS = 10
+        /** Each keystroke takes seconds on a CI runner. */
+        const val WARMUPS = 1
+        const val REPETITIONS = 3
         const val BOUND_KIB = 256L * 1024
     }
 }

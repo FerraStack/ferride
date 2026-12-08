@@ -97,19 +97,6 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           grep Pkg.Revision "$ANDROID_HOME/ndk/$NDK_VERSION/source.properties"
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      # Each pathological snippet case in a JVM of its own; its numbers are the "snippet resource" lines.
-      - name: Snippet resource checks (one JVM per case)
-        working-directory: android
-        shell: bash
-        run: |
-          log="$RUNNER_TEMP/snippet-resources.log"
-          ./gradlew --max-workers=4 testPlayDebugUnitTest -Pferride.snippetResources | tee "$log"
-          # A filter that matched nothing, or cases that shared a process, must not pass.
-          for case in refused-paste accepted-paste accepted-keystroke; do
-            grep -F "snippet resource [$case]: pid " "$log" > /dev/null || { echo "::error::no report from $case"; exit 1; }
-          done
-          pids="$(grep -o 'snippet resource \[[a-z-]*\]: pid [0-9]*' "$log" | awk '{print $NF}' | sort -u | wc -l)"
-          test "$pids" -eq 3 || { echo "::error::expected 3 processes, saw $pids"; exit 1; }
       # Screenshots and unit tests run on the play flavor; both flavors must build.
       - name: Build Rust core, unit + screenshot tests, debug APKs (play + foss)
         working-directory: android
@@ -194,6 +181,20 @@ jobs:
           name: screenshots-roborazzi
           path: android/app/build/outputs/roborazzi/*.png
           if-no-files-found: error
+      # Each pathological snippet case in a JVM of its own; its numbers are the "snippet resource" lines.
+      # Last, after the screenshots are uploaded: it runs the test task again with its own filter.
+      - name: Snippet resource checks (one JVM per case)
+        working-directory: android
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/snippet-resources.log"
+          ./gradlew --max-workers=4 testPlayDebugUnitTest -Pferride.snippetResources | tee "$log"
+          # A filter that matched nothing, or cases that shared a process, must not pass.
+          for case in refused-paste accepted-paste accepted-keystroke; do
+            grep -F "snippet resource [$case]: pid " "$log" > /dev/null || { echo "::error::no report from $case"; exit 1; }
+          done
+          pids="$(grep -o 'snippet resource \[[a-z-]*\]: pid [0-9]*' "$log" | awk '{print $NF}' | sort -u | wc -l)"
+          test "$pids" -eq 3 || { echo "::error::expected 3 processes, saw $pids"; exit 1; }
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
