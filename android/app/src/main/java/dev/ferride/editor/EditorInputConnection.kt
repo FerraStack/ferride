@@ -36,6 +36,11 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
         val sel = m.selection
         val (start, end) = view.composingRange() ?: (sel.start to sel.end)
         val s = text.toString()
+        if (m.selections.size > 1) {
+            if (start <= sel.start && end >= sel.end) return replaceAtEveryCursor(m, start, end, s, newCursorPosition, composing)
+            // The keyboard is composing away from the primary cursor: it means that one place.
+            m.selection = sel
+        }
         if (!composing && s == "\n") {
             if (start != end) m.replace(start, end, "", true)
             view.clearComposing()
@@ -50,6 +55,81 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
         m.selection = Sel.caret(cursor.coerceIn(0, m.length))
         view.afterEdit(fromIme = true)
         return true
+    }
+
+    /**
+     * Multi-cursor input, like VS Code. The IME speaks of the primary cursor:
+     * it replaces [start]..[end] (around its selection) with [s]. The same is
+     * done at every cursor. Where the others have the same text around them (a
+     * composition typed at all of them) the whole range is replaced; where one
+     * differs (a keyboard re-composing the word before the primary cursor) only
+     * what the keyboard changed is, so that word is never written over theirs.
+     * The composing region stays the primary cursor's.
+     */
+    private fun replaceAtEveryCursor(
+        m: EditorModel,
+        start: Int,
+        end: Int,
+        typed: String,
+        newCursorPosition: Int,
+        composing: Boolean,
+    ): Boolean {
+        val primary = m.selection
+        val before = primary.start - start
+        val after = end - primary.end
+        if (!composing && typed == "\n") {
+            if (before > 0 || after > 0) m.replaceAroundSelections(before, after, "", true)
+            view.clearComposing()
+            m.newline()
+            view.afterEdit(fromIme = true)
+            return true
+        }
+        // What the document will really hold: a CRLF file turns each "\n" into two units, and every
+        // offset below is measured in this text.
+        val s = m.normalizeEol(typed)
+        // How much of the primary's range stays as it is, at its start and end.
+        var head = 0
+        var tail = 0
+        if ((before > 0 || after > 0) && !sameTextAroundEveryCursor(m, before, after)) {
+            val old = m.textRange(start, end)
+            head = commonPrefix(old, s, before)
+            tail = commonSuffix(old, s, minOf(after, old.length - head, s.length - head))
+        }
+        m.replaceAroundSelections(before - head, after - tail, s.substring(head, s.length - tail), true)
+        val composedEnd = m.selection.head + tail
+        if (composing && s.isNotEmpty()) view.setComposing(composedEnd - s.length, composedEnd) else view.clearComposing()
+        // commitText's cursor rules, applied at every cursor.
+        val shift = if (newCursorPosition > 0) tail + newCursorPosition - 1 else tail - s.length + newCursorPosition
+        if (shift != 0) {
+            m.setSelections(m.selections.map { Sel.caret((it.head + shift).coerceIn(0, m.length)) }, m.primaryIndex)
+        }
+        view.afterEdit(fromIme = true)
+        return true
+    }
+
+    private fun sameTextAroundEveryCursor(m: EditorModel, before: Int, after: Int): Boolean {
+        val primary = m.selection
+        val left = m.textRange(primary.start - before, primary.start)
+        val right = m.textRange(primary.end, primary.end + after)
+        return m.selections.all {
+            it.start >= before && it.end + after <= m.length &&
+                m.textRange(it.start - before, it.start) == left && m.textRange(it.end, it.end + after) == right
+        }
+    }
+
+    /** Characters [a] and [b] share at the start, at most [limit], never half of a surrogate pair. */
+    private fun commonPrefix(a: String, b: String, limit: Int): Int {
+        val max = minOf(limit, a.length, b.length)
+        var n = 0
+        while (n < max && a[n] == b[n]) n++
+        return if (n > 0 && a[n - 1].isHighSurrogate()) n - 1 else n
+    }
+
+    private fun commonSuffix(a: String, b: String, limit: Int): Int {
+        val max = limit.coerceAtLeast(0)
+        var n = 0
+        while (n < max && a[a.length - 1 - n] == b[b.length - 1 - n]) n++
+        return if (n > 0 && a[a.length - n].isLowSurrogate()) n - 1 else n
     }
 
     override fun commitText(text: CharSequence, newCursorPosition: Int) =
@@ -74,6 +154,13 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
         val a = minOf(start, end).coerceIn(0, m.length)
         val b = maxOf(start, end).coerceIn(0, m.length)
         view.clearComposing()
+        if (m.selections.size > 1) {
+            val primary = m.selection
+            if (a <= primary.start && b >= primary.end) {
+                return replaceAtEveryCursor(m, a, b, text.toString(), newCursorPosition, composing = false)
+            }
+            m.selection = primary
+        }
         val newEnd = m.replace(a, b, text.toString(), true)
         val cursor = if (newCursorPosition > 0) newEnd + newCursorPosition - 1 else a + newCursorPosition
         m.selection = Sel.caret(cursor.coerceIn(0, m.length))
@@ -105,6 +192,13 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
         if (view.inputInert) return false
         val m = view.liveModel ?: return false
         view.claimSelection()
+        if (m.selections.size > 1) {
+            // Backspace from the keyboard deletes at every cursor.
+            m.deleteAroundSelections(beforeLength.coerceAtLeast(0), afterLength.coerceAtLeast(0))
+            view.clearComposing()
+            view.afterEdit(fromIme = true)
+            return true
+        }
         val sel = m.selection
         // After first, so the "before" offsets stay valid.
         if (afterLength > 0) m.replace(sel.end, minOf(m.length, sel.end + afterLength), "", true)
@@ -118,6 +212,13 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
         if (view.inputInert) return false
         val m = view.liveModel ?: return false
         view.claimSelection()
+        if (m.selections.size > 1) {
+            // Each cursor has its own text around it: the core counts the code points at every one.
+            m.deleteCodePointsAroundSelections(beforeLength.coerceAtLeast(0), afterLength.coerceAtLeast(0))
+            view.clearComposing()
+            view.afterEdit(fromIme = true)
+            return true
+        }
         val sel = m.selection
         val before = m.textRange(maxOf(0, sel.start - beforeLength * 2), sel.start)
         val after = m.textRange(sel.end, minOf(m.length, sel.end + afterLength * 2))
@@ -169,6 +270,8 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
         val m = view.liveModel ?: return false
         view.claimSelection()
         val next = Sel(start.coerceIn(0, m.length), end.coerceIn(0, m.length))
+        // A keyboard repeating where the primary cursor already is must not drop the other cursors.
+        if (next == m.selection && m.selections.size > 1) return true
         // The keyboard moved the cursor (e.g. Gboard's space-bar swipe): touch handles go away.
         if (next != m.selection) view.hideSelectionControls()
         m.selection = next

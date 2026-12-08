@@ -69,6 +69,7 @@ import dev.ferride.core.FerruxStatus
 import dev.ferride.scm.GitCommandIds
 import dev.ferride.editor.CodeEditorView
 import dev.ferride.editor.EditorActions
+import dev.ferride.editor.cursors
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.workbench.CommandIds
 import dev.ferride.workbench.PaletteMode
@@ -293,7 +294,7 @@ fun TitleBar(state: WorkbenchState, wide: Boolean) {
 
 /** VS Code's status bar: Ferrux, branch, problems, then cursor/indent/encoding/EOL/language/LSP. */
 @Composable
-fun StatusBar(state: WorkbenchState, compact: Boolean) {
+fun StatusBar(state: WorkbenchState, compact: Boolean, wide: Boolean) {
     val c = LocalWorkbenchColors.current
     val tab = state.activeTab
     tab?.revision // recompose on cursor moves and edits
@@ -322,13 +323,27 @@ fun StatusBar(state: WorkbenchState, compact: Boolean) {
         }
         val m = tab?.model?.takeIf { !it.isClosed }
         if (m != null) {
-            // The caret the focused editor shows: right after a change of group the document's selection is
-            // still the other view's. A view that has not switched to this document yet is not asked.
-            val head = (state.editor as? CodeEditorView)?.takeIf { it.model === m }?.shownSelection()?.head
-                ?: m.selection.head
+            // The cursors the focused editor shows: right after a change of group the document's are still
+            // the other view's. A view that has not switched to this document yet is not asked.
+            val cursors = (state.editor as? CodeEditorView)?.takeIf { it.model === m }?.shownCursors()
+                ?: m.cursors()
+            val head = cursors.main.head
             val line = m.lineOfOffset(head)
             val col = head - m.lineStart(line) + 1
-            StatusItem(null, "Ln ${line + 1}, Col $col") { state.commands.execute(CommandIds.GOTO_LINE) }
+            val at = "Ln ${line + 1}, Col $col"
+            val count = cursors.all.size
+            val chars = cursors.all.sumOf { it.end - it.start }
+            // Always the primary caret's position. A wide window adds how many cursors and how much is
+            // selected (VS Code's words). A narrower one has room for neither beside it: with several
+            // cursors their number goes on a second line, worded to be no wider than the position, so
+            // no other item gives up room for it.
+            val position = if (wide) {
+                val extra = listOfNotNull("$count selections".takeIf { count > 1 }, "$chars selected".takeIf { chars > 0 })
+                at + if (extra.isEmpty()) "" else extra.joinToString(", ", " (", ")")
+            } else {
+                at + if (count > 1) "\n$count cursors" else ""
+            }
+            StatusItem(null, position, maxLines = 2) { state.commands.execute(CommandIds.GOTO_LINE) }
             if (!compact) {
                 val s = state.settings
                 StatusItem(null, if (s.insertSpaces) "Spaces: ${s.tabSize}" else "Tab Size: ${s.tabSize}") {
@@ -407,6 +422,7 @@ private fun RowScope.StatusItem(
     text: String?,
     description: String? = null,
     flexible: Boolean = false,
+    maxLines: Int = 1,
     onClick: (() -> Unit)? = null,
 ) {
     val c = LocalWorkbenchColors.current
@@ -421,7 +437,7 @@ private fun RowScope.StatusItem(
             if (text != null) Spacer(Modifier.width(4.dp))
         }
         if (text != null) {
-            Text(text, color = c.statusBarForeground, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text, color = c.statusBarForeground, fontSize = 12.sp, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
         }
     }
 }

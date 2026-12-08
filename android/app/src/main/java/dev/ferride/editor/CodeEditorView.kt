@@ -226,10 +226,10 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         }
         anchors.keys.removeAll { it.isClosed }
         model = newModel
-        ownSelection = null
-        // A document shown by another view too (split editor): keep its selection, start from it.
+        ownCursors = null
+        // A document shown by another view too (split editor): keep its cursors, start from them.
         if (newModel != null && selectionOwners[newModel]?.get()?.let { it !== this && it.liveModel === newModel } == true) {
-            ownSelection = newModel.selection
+            ownCursors = newModel.cursors()
         } else if (newModel != null) {
             selectionOwners[newModel] = java.lang.ref.WeakReference(this)
         }
@@ -635,8 +635,14 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         val firstLine = lineOfRow(firstRow)
         val lastLine = lineOfRow(lastRow)
         val lines = lines(firstLine, lastLine - firstLine + 1)
-        val sel = displayedSelection(m)
+        // This view's cursors (its own while another view of the file owns the document's).
+        val cursors = displayedCursors(m)
+        val sel = cursors.main
         val caretLine = m.lineOfOffset(sel.head)
+        // Every cursor is drawn; with thousands of them, only the ones on screen are looked at.
+        val from = lines.firstOrNull()?.startOffset ?: 0
+        val to = lines.lastOrNull()?.let { it.startOffset + it.text.length } ?: 0
+        val onScreen = cursors.all.filter { it.end >= from && it.start <= to }
 
         canvas.save()
         canvas.clipRect(gutterWidth, 0f, textRight, height.toFloat())
@@ -647,7 +653,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             val breaks = breaksOf(vl.line)
             val rowBase = rowStartOf(vl.line)
             val indent = indentOf(vl.line)
-            val colors = drawnColors(vl, sel)
+            val colors = drawnColors(vl, onScreen)
             for (r in breaks.indices) {
                 val a = breaks[r]
                 val b = if (r + 1 < breaks.size) breaks[r + 1] else vl.text.length
@@ -668,12 +674,13 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
                         canvas.drawRect(x(s - lineStart), top, x(e - lineStart), top + lineHeight, fillPaint)
                     }
                 }
-                // Selection.
-                if (!sel.isEmpty && sel.end >= lineStart + a && sel.start <= lineStart + b) {
-                    val s = max(sel.start, lineStart + a) - lineStart
-                    val e = min(sel.end, lineStart + b) - lineStart
+                // Selections.
+                for (cur in onScreen) {
+                    if (cur.isEmpty || cur.end < lineStart + a || cur.start > lineStart + b) continue
+                    val s = max(cur.start, lineStart + a) - lineStart
+                    val e = min(cur.end, lineStart + b) - lineStart
                     var x1 = x(e)
-                    if (sel.end > lineEnd && r == breaks.size - 1) x1 += charWidth * 0.6f
+                    if (cur.end > lineEnd && r == breaks.size - 1) x1 += charWidth * 0.6f
                     fillPaint.color = style.selection
                     canvas.drawRect(x(s), top, x1, top + lineHeight, fillPaint)
                 }
@@ -691,12 +698,15 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             }
             if (!wrapping) maxLineWidth = max(maxLineWidth, layout.width)
         }
-        // Caret.
+        // Carets (one per cursor).
         if (hasFocus() && caretVisible) {
-            val (cx, cy) = caretPoint(sel.head)
             fillPaint.color = style.cursor
-            val x = textLeft - sx + cx
-            canvas.drawRect(x, cy - sy, x + 2f * density, cy - sy + lineHeight, fillPaint)
+            for (cur in onScreen) {
+                val (cx, cy) = caretPoint(cur.head)
+                if (cy - sy + lineHeight < 0 || cy - sy > height) continue
+                val x = textLeft - sx + cx
+                canvas.drawRect(x, cy - sy, x + 2f * density, cy - sy + lineHeight, fillPaint)
+            }
         }
         canvas.restore()
         drawGutter(canvas, firstRow, lastRow, caretLine)
@@ -771,11 +781,15 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
      * the nearest one of the same hue that reads there at 4.5:1 (a theme's function color on the light
      * fill is 4.1:1). What [onDraw] draws, and what the tests read.
      */
-    internal fun drawnColors(vl: ViewLine, sel: Sel): IntArray {
+    internal fun drawnColors(vl: ViewLine, sel: Sel): IntArray = drawnColors(vl, listOf(sel))
+
+    /** [drawnColors] with every cursor's selection. */
+    internal fun drawnColors(vl: ViewLine, sels: List<Sel>): IntArray {
         val colors = colorsFor(vl)
         val lineStart = vl.startOffset
         val lineEnd = lineStart + vl.text.length
-        if (!sel.isEmpty && sel.end > lineStart && sel.start < lineEnd) {
+        for (sel in sels) {
+            if (sel.isEmpty || sel.end <= lineStart || sel.start >= lineEnd) continue
             for (i in (max(sel.start, lineStart) - lineStart) until (min(sel.end, lineEnd) - lineStart)) {
                 colors[i] = onSelection(colors[i])
             }
@@ -915,6 +929,10 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             claimSelection()
             val hadComposing = composingRange() != null
             val offset = offsetAt(e.x, e.y)
+            if (altHeld(e)) {
+                addCursorAt(e)
+                return true
+            }
             // Tapping the caret again toggles the Paste / Select All toolbar (Android's insertion menu).
             val tappedCaret = handlesShown && m.selection.isEmpty && m.selection.head == offset
             clearComposing()
@@ -931,12 +949,22 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         }
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
+            // Two quick Alt+clicks close together are two cursors, not a double tap on a word.
+            if (altHeld(e)) return true
             selectWordAt(e)
             showSelectionControls(toolbar = true)
             return true
         }
 
+        /** [onDoubleTap] gets the first tap's event; the second one, which gets no single tap, ends here. */
+        override fun onDoubleTapEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked != MotionEvent.ACTION_UP || !altHeld(e)) return false
+            addCursorAt(e)
+            return true
+        }
+
         override fun onLongPress(e: MotionEvent) {
+            if (altHeld(e)) return // a slow Alt+click must not drop the other cursors
             selectWordAt(e)
             // Keep the finger down and drag to extend the selection word by word.
             longPressWord = liveModel?.selection
@@ -967,6 +995,25 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             return true
         }
     })
+
+    private fun altHeld(e: MotionEvent) = e.metaState and KeyEvent.META_ALT_ON != 0
+
+    /** Alt+click (mouse/keyboard): adds a cursor, like VS Code. In the other group it moves there first. */
+    private fun addCursorAt(e: MotionEvent) {
+        val m = liveModel ?: return
+        claimSelection()
+        val hadComposing = composingRange() != null
+        val offset = offsetAt(e.x, e.y)
+        clearComposing()
+        hideSelectionControls()
+        m.sealUndoGroup()
+        val sels = m.selections
+        m.setSelections(sels + Sel.caret(offset), sels.size)
+        preferredX = -1f
+        takeKeyboard()
+        if (hadComposing) imeSink.restartInput(this)
+        afterSelectionChange(fromIme = false)
+    }
 
     /** Starts a fling with the finger velocity [vx], [vy] (px/s), as the gesture detector does. */
     internal fun startFling(vx: Float, vy: Float) {
@@ -1599,7 +1646,8 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     internal fun afterSelectionChange(fromIme: Boolean) {
         snippet?.let { session ->
             val m = liveModel
-            if (m == null || !session.onSelection(m)) endSnippet()
+            // The stops follow one edit at a time: a second cursor ends the walk (the text stays).
+            if (m == null || m.selections.size > 1 || !session.onSelection(m)) endSnippet()
         }
         invalidate()
         ensureCaretVisible()
@@ -1951,40 +1999,55 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         clearComposing()
         hideSelectionControls()
         m.sealUndoGroup()
-        val sel = m.selection
-        val head = sel.head
-        val line = m.lineOfOffset(head)
-        // Up/down move by visual rows.
-        fun vertical(rows: Int): Int {
-            val (cx, cy) = caretPoint(head)
-            if (preferredX < 0) preferredX = cx
-            val row = (cy / lineHeight).roundToInt()
-            val target = row + rows
-            if (target < 0) return 0
-            if (target >= totalRows()) return m.length
-            val y = target * lineHeight - sy + lineHeight / 2
-            return offsetAt(textLeft - sx + preferredX, y)
-        }
         val pageRows = max(1, (height / lineHeight).toInt() - 1)
-        val newHead = when (direction) {
-            EditorActions.Direction.Left -> if (!extend && !sel.isEmpty) sel.start else stepBack(m, head)
-            EditorActions.Direction.Right -> if (!extend && !sel.isEmpty) sel.end else stepForward(m, head)
-            EditorActions.Direction.Up -> vertical(-1)
-            EditorActions.Direction.Down -> vertical(1)
-            EditorActions.Direction.PageUp -> vertical(-pageRows)
-            EditorActions.Direction.PageDown -> vertical(pageRows)
-            EditorActions.Direction.LineStart -> {
-                // Smart home: first non-whitespace char, then column 0.
-                val start = m.lineStart(line)
-                val text = m.textRange(start, m.lineEnd(line))
-                val firstNonWs = start + text.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) text.length else it }
-                if (head == firstNonWs) start else firstNonWs
+        val multi = m.selections.size > 1
+        // Every cursor moves (multi-cursor); the primary one keeps the remembered column.
+        fun move(sel: Sel, primary: Boolean): Sel {
+            val head = sel.head
+            val line = m.lineOfOffset(head)
+            // Up/down move by visual rows.
+            fun vertical(rows: Int): Int {
+                val (cx, cy) = caretPoint(head)
+                val wantX = if (primary) {
+                    if (preferredX < 0) preferredX = cx
+                    preferredX
+                } else {
+                    cx
+                }
+                val row = (cy / lineHeight).roundToInt()
+                val target = row + rows
+                if (target < 0) return 0
+                if (target >= totalRows()) return m.length
+                val y = target * lineHeight - sy + lineHeight / 2
+                return offsetAt(textLeft - sx + wantX, y)
             }
-            EditorActions.Direction.LineEnd -> m.lineEnd(line)
+            val newHead = when (direction) {
+                EditorActions.Direction.Left -> if (!extend && !sel.isEmpty) sel.start else stepBack(m, head)
+                EditorActions.Direction.Right -> if (!extend && !sel.isEmpty) sel.end else stepForward(m, head)
+                EditorActions.Direction.Up -> vertical(-1)
+                EditorActions.Direction.Down -> vertical(1)
+                EditorActions.Direction.PageUp -> vertical(-pageRows)
+                EditorActions.Direction.PageDown -> vertical(pageRows)
+                EditorActions.Direction.LineStart -> {
+                    // Smart home: first non-whitespace char, then column 0.
+                    val start = m.lineStart(line)
+                    val text = m.textRange(start, m.lineEnd(line))
+                    val firstNonWs = start + text.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) text.length else it }
+                    if (head == firstNonWs) start else firstNonWs
+                }
+                EditorActions.Direction.LineEnd -> m.lineEnd(line)
+            }
+            return if (extend) Sel(sel.anchor, newHead) else Sel.caret(newHead)
         }
         val verticalMove = direction in VERTICAL
         if (!verticalMove) preferredX = -1f
-        m.selection = if (extend) Sel(sel.anchor, newHead) else Sel.caret(newHead)
+        if (multi) {
+            val primary = m.primaryIndex
+            val moved = m.selections.mapIndexed { i, s -> move(s, i == primary) }
+            m.setSelections(moved, primary)
+        } else {
+            m.selection = move(m.selection, true)
+        }
         val keepX = preferredX
         afterSelectionChange(fromIme = false)
         if (verticalMove) preferredX = keepX
@@ -1994,6 +2057,97 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     private fun stepBack(m: EditorModel, pos: Int): Int = if (pos <= 0) 0 else m.graphemeBefore(pos)
 
     private fun stepForward(m: EditorModel, pos: Int): Int = if (pos >= m.length) m.length else m.graphemeAfter(pos)
+
+    // ----- multi-cursor --------------------------------------------------------------------------
+
+    /** What every command that adds cursors does first, in this view. */
+    private fun beginCursorCommand(): EditorModel? {
+        claimSelection()
+        val m = liveModel ?: return null
+        clearComposing()
+        hideSelectionControls()
+        m.sealUndoGroup()
+        preferredX = -1f
+        return m
+    }
+
+    /**
+     * Ctrl+D (`editor.action.addSelectionToNextFindMatch`): an empty cursor
+     * selects its word; a selection adds the next occurrence of its text
+     * (wrapping around), which becomes the primary selection.
+     */
+    override fun addSelectionToNextFindMatch() {
+        val m = beginCursorCommand() ?: return
+        val sels = m.selections
+        val primary = m.selection
+        if (primary.isEmpty) {
+            val word = m.wordAt(primary.head)
+            if (word.isEmpty) return
+            m.setSelections(sels.map { if (it == primary) word else it }, m.primaryIndex)
+        } else {
+            val needle = m.textRange(primary.start, primary.end)
+            val text = m.text()
+            var from = primary.end
+            var found = -1
+            repeat(2) {
+                if (found >= 0) return@repeat
+                var i = text.indexOf(needle, from)
+                while (i >= 0 && mergesWithACursor(sels, i, i + needle.length)) i = text.indexOf(needle, i + 1)
+                found = i
+                from = 0
+            }
+            if (found < 0) return
+            m.setSelections(sels + Sel(found, found + needle.length), sels.size)
+        }
+        afterSelectionChange(fromIme = false)
+    }
+
+    /**
+     * True when selecting [start]..[end] would overlap one of [sels] (sorted, disjoint) or swallow a caret, so the
+     * two would become one. Selections that only touch it stay apart.
+     */
+    private fun mergesWithACursor(sels: List<Sel>, start: Int, end: Int): Boolean {
+        // The first selection that reaches [start]; thousands of cursors, so no scan from the top.
+        var i = sels.binarySearch { if (it.end < start) -1 else 1 }.let { -it - 1 }
+        while (i < sels.size && sels[i].start <= end) {
+            val s = sels[i++]
+            if (s.isEmpty || s.start < end && s.end > start) return true
+        }
+        return false
+    }
+
+    /** Ctrl+Shift+L (`editor.action.selectHighlights`): select every occurrence of the selection (or word). */
+    override fun selectAllOccurrences() {
+        val m = beginCursorCommand() ?: return
+        val primary = m.selection.let { if (it.isEmpty) m.wordAt(it.head) else it }
+        if (primary.isEmpty) return
+        val needle = m.textRange(primary.start, primary.end)
+        val text = m.text()
+        val found = mutableListOf<Sel>()
+        var i = text.indexOf(needle)
+        while (i >= 0 && found.size < MAX_CURSORS) {
+            found += Sel(i, i + needle.length)
+            i = text.indexOf(needle, i + needle.length)
+        }
+        m.setSelections(found, found.indexOfFirst { it.start == primary.start }.coerceAtLeast(0))
+        afterSelectionChange(fromIme = false)
+    }
+
+    /** Ctrl+Alt+Up/Down (`editor.action.insertCursorAbove/Below`): a new cursor on the line above/below. */
+    override fun insertCursor(above: Boolean) {
+        val m = beginCursorCommand() ?: return
+        val sels = m.selections
+        val edge = if (above) sels.first() else sels.last()
+        // The selection's outer end: from the caret inside a multi-line selection the new cursor would land in it.
+        val from = if (above) edge.start else edge.end
+        val line = m.lineOfOffset(from)
+        val target = if (above) line - 1 else line + 1
+        if (target !in 0 until m.lineCount) return
+        val col = from - m.lineStart(line)
+        val offset = m.offsetAt(target, col)
+        m.setSelections(sels + Sel.caret(offset), sels.size)
+        afterSelectionChange(fromIme = false)
+    }
 
     override fun undo() {
         claimSelection()
@@ -2029,6 +2183,13 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         val m = liveModel ?: return
         endSnippet()
         hideSelectionControls()
+        // Esc first drops the extra cursors (VS Code), then collapses the selection.
+        if (m.selections.size > 1) {
+            clearComposing()
+            m.selection = m.selection
+            afterSelectionChange(fromIme = false)
+            return
+        }
         if (m.selection.isEmpty) return
         m.selection = Sel.caret(m.selection.head)
         afterSelectionChange(fromIme = false)
@@ -2268,40 +2429,55 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     // ----- shared documents (split editor) -------------------------------------------------
-    // Two views can show one document (View: Split Editor). The document holds a
-    // single selection, so it belongs to the view that last acted on it; the
-    // other view remembers and draws its own, and takes the document's back when
-    // it is touched, focused or used.
+    // Two views can show one document (View: Split Editor). The document holds one
+    // set of cursors, so it belongs to the view that last acted on it; the other
+    // view remembers and draws its own, and takes the document's back when it is
+    // touched, focused or used.
 
-    /** This view's selection while another view owns the document's. */
-    private var ownSelection: Sel? = null
+    /** This view's cursors while another view owns the document's. */
+    private var ownCursors: Cursors? = null
 
     private fun clamp(sel: Sel, m: EditorModel) = Sel(sel.anchor.coerceIn(0, m.length), sel.head.coerceIn(0, m.length))
 
-    private fun displayedSelection(m: EditorModel): Sel {
+    /** [ownCursors] if they are what this view shows now, else null (the document's are this view's). */
+    private fun rememberedCursors(m: EditorModel): Cursors? {
         val owner = selectionOwners[m]?.get()
-        val mine = ownSelection
-        return if (owner == null || owner === this || mine == null) m.selection else clamp(mine, m)
+        return if (owner == null || owner === this) null else ownCursors
     }
 
-    /** Makes this view's selection the document's (before any action from this view). */
+    private fun displayedSelection(m: EditorModel): Sel =
+        rememberedCursors(m)?.let { clamp(it.main, m) } ?: m.selection
+
+    private fun displayedCursors(m: EditorModel): Cursors =
+        rememberedCursors(m)?.let { c -> Cursors(c.all.map { clamp(it, m) }, c.primary) } ?: m.cursors()
+
+    /** Gives the document back the cursors [view] remembered. */
+    private fun restoreCursors(m: EditorModel, view: CodeEditorView) {
+        val mine = view.ownCursors ?: return
+        m.setSelections(mine.all.map { clamp(it, m) }, mine.primary)
+    }
+
+    /** Makes this view's cursors the document's (before any action from this view). */
     internal fun claimSelection() {
         val m = liveModel ?: return
         val owner = selectionOwners[m]?.get()
         if (owner === this) return
         if (owner != null && owner.liveModel === m) {
-            owner.ownSelection = m.selection
+            owner.ownCursors = m.cursors()
             // Its handles and toolbar pointed at the selection that just moved to this view.
             owner.hideSelectionControls()
             owner.invalidate()
         }
-        ownSelection?.let { m.selection = clamp(it, m) }
-        ownSelection = null
+        restoreCursors(m, this)
+        ownCursors = null
         selectionOwners[m] = java.lang.ref.WeakReference(this)
     }
 
-    /** The selection this view shows: its own while another view owns the document's (breadcrumbs, tests). */
+    /** The primary selection this view shows: its own while another view owns the document's (breadcrumbs, tests). */
     internal fun shownSelection(): Sel? = liveModel?.let { displayedSelection(it) }
+
+    /** Every cursor this view shows (the Status Bar, tests). */
+    internal fun shownCursors(): Cursors? = liveModel?.let { displayedCursors(it) }
 
     /**
      * This view leaves [old] (a tab switch, a closed group). If it owned the document's selection, another
@@ -2314,8 +2490,8 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             selectionOwners.remove(old)
             return
         }
-        if (!old.isClosed) next.ownSelection?.let { old.selection = next.clamp(it, old) }
-        next.ownSelection = null
+        if (!old.isClosed) restoreCursors(old, next)
+        next.ownCursors = null
         selectionOwners[old] = java.lang.ref.WeakReference(next)
         next.invalidate()
     }
@@ -2336,6 +2512,8 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
                 AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD or
                 AccessibilityNodeInfo.MOVEMENT_GRANULARITY_LINE or
                 AccessibilityNodeInfo.MOVEMENT_GRANULARITY_PARAGRAPH
+        /** Select All Occurrences stops here (VS Code warns past 10k too). */
+        private const val MAX_CURSORS = 10_000
         /** Android hides an idle insertion (caret) handle after a few seconds. */
         private const val CARET_HANDLE_MS = 4000L
         private const val SQRT2 = 1.4142135f

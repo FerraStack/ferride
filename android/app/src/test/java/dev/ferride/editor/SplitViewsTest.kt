@@ -143,6 +143,34 @@ class SplitViewsTest {
     }
 
     @Test
+    fun eachViewKeepsItsOwnCursorsAndTypesAtThemOnly() {
+        left.select(lineTwo, lineTwo)
+        left.insertCursor(above = false)
+        tap(right, lineSix)
+        assertEquals("the right view has one caret of its own", listOf(Sel.caret(lineSix)), model.selections)
+        assertEquals(2, left.shownCursors()!!.all.size)
+        right.insertCursor(above = false)
+        right.insertCursor(above = false)
+        assertEquals(3, right.shownCursors()!!.all.size)
+        // The keyboard attached to the left view types at the left view's two cursors.
+        assertTrue(left.onCreateInputConnection(EditorInfo()).commitText("X", 1))
+        assertEquals(listOf(2, 3), model.text().lines().withIndex().filter { 'X' in it.value }.map { it.index + 1 })
+        assertEquals(2, left.shownCursors()!!.all.size)
+        assertEquals(3, right.shownCursors()!!.all.size)
+    }
+
+    @Test
+    fun theViewThatLeavesHandsAllTheOtherViewsCursorsBack() {
+        left.select(lineTwo, lineTwo)
+        left.insertCursor(above = false)
+        val mine = model.selections
+        tap(right, lineSix)
+        right.setModel(null)
+        assertEquals(mine, model.selections)
+        assertEquals(mine, left.shownCursors()!!.all)
+    }
+
+    @Test
     fun aNonOwnerLeavingKeepsTheOwnersSelection() {
         left.select(lineTwo, lineTwo)
         tap(right, lineSix)

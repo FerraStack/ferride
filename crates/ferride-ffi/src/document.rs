@@ -371,6 +371,39 @@ impl Document {
         Ok(out)
     }
 
+    /// Deletes around every selection, keeping the selected text. `reach` gives
+    /// how far (char indices) a cursor wants to delete before and after it.
+    fn delete_around(
+        &self,
+        reach: impl Fn(&Buffer, Selection) -> (usize, usize),
+    ) -> Result<EditOutcome, FerrideError> {
+        let mut inner = self.lock();
+        let before = inner.buffer.version() as i64;
+        let b = &inner.buffer;
+        let ranges = b.selections().ranges();
+        let mut edits = Vec::new();
+        let mut prev_end = 0;
+        for (i, s) in ranges.iter().enumerate() {
+            let (a, z) = reach(b, *s);
+            // Never back into what the cursor before it keeps or deletes.
+            let from = b.widen_crlf(a..s.start()).start.max(prev_end);
+            let left = from.min(s.start())..s.start();
+            // Never into the next cursor's selected text.
+            let next = ranges.get(i + 1).map_or(b.len_chars(), |n| n.start());
+            let to = b.widen_crlf(s.end()..z.max(s.end())).end.min(next);
+            let right = s.end()..to.max(s.end());
+            prev_end = right.end;
+            edits.push(Edit::delete(left));
+            edits.push(Edit::delete(right));
+        }
+        let edits = inner
+            .buffer
+            .apply(edits, EditKind::Typing)
+            .map_err(|e| FerrideError::InvalidArgument { msg: e.to_string() })?;
+        inner.after_edit(&edits, &self.state);
+        Ok(inner.outcome(before))
+    }
+
     /// Locks the document. If a previous call panicked while holding the lock
     /// (say, inside a grammar during `Syntax::update`), the syntax tree may be
     /// half-updated: drop it and reparse from the rope, which is always
@@ -405,6 +438,12 @@ impl Document {
     #[cfg(test)]
     pub(crate) fn set_edit_budget_for_test(&self, budget: Duration) {
         self.lock().edit_budget = budget;
+    }
+
+    /// Pins the clock that groups typing into undo steps (tests).
+    #[cfg(test)]
+    pub(crate) fn set_clock_for_test(&self, now: Option<std::time::Instant>) {
+        self.lock().buffer.set_clock(now);
     }
 }
 
@@ -681,6 +720,97 @@ impl Document {
         inner.buffer.set_selection_after_edit(sel);
     }
 
+    /// Replaces all selections (multi-cursor); `primary` indexes into
+    /// `ranges` (the one the IME and scrolling follow). Overlapping ranges merge.
+    pub fn set_selections(&self, ranges: Vec<SelectionRange>, primary: i32) {
+        let mut inner = self.lock();
+        let sels: Vec<Selection> = ranges
+            .iter()
+            .map(|r| Selection::new(inner.snap(r.anchor), inner.snap(r.head)))
+            .collect();
+        if let Some(sels) = Selections::new(sels, ix(primary)) {
+            inner.buffer.set_selections(sels);
+        }
+    }
+
+    /// Index of the primary selection in [`selections`](Self::selections).
+    pub fn primary_selection_index(&self) -> i32 {
+        self.lock().buffer.selections().primary_index() as i32
+    }
+
+    /// Multi-cursor typing from the IME: at every selection, replaces the
+    /// selection plus `before` UTF-16 units before it and `after` after it
+    /// with `text` (composition updates replace what was composed so far).
+    /// Every cursor ends up after its own copy of `text`.
+    pub fn replace_around_selections(
+        &self,
+        before: i32,
+        after: i32,
+        text: String,
+        typing: bool,
+    ) -> Result<EditOutcome, FerrideError> {
+        let mut inner = self.lock();
+        let before_version = inner.buffer.version() as i64;
+        let b = &inner.buffer;
+        let text = b.normalize_eol(&text);
+        let ranges = b.selections().ranges();
+        let mut edits = Vec::new();
+        let mut prev_end = 0;
+        for (i, s) in ranges.iter().enumerate() {
+            let a = b.utf16_to_char(b.char_to_utf16(s.start()).saturating_sub(ix(before)));
+            let z = b.utf16_to_char(b.char_to_utf16(s.end()).saturating_add(ix(after)));
+            let range = b.widen_crlf(a..z.max(a));
+            // Cursors close together: a range never reaches back into the one
+            // before it, nor into the next cursor's selection.
+            let next = ranges.get(i + 1).map_or(b.len_chars(), |n| n.start());
+            let start = range.start.max(prev_end);
+            let end = range.end.min(next).max(s.end());
+            prev_end = end;
+            edits.push(Edit::new(start..end, text.clone()));
+        }
+        let kind = if typing { EditKind::Typing } else { EditKind::Other };
+        let edits = inner
+            .buffer
+            .apply_per_selection(edits, kind)
+            .map_err(|e| FerrideError::InvalidArgument { msg: e.to_string() })?;
+        inner.after_edit(&edits, &self.state);
+        Ok(inner.outcome(before_version))
+    }
+
+    /// The keyboard's `deleteSurroundingText` with several cursors: `before`
+    /// UTF-16 units before every selection and `after` units after it go; the
+    /// selected text itself stays selected.
+    pub fn delete_around_selections(&self, before: i32, after: i32) -> Result<EditOutcome, FerrideError> {
+        self.delete_around(|b, s| {
+            (
+                b.utf16_to_char(b.char_to_utf16(s.start()).saturating_sub(ix(before))),
+                b.utf16_to_char(b.char_to_utf16(s.end()).saturating_add(ix(after))),
+            )
+        })
+    }
+
+    /// Like [`delete_around_selections`](Self::delete_around_selections), for
+    /// the keyboard's `deleteSurroundingTextInCodePoints`: `before` and `after`
+    /// count code points, measured at each cursor's own text.
+    pub fn delete_code_points_around_selections(
+        &self,
+        before: i32,
+        after: i32,
+    ) -> Result<EditOutcome, FerrideError> {
+        self.delete_around(|b, s| {
+            (
+                s.start().saturating_sub(ix(before)),
+                s.end().saturating_add(ix(after)).min(b.len_chars()),
+            )
+        })
+    }
+
+    /// `text` with its line breaks in the document's line ending: what an edit
+    /// would really insert.
+    pub fn normalize_eol(&self, text: String) -> String {
+        self.lock().buffer.normalize_eol(&text)
+    }
+
     /// Adds a cursor/selection (multi-cursor) and makes it primary.
     pub fn add_selection(&self, anchor: i32, head: i32) {
         let mut inner = self.lock();
@@ -754,7 +884,10 @@ impl Document {
                 )
             })
             .collect();
-        let edits = inner.buffer.apply(edits, EditKind::Other).unwrap_or_default();
+        let edits = inner
+            .buffer
+            .apply_per_selection(edits, EditKind::Other)
+            .unwrap_or_default();
         inner.after_edit(&edits, &self.state);
         inner.outcome(before)
     }

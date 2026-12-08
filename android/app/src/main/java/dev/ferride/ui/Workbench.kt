@@ -167,7 +167,7 @@ fun FerrideWorkbench(
                             }
                         }
                         if (showSymbols) SymbolsRow(state)
-                        StatusBar(state, compact = widthClass == WidthClass.Compact)
+                        StatusBar(state, compact = widthClass == WidthClass.Compact, wide = widthClass == WidthClass.Expanded)
                         if (widthClass == WidthClass.Compact && !keyboardUp) ActivityBar(state, vertical = false)
                     }
 
