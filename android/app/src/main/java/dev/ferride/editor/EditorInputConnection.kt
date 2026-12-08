@@ -193,8 +193,14 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
         val m = view.liveModel ?: return false
         view.claimSelection()
         if (m.selections.size > 1) {
-            // Backspace from the keyboard deletes at every cursor.
-            m.deleteAroundSelections(beforeLength.coerceAtLeast(0), afterLength.coerceAtLeast(0))
+            // Backspace from the keyboard deletes at every cursor. The keyboard counts the UTF-16 units of the
+            // primary cursor's text, and another cursor may have an emoji where that one has letters: count the
+            // code points there, then delete as many at every cursor.
+            val primary = m.selection
+            m.deleteCodePointsAroundSelections(
+                codePointsBefore(m, primary.start, beforeLength.coerceAtLeast(0)),
+                codePointsAfter(m, primary.end, afterLength.coerceAtLeast(0)),
+            )
             view.clearComposing()
             view.afterEdit(fromIme = true)
             return true
@@ -206,6 +212,24 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
         view.clearComposing()
         view.afterEdit(fromIme = true)
         return true
+    }
+
+    /**
+     * Code points in the [units] before [at], as the core would delete them: a pair cut in half goes whole.
+     * Units past the start of the document count one each, since another cursor may have text there.
+     */
+    private fun codePointsBefore(m: EditorModel, at: Int, units: Int): Int {
+        val there = minOf(units, at)
+        val text = m.textRange(at - there, at)
+        return text.codePointCount(0, text.length) + (units - there)
+    }
+
+    /** Like [codePointsBefore], after [at]: here a pair cut in half stays. */
+    private fun codePointsAfter(m: EditorModel, at: Int, units: Int): Int {
+        val there = minOf(units, m.length - at)
+        val text = m.textRange(at, at + there)
+        val whole = if (text.isNotEmpty() && text.last().isHighSurrogate()) text.length - 1 else text.length
+        return text.codePointCount(0, whole) + (units - there)
     }
 
     override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {

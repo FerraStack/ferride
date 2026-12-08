@@ -152,14 +152,28 @@ fn try_merge(last: &mut Transaction, next: &Transaction, paused: bool) -> bool {
     // keeps that sum running (thousands of cursors type through here).
     let mut merged = last.changes.clone();
     let mut offset: isize = 0;
+    // Where the text inserted by the change to the left ends, as `next` sees it.
+    let mut left_end = 0;
     for (i, change) in merged.iter_mut().enumerate().rev() {
-        change.start = (change.start as isize + offset) as usize;
-        if !merge_change(change, &next.changes[i], paused) {
+        let before = &last.changes[i];
+        let n = &next.changes[i];
+        let start = (change.start as isize + offset) as usize;
+        let after = offset + before.inserted_len() as isize - before.removed_len() as isize;
+        // A change reaching into what a neighbour inserted can't be folded in: the step's changes
+        // would overlap and their starts go below zero. The editor's cursors never do that, but a
+        // direct caller of `Buffer::apply` can.
+        let into_right =
+            i > 0 && (n.start + n.removed_len()) as isize > last.changes[i - 1].start as isize + after;
+        if n.start < left_end || into_right {
+            return false;
+        }
+        change.start = start;
+        if !merge_change(change, n, paused) {
             return false;
         }
         change.start = (change.start as isize - offset) as usize;
-        let before = &last.changes[i];
-        offset += before.inserted_len() as isize - before.removed_len() as isize;
+        left_end = start + before.inserted_len();
+        offset = after;
     }
     last.changes = merged;
     true

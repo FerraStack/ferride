@@ -654,3 +654,51 @@ fn multi_cursor_backspace_run_is_one_step() {
     b.redo().unwrap();
     assert_eq!(b.text(), "a\nx\n1");
 }
+
+/// Typing batches the editor never produces but a direct caller of the crate can: one reaches into
+/// what the batch before typed at the neighbouring cursor. Such a pair cannot be folded into one
+/// change per cursor, so every batch must stay an undo step of its own.
+fn every_batch_is_its_own_step(text: &str, batches: Vec<Vec<Edit>>) {
+    let mut b = Buffer::new(text);
+    b.set_clock(Some(std::time::Instant::now()));
+    let mut states = vec![b.text()];
+    for batch in batches {
+        b.apply(batch, EditKind::Typing).unwrap();
+        states.push(b.text());
+    }
+    for expected in states.iter().rev().skip(1) {
+        b.undo().unwrap();
+        assert_eq!(&b.text(), expected);
+    }
+    assert!(b.undo().is_none());
+    for expected in states.iter().skip(1) {
+        b.redo().unwrap();
+        assert_eq!(&b.text(), expected);
+    }
+}
+
+#[test]
+fn a_backspace_into_the_neighbours_typing_does_not_underflow_the_undo_step() {
+    // "XXXX" typed left of a deletion; the right cursor then deletes back into it.
+    every_batch_is_its_own_step(
+        "ab",
+        vec![
+            vec![Edit::new(0..0, "XXXX"), Edit::delete(1..2)],
+            vec![Edit::delete(1..2), Edit::delete(3..5)],
+        ],
+    );
+}
+
+#[test]
+fn a_forward_delete_into_the_neighbours_typing_does_not_underflow_the_next_batch() {
+    // The mirror case: the left cursor deletes forward into what the right one typed. Folded
+    // together, the next batch would shift the right change to before the start of the text.
+    every_batch_is_its_own_step(
+        "abc",
+        vec![
+            vec![Edit::delete(0..1), Edit::new(2..2, "XY")],
+            vec![Edit::delete(0..2), Edit::delete(2..3)],
+            vec![Edit::new(0..0, "p"), Edit::new(1..1, "q")],
+        ],
+    );
+}

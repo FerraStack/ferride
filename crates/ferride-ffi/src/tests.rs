@@ -1415,3 +1415,56 @@ fn line_breaks_are_reported_in_the_documents_ending() {
     let lf = Document::new("a\nb".into(), None);
     assert_eq!(lf.normalize_eol("x\r\ny".into()), "x\ny");
 }
+
+#[test]
+fn insert_each_gives_every_selection_its_own_text_as_one_step() {
+    let doc = with_selections("aa bb\r\ncc", &[(0, 2), (3, 5), (9, 9)]);
+    doc.insert_each(vec!["1".into(), "".into(), "x\ny".into()])
+        .unwrap();
+    assert_eq!(doc.text(), "1 \r\nccx\r\ny");
+    assert_eq!(selections_of(&doc), vec![(1, 1), (2, 2), (10, 10)]);
+    doc.undo();
+    assert_eq!(doc.text(), "aa bb\r\ncc");
+    assert_eq!(selections_of(&doc), vec![(0, 2), (3, 5), (9, 9)]);
+    assert!(!doc.can_undo(), "one step");
+}
+
+#[test]
+fn insert_each_with_another_number_of_texts_is_refused_and_changes_nothing() {
+    for texts in [vec![], vec!["1"], vec!["1", "2", "3"]] {
+        let doc = with_selections("ab", &[(0, 0), (2, 2)]);
+        let texts = texts.into_iter().map(String::from).collect();
+        assert!(matches!(
+            doc.insert_each(texts),
+            Err(FerrideError::InvalidArgument { .. })
+        ));
+        assert_eq!(doc.text(), "ab");
+        assert_eq!(selections_of(&doc), vec![(0, 0), (2, 2)]);
+        assert!(!doc.can_undo());
+    }
+}
+
+#[test]
+fn delete_ranges_merges_overlaps_and_keeps_the_cursors_for_undo() {
+    let doc = with_selections("ab\r\ncd\r\nef", &[(1, 1), (5, 5), (10, 10)]);
+    let range = |anchor, head| SelectionRange { anchor, head };
+    // Out of order, overlapping, one backwards, one ending inside a CRLF pair, one past the end.
+    doc.delete_ranges(vec![range(9, 99), range(3, 0), range(1, 4)])
+        .unwrap();
+    assert_eq!(doc.text(), "cd\r\ne");
+    assert_eq!(selections_of(&doc), vec![(0, 0), (1, 1), (5, 5)]);
+    doc.undo();
+    assert_eq!(doc.text(), "ab\r\ncd\r\nef");
+    assert_eq!(selections_of(&doc), vec![(1, 1), (5, 5), (10, 10)]);
+    assert!(!doc.can_undo(), "one step");
+}
+
+#[test]
+fn delete_ranges_with_nothing_to_delete_records_no_step() {
+    let doc = with_selections("ab", &[(1, 1)]);
+    doc.delete_ranges(vec![]).unwrap();
+    doc.delete_ranges(vec![SelectionRange { anchor: 1, head: 1 }])
+        .unwrap();
+    assert_eq!(doc.text(), "ab");
+    assert!(!doc.can_undo());
+}

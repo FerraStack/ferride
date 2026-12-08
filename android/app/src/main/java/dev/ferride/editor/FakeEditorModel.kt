@@ -58,7 +58,9 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         for (s in sels.map(::clampSel).sortedWith(compareBy({ it.start }, { it.end }))) {
             val last = merged.lastOrNull()
             if (last != null && (s.start < last.end || s.start == last.end && s.isEmpty || s == last)) {
-                merged[merged.lastIndex] = Sel(last.start, maxOf(last.end, s.end))
+                val end = maxOf(last.end, s.end)
+                // The earlier selection's direction stays.
+                merged[merged.lastIndex] = if (last.head >= last.anchor) Sel(last.start, end) else Sel(end, last.start)
             } else {
                 merged += s
             }
@@ -98,42 +100,87 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
     override fun replaceAroundSelections(before: Int, after: Int, text: String, typing: Boolean) =
         editEach { s -> Triple(s.start - before, s.end + after, text) }
 
-    override fun deleteAroundSelections(before: Int, after: Int) =
-        deleteAround({ it - before }, { it + after })
+    override fun deleteAroundSelections(before: Int, after: Int) = deleteAround(
+        { at -> startOfPair(at - minOf(before, at)) },
+        { at -> startOfPair(at + minOf(after, sb.length - at)) },
+    )
 
     override fun deleteCodePointsAroundSelections(before: Int, after: Int) = deleteAround(
         { at -> sb.offsetByCodePoints(at, -minOf(before, sb.codePointCount(0, at))) },
         { at -> sb.offsetByCodePoints(at, minOf(after, sb.codePointCount(at, sb.length))) },
     )
 
+    override fun insertEach(texts: List<String>) {
+        require(texts.size == sels.size) { "${texts.size} texts for ${sels.size} selections" }
+        val next = texts.iterator()
+        editEach { s -> Triple(s.start, s.end, next.next()) }
+    }
+
+    override fun deleteRanges(ranges: List<Sel>) = delete(
+        ranges.filterNot { it.isEmpty }
+            .map { outOfCrlf(it.start.coerceIn(0, length), -1) to outOfCrlf(it.end.coerceIn(0, length), 1) },
+    )
+
     /** The fake keeps the text it was given: no line-ending conversion. */
     override fun normalizeEol(text: String): String = text
 
+    /** An offset between the halves of a surrogate pair means the pair's start, as in the core. */
+    private fun startOfPair(at: Int): Int =
+        if (at > 0 && at < sb.length && sb[at].isLowSurrogate() && sb[at - 1].isHighSurrogate()) at - 1 else at
+
+    /** An offset inside `\r\n` moves by [step]: a deletion never splits the pair. */
+    private fun outOfCrlf(at: Int, step: Int): Int =
+        if (at > 0 && at < sb.length && sb[at - 1] == '\r' && sb[at] == '\n') at + step else at
+
+    /** The core's `delete_around`: cursors left to right, every offset in the text before the edit. */
     private fun deleteAround(from: (Int) -> Int, to: (Int) -> Int) {
         live()
-        val snapshot = Snapshot(sb.toString(), cursors())
-        val primary = primaryIndex
-        val kept = sels.toMutableList()
-        var changed = false
-        // Last to first, so the offsets of the cursors still to do stay valid.
-        for (i in sels.indices.reversed()) {
-            val s = sels[i]
+        val spans = mutableListOf<Pair<Int, Int>>()
+        var previousEnd = 0
+        sels.forEachIndexed { i, s ->
+            // Never back into what the cursor before it keeps or deletes.
+            val left = maxOf(outOfCrlf(from(s.start).coerceAtMost(s.start), -1), previousEnd).coerceAtMost(s.start)
+            // Never into the next cursor's selected text.
             val next = sels.getOrNull(i + 1)?.start ?: sb.length
-            val right = to(s.end).coerceAtMost(next).coerceAtLeast(s.end).coerceAtMost(sb.length)
-            val left = from(s.start).coerceAtLeast(sels.getOrNull(i - 1)?.end ?: 0).coerceAtMost(s.start)
-            if (right == s.end && left == s.start) continue
-            changed = true
-            sb.delete(s.end, right)
-            sb.delete(left, s.start)
-            val removed = (right - s.end) + (s.start - left)
-            kept[i] = Sel(s.anchor - (s.start - left), s.head - (s.start - left))
-            for (j in i + 1 until kept.size) kept[j] = Sel(kept[j].anchor - removed, kept[j].head - removed)
+            val reach = to(s.end)
+            val right = if (reach <= s.end) s.end else maxOf(minOf(outOfCrlf(reach, 1), next), s.end)
+            previousEnd = right
+            spans += left to s.start
+            spans += s.end to right
         }
-        if (!changed) return
+        delete(spans)
+    }
+
+    /** Deletes [spans] as one undo step; the selections move with the text. */
+    private fun delete(spans: List<Pair<Int, Int>>) {
+        live()
+        val merged = mutableListOf<Pair<Int, Int>>()
+        for (span in spans.filter { it.first < it.second }.sortedBy { it.first }) {
+            val last = merged.lastOrNull()
+            if (last != null && span.first <= last.second) {
+                merged[merged.lastIndex] = last.first to maxOf(last.second, span.second)
+            } else {
+                merged += span
+            }
+        }
+        if (merged.isEmpty()) return
+        val snapshot = Snapshot(sb.toString(), cursors())
+        fun moved(at: Int): Int {
+            var gone = 0
+            for ((start, end) in merged) {
+                if (at < start) break
+                if (at <= end) return start - gone
+                gone += end - start
+            }
+            return at - gone
+        }
+        val after = sels.map { Sel(moved(it.anchor), moved(it.head)) }
+        // Last to first, so the offsets of the spans still to go stay valid.
+        for ((start, end) in merged.asReversed()) sb.delete(start, end)
         undoStack.addLast(snapshot)
         redoStack.clear()
         version++
-        setSelections(kept, primary)
+        setSelections(after, primaryIndex)
     }
 
     override val lineCount: Int get() = live().count { it == '\n' } + 1

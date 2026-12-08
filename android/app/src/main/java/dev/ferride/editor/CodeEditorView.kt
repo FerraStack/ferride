@@ -948,18 +948,10 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             return true
         }
 
+        // An Alt+click is never half of a double tap: see [forgetLastTap].
         override fun onDoubleTap(e: MotionEvent): Boolean {
-            // Two quick Alt+clicks close together are two cursors, not a double tap on a word.
-            if (altHeld(e)) return true
             selectWordAt(e)
             showSelectionControls(toolbar = true)
-            return true
-        }
-
-        /** [onDoubleTap] gets the first tap's event; the second one, which gets no single tap, ends here. */
-        override fun onDoubleTapEvent(e: MotionEvent): Boolean {
-            if (e.actionMasked != MotionEvent.ACTION_UP || !altHeld(e)) return false
-            addCursorAt(e)
             return true
         }
 
@@ -997,6 +989,16 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     })
 
     private fun altHeld(e: MotionEvent) = e.metaState and KeyEvent.META_ALT_ON != 0
+
+    /** Alt was held during the gesture in progress, or the last one. */
+    private var altGesture = false
+
+    /** Cancels what the gesture detector remembers, so that the press [down] cannot complete a double tap. */
+    private fun forgetLastTap(down: MotionEvent) {
+        val cancel = MotionEvent.obtain(down).apply { action = MotionEvent.ACTION_CANCEL }
+        gestures.onTouchEvent(cancel)
+        cancel.recycle()
+    }
 
     /** Alt+click (mouse/keyboard): adds a cursor, like VS Code. In the other group it moves there first. */
     private fun addCursorAt(e: MotionEvent) {
@@ -1047,8 +1049,13 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         if (onStickyTouch(event)) return true
         if (onMinimapTouch(event)) return true
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            // An Alt+click adds a cursor; it pairs with no click before or after it into a double tap.
+            val alt = altHeld(event)
+            if (alt || altGesture) forgetLastTap(event)
+            altGesture = alt
             // No claim here: a drag that only scrolls must not take the document's selection from the other view.
-            val handle = handleAt(event.x, event.y)
+            // An Alt+click is no handle grab either: the click before it leaves the caret handle right below.
+            val handle = if (alt) null else handleAt(event.x, event.y)
             if (handle != null && liveModel != null) {
                 startHandleDrag(handle, event)
                 return true
@@ -1058,6 +1065,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             onHandleDrag(event)
             return true
         }
+        if (altHeld(event)) altGesture = true // Alt pressed after the button went down
         val handled = gestures.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> if (longPressWord != null) {
@@ -2219,38 +2227,83 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     override fun copy() {
         claimSelection()
         val m = liveModel ?: return
-        val s = m.selection
-        // Like VS Code: copying with no selection copies the whole line.
-        val text = if (s.isEmpty) {
-            val line = m.lineOfOffset(s.head)
-            m.textRange(m.lineStart(line), m.lineEnd(line)) + "\n"
-        } else {
-            m.textRange(s.start, s.end)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("code", clipboardText(m)))
+    }
+
+    /** A piece of the clipboard: the [text] Copy takes and the [removed] range Cut deletes for it. */
+    private class Taken(val text: Sel, val removed: Sel)
+
+    /**
+     * The one rule for Copy and Cut, VS Code's: the selections in document order, and a cursor without one adds
+     * nothing. Only when no cursor has a selection, each cursor takes its whole line (once, however many share it).
+     */
+    private fun taken(m: EditorModel): List<Taken> {
+        val selected = m.selections.filterNot { it.isEmpty }
+        if (selected.isNotEmpty()) return selected.map { Taken(it, it) }
+        return m.selections.map { m.lineOfOffset(it.head) }.distinct().map { line ->
+            val start = m.lineStart(line)
+            val end = m.lineEnd(line)
+            val next = if (line + 1 < m.lineCount) m.lineStart(line + 1) else end
+            Taken(Sel(start, end), Sel(start, next))
         }
-        clipboard?.setPrimaryClip(ClipData.newPlainText("code", text))
+    }
+
+    /** The pieces of [taken], joined with line breaks; whole lines also end with one. */
+    private fun clipboardText(m: EditorModel): String {
+        // One cursor behaves as before: its line ends with "\n" whatever the file uses.
+        val eol = if (m.selections.size == 1) "\n" else m.normalizeEol("\n")
+        val text = taken(m).joinToString(eol) { m.textRange(it.text.start, it.text.end) }
+        return if (m.selections.all { it.isEmpty }) text + eol else text
     }
 
     override fun cut() {
         claimSelection()
         val m = liveModel ?: return
-        val s = m.selection
         copy()
-        if (s.isEmpty) {
-            val line = m.lineOfOffset(s.head)
-            val end = if (line + 1 < m.lineCount) m.lineStart(line + 1) else m.lineEnd(line)
-            m.replace(m.lineStart(line), end, "", false)
+        // A cursor that put nothing on the clipboard goes, so that a paste right after the cut restores the text.
+        val sels = m.selections
+        val selected = sels.filterNot { it.isEmpty }
+        if (selected.isNotEmpty() && selected.size < sels.size) {
+            m.setSelections(selected, selected.indexOf(sels[m.primaryIndex]).coerceAtLeast(0))
+        }
+        val ranges = taken(m).map { it.removed }
+        if (m.selections.size == 1) {
+            m.replace(ranges.single().start, ranges.single().end, "", false)
         } else {
-            m.replace(s.start, s.end, "", false)
+            m.deleteRanges(ranges)
         }
         afterExternalEdit()
     }
 
     override fun paste() {
         claimSelection()
+        val m = liveModel ?: return
         val clip = clipboard?.primaryClip ?: return
         if (clip.itemCount == 0) return
         val text = clip.getItemAt(0).coerceToText(context).toString()
-        if (text.isNotEmpty()) insertText(text)
+        if (text.isEmpty()) return
+        val spread = linesForCursors(text, m.selections.size)
+        if (spread == null) {
+            insertText(text)
+            return
+        }
+        clearComposing()
+        m.insertEach(spread)
+        afterExternalEdit()
+    }
+
+    /**
+     * With several cursors and exactly one line of [text] for each, those lines; otherwise null (the whole text
+     * goes at every cursor). A final line break ends the last line and is not another one.
+     */
+    private fun linesForCursors(text: String, cursors: Int): List<String>? {
+        if (cursors < 2) return null
+        val body = when {
+            text.endsWith("\r\n") -> text.dropLast(2)
+            text.endsWith("\n") || text.endsWith("\r") -> text.dropLast(1)
+            else -> text
+        }
+        return body.split("\r\n", "\n", "\r").takeIf { it.size == cursors }
     }
 
     // ----- sticky scroll (editor.stickyScroll; logic in StickyScroll) --------------------
