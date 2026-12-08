@@ -250,7 +250,8 @@ private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: 
                 highlighted(item, dim),
                 color = ink,
                 fontSize = 13.sp,
-                maxLines = 1,
+                // Beside a long keybinding a phone has no room for a long command name on one line.
+                maxLines = if (item.keybinding != null) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )

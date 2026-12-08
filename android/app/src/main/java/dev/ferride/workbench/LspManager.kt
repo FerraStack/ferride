@@ -403,7 +403,11 @@ class LspManager(
 
     fun onEditorChanged(tab: EditorTab, contentChanged: Boolean) {
         val model = tab.model?.takeIf { !it.isClosed }
+        // A suggestion is inserted at one place: with several cursors none is offered, so that Enter and Tab
+        // act at every cursor.
+        val severalCursors = model != null && model.selections.size > 1
         if (!contentChanged) {
+            if (severalCursors) dismissCompletion()
             hoverPopup?.let { if (it.path == tab.path && model?.selection?.head != it.offset) dismissHover() }
             completionPopup?.let { popup ->
                 if (popup.path == tab.path && model != null) {
@@ -439,6 +443,10 @@ class LspManager(
         val caret = model.selection.head
         val grew = model.length > (lastLengths[tab.path] ?: model.length)
         lastLengths[tab.path] = model.length
+        if (severalCursors) {
+            dismissCompletion()
+            return
+        }
         val popup = completionPopup
         if (popup != null && popup.path == tab.path) {
             if (caret < popup.anchorOffset || popup.isChoice) {
@@ -575,6 +583,7 @@ class LspManager(
         val active = tab ?: return
         if (active.kind != TabKind.File) return
         val model = active.model?.takeIf { !it.isClosed } ?: return
+        if (model.selections.size > 1) return
         val snippets = state.snippetsFor(active)
         val doc = if (canRun() && isEligibleTab(active)) ensureTracked(active, model) else null
         val slot = doc?.let { slots[it.serverKey] }

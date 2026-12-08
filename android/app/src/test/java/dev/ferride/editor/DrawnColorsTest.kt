@@ -59,6 +59,18 @@ class DrawnColorsTest {
     }
 
     @Test
+    fun everyCursorsSelectionIsDrawnReadableNotJustThePrimarys() {
+        val function = 0xFF7A5C1E.toInt()
+        val fill = 0xFFADD6FF.toInt()
+        val drawn = view(function, fill).drawnColors(line, listOf(Sel(0, 2), Sel.caret(3), Sel(4, 6)))
+        for (i in listOf(0, 1, 4, 5)) {
+            assertTrue("column $i: ${Contrast.ratio(drawn[i], fill)}", Contrast.ratio(drawn[i], fill) >= Contrast.MIN_TEXT)
+        }
+        assertEquals(function, drawn[2])
+        assertEquals(function, drawn[3])
+    }
+
+    @Test
     fun withoutASelectionNothingIsAdjusted() {
         val function = 0xFF7A5C1E.toInt()
         val drawn = view(function, 0xFFADD6FF.toInt()).drawnColors(line, Sel.caret(2))

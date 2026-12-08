@@ -122,6 +122,32 @@ class SnippetCompletionTest {
     }
 
     @Test
+    fun severalCursorsOfferNoSuggestionsSoEnterReachesEveryCursor() {
+        val s = state(text = "f\nf")
+        val tab = s.activeTab!!
+        val m = tab.model!!
+        m.setSelections(listOf(Sel.caret(1), Sel.caret(3)), 1)
+        m.insert("n", true)
+        s.onEditorChanged(tab, true)
+        assertEquals("fn\nfn", m.text())
+        assertNull(s.lsp.completionPopup)
+        s.lsp.triggerCompletion()
+        assertNull("not on request either: a row would go in at one cursor", s.lsp.completionPopup)
+    }
+
+    @Test
+    fun aSecondCursorClosesAnOpenPopup() {
+        val s = state()
+        type(s, "x\nfn")
+        assertNotNull(s.lsp.completionPopup)
+        val tab = s.activeTab!!
+        val m = tab.model!!
+        m.setSelections(listOf(Sel.caret(0), Sel.caret(m.length)), 1)
+        s.onEditorChanged(tab, false)
+        assertNull(s.lsp.completionPopup)
+    }
+
+    @Test
     fun deletingDoesNotOpenThePopup() {
         val s = state(text = "fnx")
         val tab = s.activeTab!!

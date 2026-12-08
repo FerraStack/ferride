@@ -587,6 +587,82 @@ class SplitFocusTest {
         compose.onNodeWithText("Ln 4, Col 5").assertExists()
     }
 
+    /** The activity's key path with a hardware keyboard. */
+    private fun chord(code: Int, meta: Int) {
+        assertTrue(state.dispatchKey(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, code, 0, meta)))
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun multiCursorKeysAndTypingStayInTheFocusedGroup() {
+        boot()
+        state.splitEditor()
+        state.openFile("$root/web/app.ts", preview = false) // group 1: app.ts, group 0: README.md
+        compose.waitForIdle()
+        editorOf(1).requestFocus()
+        compose.waitForIdle()
+        val readme = textOf("README.md")
+        val app = textOf("app.ts")
+
+        chord(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.META_CTRL_ON or KeyEvent.META_ALT_ON)
+        assertEquals(2, editorOf(1).shownCursors()!!.all.size)
+        assertEquals(1, editorOf(0).shownCursors()!!.all.size)
+        compose.onNodeWithText("Ln 2, Col 1 (2 selections)").assertExists()
+        type("Z")
+        val typed = app.split('\n').mapIndexed { i, line -> if (i < 2) "Z$line" else line }.joinToString("\n")
+        assertEquals(typed, textOf("app.ts"))
+        assertEquals("the other group's file is untouched", readme, textOf("README.md"))
+
+        execute(CommandIds.FOCUS_FIRST_GROUP)
+        compose.onNodeWithText("Ln 1, Col 1").assertExists()
+        execute(CommandIds.FOCUS_SECOND_GROUP)
+        compose.onNodeWithText("Ln 2, Col 2 (2 selections)").assertExists()
+    }
+
+    @Test
+    fun oneFileInBothGroupsHasCursorsPerEditorAndTheStatusBarFollows() {
+        boot()
+        state.splitEditor() // README.md in both groups
+        compose.waitForIdle()
+        val readme = state.activeModel!!
+        editorOf(0).select(readme.offsetAt(2, 0), readme.offsetAt(2, 0))
+        editorOf(0).insertCursor(above = false)
+        editorOf(1).select(readme.offsetAt(3, 4), readme.offsetAt(3, 4))
+        compose.waitForIdle()
+        compose.onNodeWithText("Ln 4, Col 5").assertExists()
+        execute(CommandIds.FOCUS_FIRST_GROUP)
+        compose.onNodeWithText("Ln 4, Col 1 (2 selections)").assertExists()
+        assertEquals(2, readme.selections.size)
+        execute(CommandIds.FOCUS_SECOND_GROUP)
+        compose.onNodeWithText("Ln 4, Col 5").assertExists()
+        assertEquals(1, readme.selections.size)
+        assertEquals("the first group remembers its two", 2, editorOf(0).shownCursors()!!.all.size)
+    }
+
+    @Test
+    fun altClickInTheOtherGroupsEditorMovesThereAndAddsACursor() {
+        boot()
+        state.splitEditor()
+        state.openFile("$root/web/app.ts", preview = false)
+        compose.waitForIdle()
+        editorOf(1).requestFocus()
+        compose.waitForIdle()
+        val view = editorOf(0)
+        val point = view.pointOf(view.model!!.offsetAt(2, 0))
+        val time = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(time, time + action * 10, action, point.x, point.y, KeyEvent.META_ALT_ON)
+            view.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        compose.waitForIdle()
+        assertEquals(0, state.activeGroupIndex)
+        assertTrue(focusState(), view.hasFocus())
+        assertFalse(focusState(), editorOf(1).hasFocus())
+        assertEquals(2, view.shownCursors()!!.all.size)
+        assertEquals(1, editorOf(1).shownCursors()!!.all.size)
+    }
+
     @Test
     fun theSettingsPagesJsonButtonOpensTheJsonInItsOwnGroup() {
         boot()

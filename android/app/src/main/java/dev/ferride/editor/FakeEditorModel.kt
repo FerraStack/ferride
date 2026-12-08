@@ -26,8 +26,9 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
     override fun close() {
         isClosed = true
     }
-    private val undoStack = ArrayDeque<Pair<String, Sel>>()
-    private val redoStack = ArrayDeque<Pair<String, Sel>>()
+    private class Snapshot(val text: String, val cursors: Cursors)
+    private val undoStack = ArrayDeque<Snapshot>()
+    private val redoStack = ArrayDeque<Snapshot>()
     private var savedVersion = 0L
 
     override var language: String? = languageFor(fileName)
@@ -35,10 +36,105 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
     override fun detectLanguage(): String? = languageFor(fileName).also { language = it }
     override var version: Long = 0
         private set
-    override var selection: Sel = Sel.caret(0)
+    private var sels: List<Sel> = listOf(Sel.caret(0))
+    override var primaryIndex: Int = 0
+        private set
+
+    private fun clampSel(s: Sel) = Sel(s.anchor.coerceIn(0, length), s.head.coerceIn(0, length))
+
+    override var selection: Sel
+        get() = sels[primaryIndex]
         set(value) {
-            field = Sel(value.anchor.coerceIn(0, length), value.head.coerceIn(0, length))
+            sels = listOf(clampSel(value))
+            primaryIndex = 0
         }
+    override val selections: List<Sel> get() = sels
+
+    override fun setSelections(sels: List<Sel>, primary: Int) {
+        if (sels.isEmpty()) return
+        val primarySel = clampSel(sels[primary.coerceIn(0, sels.lastIndex)])
+        // Sort and merge overlapping ranges, like the core.
+        val merged = mutableListOf<Sel>()
+        for (s in sels.map(::clampSel).sortedWith(compareBy({ it.start }, { it.end }))) {
+            val last = merged.lastOrNull()
+            if (last != null && (s.start < last.end || s.start == last.end && s.isEmpty || s == last)) {
+                merged[merged.lastIndex] = Sel(last.start, maxOf(last.end, s.end))
+            } else {
+                merged += s
+            }
+        }
+        this.sels = merged
+        primaryIndex = merged.indexOfFirst { primarySel.head in it.start..it.end }.coerceAtLeast(0)
+    }
+
+    /** Applies one edit per selection (left to right), leaving a caret after each insertion. */
+    private fun editEach(edit: (Sel) -> Triple<Int, Int, String>?) {
+        live()
+        val before = Snapshot(sb.toString(), cursors())
+        var shift = 0
+        var previousEnd = 0
+        var changed = false
+        val carets = sels.map { s ->
+            val shifted = Sel(s.anchor + shift, s.head + shift)
+            val e = edit(shifted) ?: return@map shifted
+            // Cursors close together: a range never reaches back into the one before it (like the core).
+            val a = e.first.coerceIn(previousEnd.coerceAtMost(sb.length), sb.length)
+            val b = e.second.coerceIn(a, sb.length)
+            val text = e.third
+            if (a == b && text.isEmpty()) return@map shifted
+            changed = true
+            sb.replace(a, b, text)
+            shift += text.length - (b - a)
+            previousEnd = a + text.length
+            Sel.caret(a + text.length)
+        }
+        if (!changed) return
+        undoStack.addLast(before)
+        redoStack.clear()
+        version++
+        setSelections(carets, primaryIndex)
+    }
+
+    override fun replaceAroundSelections(before: Int, after: Int, text: String, typing: Boolean) =
+        editEach { s -> Triple(s.start - before, s.end + after, text) }
+
+    override fun deleteAroundSelections(before: Int, after: Int) =
+        deleteAround({ it - before }, { it + after })
+
+    override fun deleteCodePointsAroundSelections(before: Int, after: Int) = deleteAround(
+        { at -> sb.offsetByCodePoints(at, -minOf(before, sb.codePointCount(0, at))) },
+        { at -> sb.offsetByCodePoints(at, minOf(after, sb.codePointCount(at, sb.length))) },
+    )
+
+    /** The fake keeps the text it was given: no line-ending conversion. */
+    override fun normalizeEol(text: String): String = text
+
+    private fun deleteAround(from: (Int) -> Int, to: (Int) -> Int) {
+        live()
+        val snapshot = Snapshot(sb.toString(), cursors())
+        val primary = primaryIndex
+        val kept = sels.toMutableList()
+        var changed = false
+        // Last to first, so the offsets of the cursors still to do stay valid.
+        for (i in sels.indices.reversed()) {
+            val s = sels[i]
+            val next = sels.getOrNull(i + 1)?.start ?: sb.length
+            val right = to(s.end).coerceAtMost(next).coerceAtLeast(s.end).coerceAtMost(sb.length)
+            val left = from(s.start).coerceAtLeast(sels.getOrNull(i - 1)?.end ?: 0).coerceAtMost(s.start)
+            if (right == s.end && left == s.start) continue
+            changed = true
+            sb.delete(s.end, right)
+            sb.delete(left, s.start)
+            val removed = (right - s.end) + (s.start - left)
+            kept[i] = Sel(s.anchor - (s.start - left), s.head - (s.start - left))
+            for (j in i + 1 until kept.size) kept[j] = Sel(kept[j].anchor - removed, kept[j].head - removed)
+        }
+        if (!changed) return
+        undoStack.addLast(snapshot)
+        redoStack.clear()
+        version++
+        setSelections(kept, primary)
+    }
 
     override val lineCount: Int get() = live().count { it == '\n' } + 1
     override val length: Int get() = live().length
@@ -126,7 +222,7 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
     }
 
     private fun snapshot() {
-        undoStack.addLast(sb.toString() to selection)
+        undoStack.addLast(Snapshot(sb.toString(), cursors()))
         redoStack.clear()
     }
 
@@ -158,14 +254,12 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         selection = sel
     }
 
-    override fun insert(text: String, typing: Boolean) {
-        replace(selection.start, selection.end, text, typing)
-    }
+    override fun insert(text: String, typing: Boolean) = editEach { s -> Triple(s.start, s.end, text) }
 
-    override fun newline() {
-        val line = lineOfOffset(selection.start)
+    override fun newline() = editEach { s ->
+        val line = lineOfOffset(s.start)
         val indent = textRange(lineStart(line), lineEnd(line)).takeWhile { it == ' ' || it == '\t' }
-        insert("\n$indent", false)
+        Triple(s.start, s.end, "\n$indent")
     }
 
     override fun graphemeBefore(offset: Int): Int {
@@ -182,36 +276,41 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         return it.following(o).let { if (it == BreakIterator.DONE) sb.length else it }
     }
 
-    override fun backspace() {
-        val s = selection
-        if (!s.isEmpty) replace(s.start, s.end, "", true)
-        else if (s.head > 0) replace(sb.offsetByCodePoints(s.head, -1), s.head, "", true)
+    override fun backspace() = editEach { s ->
+        when {
+            !s.isEmpty -> Triple(s.start, s.end, "")
+            s.head > 0 -> Triple(sb.offsetByCodePoints(s.head, -1), s.head, "")
+            else -> null
+        }
     }
 
-    override fun deleteForward() {
-        val s = selection
-        if (!s.isEmpty) replace(s.start, s.end, "", true)
-        else if (s.head < sb.length) replace(s.head, graphemeAfter(s.head), "", true)
+    override fun deleteForward() = editEach { s ->
+        when {
+            !s.isEmpty -> Triple(s.start, s.end, "")
+            s.head < sb.length -> Triple(s.head, graphemeAfter(s.head), "")
+            else -> null
+        }
     }
 
     override fun undo(): Boolean {
-        val (text, sel) = undoStack.removeLastOrNull() ?: return false
-        redoStack.addLast(sb.toString() to selection)
-        sb.setLength(0)
-        sb.append(text)
-        version++
-        selection = sel
+        val snapshot = undoStack.removeLastOrNull() ?: return false
+        redoStack.addLast(Snapshot(sb.toString(), cursors()))
+        restore(snapshot)
         return true
     }
 
     override fun redo(): Boolean {
-        val (text, sel) = redoStack.removeLastOrNull() ?: return false
-        undoStack.addLast(sb.toString() to selection)
-        sb.setLength(0)
-        sb.append(text)
-        version++
-        selection = sel
+        val snapshot = redoStack.removeLastOrNull() ?: return false
+        undoStack.addLast(Snapshot(sb.toString(), cursors()))
+        restore(snapshot)
         return true
+    }
+
+    private fun restore(snapshot: Snapshot) {
+        sb.setLength(0)
+        sb.append(snapshot.text)
+        version++
+        setSelections(snapshot.cursors.all, snapshot.cursors.primary)
     }
 
     override fun sealUndoGroup() {

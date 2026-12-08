@@ -3,6 +3,7 @@ package dev.ferride.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.view.inputmethod.EditorInfo
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -265,6 +267,138 @@ class WorkbenchScreenshotTest {
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
     fun tabletSearchSafLight() = shoot("tablet_search_saf", dark = false, backend = safBackend) { it.showView(SideView.Search) }
+
+    // ----- Multi-cursor ----------------------------------------------------------------
+
+    /** The Status Bar's position is whole, and no item beside it was squeezed for it. */
+    private fun assertStatus(position: String) {
+        compose.onNodeWithText(position, useUnmergedTree = true).assertWholeText()
+        compose.onNodeWithText("main", useUnmergedTree = true).assertWholeText()
+        compose.onNodeWithText("Rust", useUnmergedTree = true).assertWholeText()
+        compose.onNodeWithContentDescription("Notifications").assertIsDisplayed()
+    }
+
+    private fun selectCounts(s: WorkbenchState) {
+        val m = s.activeModel!!
+        val at = m.text().indexOf("counts")
+        m.selection = Sel(at, at + "counts".length)
+    }
+
+    /** Ctrl+Shift+L on `counts`: a selection and caret on every occurrence. */
+    private fun multiCursor(s: WorkbenchState) {
+        val view = s.editor as CodeEditorView
+        view.requestFocus()
+        view.selectAllOccurrences()
+    }
+
+    private fun selectionsShot(name: String, dark: Boolean, status: String) = shoot(
+        name,
+        dark = dark,
+        afterContent = ::multiCursor,
+        interact = { assertStatus(status) },
+        setup = ::selectCounts,
+    )
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneMultiCursorDark() = selectionsShot("phone_multi_cursor", true, "Ln 4, Col 15\n7 cursors")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneMultiCursorLight() = selectionsShot("phone_multi_cursor", false, "Ln 4, Col 15\n7 cursors")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletMultiCursorDark() = selectionsShot("tablet_multi_cursor", true, "Ln 4, Col 15 (7 selections, 42 selected)")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletMultiCursorLight() = selectionsShot("tablet_multi_cursor", false, "Ln 4, Col 15 (7 selections, 42 selected)")
+
+    /** Carets on lines 13 to 15 and a keyboard composing at all of them. */
+    private fun composeAtThreeCarets(s: WorkbenchState) {
+        val view = s.editor as CodeEditorView
+        view.requestFocus()
+        val at = s.activeModel!!.offsetAt(12, 4)
+        view.select(at, at)
+        view.insertCursor(above = false)
+        view.insertCursor(above = false)
+        view.onCreateInputConnection(EditorInfo()).setComposingText("pub_", 1)
+    }
+
+    private fun composingShot(dark: Boolean) = shoot(
+        "phone_multi_cursor_ime",
+        dark = dark,
+        ime = true,
+        afterContent = ::composeAtThreeCarets,
+        interact = { assertStatus("Ln 15, Col 9\n3 cursors") },
+    )
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneMultiCursorImeDark() = composingShot(true)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneMultiCursorImeLight() = composingShot(false)
+
+    /** One file in both groups: every `counts` selected in the first, three carets in the second. */
+    private fun cursorsInBothGroups(s: WorkbenchState) {
+        val first = s.groups[0].editor as CodeEditorView
+        val second = s.groups[1].editor as CodeEditorView
+        val m = s.activeModel!!
+        val counts = m.text().indexOf("counts")
+        first.select(counts, counts + "counts".length)
+        first.selectAllOccurrences()
+        second.requestFocus()
+        val at = m.offsetAt(12, 4)
+        second.select(at, at)
+        second.insertCursor(above = false)
+        second.insertCursor(above = false)
+    }
+
+    private fun splitCursorsShot(name: String, dark: Boolean, status: String) = shoot(
+        name,
+        dark = dark,
+        afterContent = ::cursorsInBothGroups,
+        interact = { assertStatus(status) },
+        setup = { it.splitEditor() },
+    )
+
+    @Test @Config(qualifiers = "w700dp-h900dp-xhdpi")
+    fun mediumSplitMultiCursorDark() = splitCursorsShot("medium_split_multi_cursor", true, "Ln 15, Col 5\n3 cursors")
+
+    @Test @Config(qualifiers = "w700dp-h900dp-xhdpi")
+    fun mediumSplitMultiCursorLight() = splitCursorsShot("medium_split_multi_cursor", false, "Ln 15, Col 5\n3 cursors")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletSplitMultiCursorDark() = splitCursorsShot("tablet_split_multi_cursor", true, "Ln 15, Col 5 (3 selections)")
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletSplitMultiCursorLight() = splitCursorsShot("tablet_split_multi_cursor", false, "Ln 15, Col 5 (3 selections)")
+
+    /** The Selection commands in the Command Palette (the way to them without a keyboard), each name whole. */
+    private fun selectionPaletteShot(name: String, dark: Boolean) = shoot(
+        name,
+        dark = dark,
+        interact = {
+            listOf(
+                "Add Selection to Next Find Match",
+                "Select All Occurrences of Find Match",
+                "Add Cursor Above",
+                "Add Cursor Below",
+            ).forEach { compose.onNodeWithText("Selection: $it", useUnmergedTree = true).assertWholeText() }
+        },
+    ) {
+        it.openPalette(PaletteMode.Commands)
+        it.paletteQuery = ">Selection:"
+    }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneSelectionPaletteDark() = selectionPaletteShot("phone_palette_selection", true)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneSelectionPaletteLight() = selectionPaletteShot("phone_palette_selection", false)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletSelectionPaletteDark() = selectionPaletteShot("tablet_palette_selection", true)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+    fun tabletSelectionPaletteLight() = selectionPaletteShot("tablet_palette_selection", false)
 
     // ----- Split editor ---------------------------------------------------------------
 

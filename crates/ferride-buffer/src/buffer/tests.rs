@@ -115,6 +115,20 @@ fn rejects_bad_edits() {
 }
 
 #[test]
+fn per_selection_edits_report_overlap_and_move_no_cursor() {
+    let mut b = Buffer::new("abc");
+    let sels = Selections::new(vec![Selection::caret(1), Selection::caret(2)], 1).unwrap();
+    b.set_selections(sels.clone());
+    assert_eq!(
+        b.apply_per_selection(vec![Edit::new(0..2, "x"), Edit::new(1..3, "x")], EditKind::Typing),
+        Err(BufferError::OverlappingEdits)
+    );
+    assert_eq!(b.text(), "abc");
+    assert_eq!(b.selections(), &sels);
+    assert!(!b.can_undo());
+}
+
+#[test]
 fn multi_cursor_typing_and_undo() {
     let mut b = Buffer::new("foo\nbar\nbaz");
     b.set_selections(
@@ -578,4 +592,65 @@ fn change_log_replays_to_the_same_text() {
     b.set_change_log(false);
     b.insert_at_selections("z", EditKind::Typing);
     assert!(b.take_changes().is_empty(), "off: nothing recorded");
+}
+
+#[test]
+fn multi_cursor_typing_is_one_undo_step_and_redoes() {
+    let mut b = Buffer::new("a\nbb\nccc");
+    b.set_clock(Some(std::time::Instant::now()));
+    let sels = Selections::new(
+        vec![Selection::caret(1), Selection::caret(4), Selection::caret(8)],
+        0,
+    )
+    .unwrap();
+    b.set_selections(sels);
+    type_chars(&mut b, "xy");
+    b.delete_backward();
+    assert_eq!(b.text(), "ax\nbbx\ncccx");
+    b.undo().unwrap();
+    assert_eq!(b.text(), "a\nbb\nccc");
+    assert!(b.undo().is_none(), "one step");
+    b.redo().unwrap();
+    assert_eq!(b.text(), "ax\nbbx\ncccx");
+    assert_eq!(b.selections().len(), 3);
+}
+
+#[test]
+fn slow_multi_cursor_composition_is_still_one_step() {
+    // The same composition at two cursors with long pauses between updates.
+    let t0 = std::time::Instant::now();
+    let mut b = Buffer::new("a\nb");
+    let sels = Selections::new(vec![Selection::caret(1), Selection::caret(3)], 1).unwrap();
+    b.set_selections(sels.clone());
+    let steps = [[1..1, 3..3], [1..2, 4..5], [1..3, 5..7]];
+    for (i, (ranges, text)) in steps.into_iter().zip(["w", "wo", "wor"]).enumerate() {
+        b.set_clock(Some(t0 + TYPING_PAUSE * 3 * i as u32));
+        let edits = ranges.into_iter().map(|r| Edit::new(r, text)).collect();
+        b.apply(edits, EditKind::Typing).unwrap();
+    }
+    assert_eq!(b.text(), "awor\nbwor");
+    b.undo().unwrap();
+    assert_eq!(b.text(), "a\nb");
+    assert_eq!(b.selections(), &sels, "both cursors come back");
+    assert!(b.undo().is_none(), "one step");
+}
+
+#[test]
+fn multi_cursor_backspace_run_is_one_step() {
+    let mut b = Buffer::new("abc\nxyz\n123");
+    b.set_clock(Some(std::time::Instant::now()));
+    let sels = Selections::new(
+        vec![Selection::caret(3), Selection::caret(7), Selection::caret(11)],
+        2,
+    )
+    .unwrap();
+    b.set_selections(sels);
+    b.delete_backward();
+    b.delete_backward();
+    assert_eq!(b.text(), "a\nx\n1");
+    b.undo().unwrap();
+    assert_eq!(b.text(), "abc\nxyz\n123");
+    assert!(b.undo().is_none(), "one step");
+    b.redo().unwrap();
+    assert_eq!(b.text(), "a\nx\n1");
 }
