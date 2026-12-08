@@ -201,6 +201,9 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     init {
         isFocusable = true
         isFocusableInTouchMode = true
+        // Stated, not inferred from focusability: the other group's editor is not focusable, and a
+        // screen reader must still find it.
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         updateMetrics()
     }
 
