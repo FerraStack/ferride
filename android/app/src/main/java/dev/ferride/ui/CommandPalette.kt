@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -31,6 +32,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -168,7 +170,21 @@ fun CommandPalette(state: WorkbenchState, maxWidth: Dp, autoFocus: Boolean = tru
             val rowHeight by remember { derivedStateOf { listState.layoutInfo.visibleItemsInfo.firstOrNull { it.size > 0 }?.size ?: 0 } }
             var wholeRow by remember { mutableIntStateOf(0) }
             LaunchedEffect(rowHeight) { if (rowHeight > 0) wholeRow = rowHeight }
-            val snap = rememberSnapFlingBehavior(listState)
+            // Rows snap to the list's top edge: snapping to its centre (the default) rests half a row off at both
+            // edges when the list holds an even number of them.
+            val snap = rememberSnapFlingBehavior(listState, SnapPosition.Start)
+            // A scroll can still stop a pixel short of a row (the finger moves by fractions, the list by whole
+            // pixels): finish on the row.
+            if (tapped) {
+                LaunchedEffect(listState) {
+                    snapshotFlow { listState.isScrollInProgress }.collect { moving ->
+                        val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
+                        if (!moving && first != null && first.offset != 0) {
+                            listState.requestScrollToItem(if (-first.offset * 2 > first.size) first.index + 1 else first.index)
+                        }
+                    }
+                }
+            }
             LazyColumn(
                 Modifier.heightIn(max = 440.dp).padding(top = 4.dp).then(if (tapped) Modifier.wholeRows(wholeRow) else Modifier)
                     .testTag("palette-list"),
