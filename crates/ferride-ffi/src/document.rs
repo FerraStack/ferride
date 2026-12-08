@@ -681,6 +681,85 @@ impl Document {
         inner.buffer.set_selection_after_edit(sel);
     }
 
+    /// Replaces all selections (multi-cursor); `primary` indexes into
+    /// `ranges` (the one the IME and scrolling follow). Overlapping ranges merge.
+    pub fn set_selections(&self, ranges: Vec<SelectionRange>, primary: i32) {
+        let mut inner = self.lock();
+        let sels: Vec<Selection> = ranges
+            .iter()
+            .map(|r| Selection::new(inner.snap(r.anchor), inner.snap(r.head)))
+            .collect();
+        if let Some(sels) = Selections::new(sels, ix(primary)) {
+            inner.buffer.set_selections(sels);
+        }
+    }
+
+    /// Index of the primary selection in [`selections`](Self::selections).
+    pub fn primary_selection_index(&self) -> i32 {
+        self.lock().buffer.selections().primary_index() as i32
+    }
+
+    /// Multi-cursor typing from the IME: at every selection, replaces the
+    /// selection plus `before` UTF-16 units before it and `after` after it
+    /// with `text` (composition updates replace what was composed so far).
+    pub fn replace_around_selections(
+        &self,
+        before: i32,
+        after: i32,
+        text: String,
+        typing: bool,
+    ) -> EditOutcome {
+        let mut inner = self.lock();
+        let before_version = inner.buffer.version() as i64;
+        let b = &inner.buffer;
+        let text = b.normalize_eol(&text);
+        let mut edits = Vec::new();
+        let mut prev_end = 0;
+        for s in b.selections().ranges() {
+            let a = b.utf16_to_char(b.char_to_utf16(s.start()).saturating_sub(ix(before)));
+            let z = b.utf16_to_char(b.char_to_utf16(s.end()).saturating_add(ix(after)));
+            let range = b.widen_crlf(a..z.max(a));
+            // Cursors close together: a range never reaches back into the one before it.
+            let start = range.start.max(prev_end);
+            let end = range.end.max(start);
+            prev_end = end;
+            edits.push(Edit::new(start..end, text.clone()));
+        }
+        let kind = if typing { EditKind::Typing } else { EditKind::Other };
+        let edits = inner.buffer.apply(edits, kind).unwrap_or_default();
+        inner.after_edit(&edits, &self.state);
+        inner.outcome(before_version)
+    }
+
+    /// The keyboard's `deleteSurroundingText` with several cursors: `before`
+    /// UTF-16 units before every selection and `after` units after it go; the
+    /// selected text itself stays selected.
+    pub fn delete_around_selections(&self, before: i32, after: i32) -> EditOutcome {
+        let mut inner = self.lock();
+        let before_version = inner.buffer.version() as i64;
+        let b = &inner.buffer;
+        let ranges = b.selections().ranges();
+        let mut edits = Vec::new();
+        let mut prev_end = 0;
+        for (i, s) in ranges.iter().enumerate() {
+            let a = b.utf16_to_char(b.char_to_utf16(s.start()).saturating_sub(ix(before)));
+            // Never back into what the cursor before it keeps or deletes.
+            let from = b.widen_crlf(a..s.start()).start.max(prev_end);
+            let left = from.min(s.start())..s.start();
+            let z = b.utf16_to_char(b.char_to_utf16(s.end()).saturating_add(ix(after)));
+            // Never into the next cursor's selected text.
+            let next = ranges.get(i + 1).map_or(b.len_chars(), |n| n.start());
+            let to = b.widen_crlf(s.end()..z.max(s.end())).end.min(next);
+            let right = s.end()..to.max(s.end());
+            prev_end = right.end;
+            edits.push(Edit::delete(left));
+            edits.push(Edit::delete(right));
+        }
+        let edits = inner.buffer.apply(edits, EditKind::Typing).unwrap_or_default();
+        inner.after_edit(&edits, &self.state);
+        inner.outcome(before_version)
+    }
+
     /// Adds a cursor/selection (multi-cursor) and makes it primary.
     pub fn add_selection(&self, anchor: i32, head: i32) {
         let mut inner = self.lock();

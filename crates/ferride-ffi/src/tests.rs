@@ -1186,3 +1186,82 @@ fn markdown_blocks_cross_the_ffi() {
         }
     );
 }
+
+#[test]
+fn multi_cursor_selections_and_ime_typing() {
+    let doc = Document::new("ab\nab\nab".into(), None);
+    doc.set_selections(
+        vec![
+            SelectionRange { anchor: 2, head: 2 },
+            SelectionRange { anchor: 5, head: 5 },
+            SelectionRange { anchor: 8, head: 8 },
+        ],
+        1,
+    );
+    assert_eq!(doc.selections().len(), 3);
+    assert_eq!(doc.primary_selection_index(), 1);
+    // Composition "c" then "cd" at every cursor, then a commit of "cd!".
+    doc.replace_around_selections(0, 0, "c".into(), true);
+    doc.replace_around_selections(1, 0, "cd".into(), true);
+    doc.replace_around_selections(2, 0, "cd!".into(), true);
+    assert_eq!(doc.text(), "abcd!\nabcd!\nabcd!");
+    // Backspace through the IME at every cursor.
+    doc.replace_around_selections(1, 0, String::new(), true);
+    assert_eq!(doc.text(), "abcd\nabcd\nabcd");
+    assert_eq!(doc.selection(), SelectionRange { anchor: 9, head: 9 });
+    // One undo step for the whole run.
+    let mut steps = vec![];
+    while doc.can_undo() {
+        doc.undo();
+        steps.push(doc.text());
+    }
+    assert_eq!(steps, vec!["ab\nab\nab".to_string()]);
+    doc.redo();
+    assert_eq!(doc.text(), "abcd\nabcd\nabcd");
+    assert_eq!(doc.selections().len(), 3);
+    assert_eq!(doc.primary_selection_index(), 1);
+}
+
+#[test]
+fn deleting_around_several_selections_keeps_what_is_selected() {
+    // "ab" selected on both lines, one character on each side goes.
+    let doc = Document::new("xaby\nxaby".into(), None);
+    doc.set_selections(
+        vec![
+            SelectionRange { anchor: 1, head: 3 },
+            SelectionRange { anchor: 6, head: 8 },
+        ],
+        1,
+    );
+    doc.delete_around_selections(1, 1);
+    assert_eq!(doc.text(), "ab\nab");
+    assert_eq!(
+        doc.selections(),
+        vec![
+            SelectionRange { anchor: 0, head: 2 },
+            SelectionRange { anchor: 3, head: 5 }
+        ]
+    );
+    doc.undo();
+    assert_eq!(doc.text(), "xaby\nxaby");
+}
+
+#[test]
+fn cursors_closer_than_the_deleted_run_never_overlap() {
+    let doc = Document::new("abcdef".into(), None);
+    let carets = || {
+        vec![
+            SelectionRange { anchor: 3, head: 3 },
+            SelectionRange { anchor: 4, head: 4 },
+        ]
+    };
+    doc.set_selections(carets(), 0);
+    doc.delete_around_selections(3, 0);
+    assert_eq!(doc.text(), "ef");
+    doc.undo();
+    doc.set_selections(carets(), 0);
+    doc.replace_around_selections(3, 0, "-".into(), true);
+    assert_eq!(doc.text(), "--ef");
+    doc.undo();
+    assert_eq!(doc.text(), "abcdef");
+}

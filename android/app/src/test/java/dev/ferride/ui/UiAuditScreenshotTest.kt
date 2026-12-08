@@ -70,6 +70,7 @@ import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.ferride.core.ScmGroup
+import dev.ferride.editor.CodeEditorView
 import dev.ferride.editor.Sel
 import dev.ferride.scm.FakeScmProvider
 import dev.ferride.scm.FakeScmRepo
@@ -257,6 +258,23 @@ class UiAuditScreenshotTest {
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
     fun statusLongBranchLight() = statusLongBranch(dark = false)
+
+    /** Several cursors with a larger font: the position and the number of selections are both whole. */
+    private fun statusSeveralCursors(dark: Boolean) {
+        val state = show(dark, fontScale = 1.5f)
+        compose.runOnIdle { (state.editor as CodeEditorView).insertCursor(above = false) }
+        compose.waitForIdle()
+        text("Ln 2, Col 1\n2 selections").assertWholeText()
+        text("Rust").assertWholeText()
+        compose.onNodeWithContentDescription("Notifications").assertIsDisplayed()
+        capture("ui_status_multi_cursor_font150", dark)
+    }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun statusSeveralCursorsDark() = statusSeveralCursors(dark = true)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun statusSeveralCursorsLight() = statusSeveralCursors(dark = false)
 
     private fun assertWrapped(vararg labels: String) {
         val bounds = labels.map { text(it).assertWholeText() }
