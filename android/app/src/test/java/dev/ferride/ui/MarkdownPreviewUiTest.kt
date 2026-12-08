@@ -42,6 +42,8 @@ import dev.ferride.workbench.SampleProject
 import dev.ferride.workbench.TabKind
 import dev.ferride.workbench.WorkbenchState
 import java.time.Duration
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -264,67 +266,136 @@ class MarkdownPreviewUiTest {
 
     private fun inTable(text: String): SemanticsMatcher = hasText(text) and hasAnyAncestor(hasTestTag(MARKDOWN_TABLE_TAG))
 
+    // ----- the preview's off-thread work, held by the test ------------------------------
+
+    /** Queues the preview's snapshot-and-parse jobs until the test runs them, on its own thread. */
+    private class HeldWorker : CoroutineDispatcher() {
+        private val queue = ArrayDeque<Runnable>()
+
+        /** Jobs run so far: a job that was queued and not wanted shows up here. */
+        var ran = 0
+            private set
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            synchronized(queue) { queue.addLast(block) }
+        }
+
+        fun runPending() {
+            while (true) {
+                val job = synchronized(queue) { queue.removeFirstOrNull() } ?: return
+                ran++
+                job.run()
+            }
+        }
+    }
+
+    /** Lets every edit debounce expire on the test clock, runs what that queued, and applies the result. */
+    private fun settle(worker: HeldWorker) {
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(2_000) // the longest debounce is 1.5 s
+        compose.waitForIdle()
+        worker.runPending()
+        compose.waitForIdle()
+    }
+
     // ----- caret movement doesn't re-parse (finding: whole-document snapshot per caret move) ------------
 
     @Test
     fun movingTheCaretDoesNotSnapshotOrParseTheDocumentButEditingDoes() {
         val state = newState()
+        val worker = HeldWorker()
+        var snapshots = 0
         var parses = 0
+        state.markdownWorker = worker
+        state.markdownSnapshot = { model -> snapshots++; model.text() }
         state.markdownParser = { text -> parses++; markdownBlocks(text) }
+        fun work() = "jobs ${worker.ran}, snapshots $snapshots, parses $parses"
         show(state)
         compose.waitForIdle()
         assertTrue("a wide window docks the preview", state.sideBarDocked)
         state.openMarkdownPreview(toSide = true)
         compose.waitForIdle()
+        assertEquals("nothing is read before the worker runs", "jobs 0, snapshots 0, parses 0", work())
+        settle(worker)
         awaitInPreview("Alpha heading")
+        assertEquals("opening takes one snapshot and one parse", "jobs 1, snapshots 1, parses 1", work())
         val tab = state.activeTab!!
         val model = tab.model!!
-        val parsedOnOpen = parses
-        assertTrue("the open parsed the document", parsedOnOpen >= 1)
 
         // Holding an arrow key: many selection changes, no edit.
         repeat(25) { i ->
             model.selection = Sel.caret(i % 6)
             state.onEditorChanged(tab, contentChanged = false)
-            compose.waitForIdle()
+            settle(worker)
+            assertEquals("caret move $i does no preview work", "jobs 1, snapshots 1, parses 1", work())
         }
-        compose.mainClock.advanceTimeBy(2_000)
-        Thread.sleep(300)
-        compose.waitForIdle()
-        assertEquals("caret movement parsed nothing", parsedOnOpen, parses)
 
-        // An edit parses once, and the preview follows it.
+        // One edit: exactly one snapshot and one parse, and the preview follows it.
         model.selection = Sel.caret(model.length)
         model.insert("\n# Bravo heading\n", true)
         state.onEditorChanged(tab, contentChanged = true)
-        compose.waitForIdle()
+        settle(worker)
         awaitInPreview("Bravo heading")
-        assertEquals("one edit, one parse", parsedOnOpen + 1, parses)
+        assertEquals("one edit, one snapshot, one parse", "jobs 2, snapshots 2, parses 2", work())
+
+        // After an edit the caret still costs nothing.
+        model.selection = Sel.caret(0)
+        state.onEditorChanged(tab, contentChanged = false)
+        settle(worker)
+        assertEquals("a caret move after an edit", "jobs 2, snapshots 2, parses 2", work())
+    }
+
+    @Test
+    fun theSidePreviewDocksFrom840DpAndNotBelow() {
+        val state = newState()
+        windowWidth.value = 839.dp
+        show(state)
+        awaitSettled(839.dp, docked = false, state = state)
+        state.openMarkdownPreview(toSide = true)
+        compose.waitForIdle()
+        assertEquals("below 840 dp it is a tab", TabKind.MarkdownPreview, state.activeTab!!.kind)
+        state.closeTab(state.activeIndex)
+
+        awaitSettled(840.dp, docked = true, state = state)
+        state.openMarkdownPreview(toSide = true)
+        compose.waitForIdle()
+        assertEquals("at 840 dp the editor stays active", TabKind.File, state.activeTab!!.kind)
+        assertEquals("and the preview docks beside it", state.activeTab!!.path, state.sidePreview)
+        awaitInPreview("Alpha heading")
     }
 
     // ----- Source Control: restored files (finding: stale preview of a closed file) -------------------
 
-    private fun restoreFixture(onDiscard: (WorkbenchState, FakeWorkspaceBackend) -> Unit): Pair<WorkbenchState, FakeWorkspaceBackend> {
+    private class Restore(val state: WorkbenchState, val backend: FakeWorkspaceBackend, val worker: HeldWorker)
+
+    private fun restoreFixture(onDiscard: (WorkbenchState, FakeWorkspaceBackend) -> Unit): Restore {
         val b = FakeWorkspaceBackend(initialFiles = SampleProject.files + mapOf("A.md" to "# Edited heading\n"))
         val repo = FakeScmRepo(b.root, listOf(ScmChange("A.md", ScmGroup.WORKING_TREE, "M", "Modified", false)))
         val state = WorkbenchState(b, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, scmProvider = FakeScmProvider(repo))
             .also { it.start("A.md") }
         repo.onDiscard = { onDiscard(state, b) }
+        val worker = HeldWorker()
+        state.markdownWorker = worker
         show(state)
         state.openMarkdownPreview(toSide = false)
         compose.waitForIdle()
         // The source editor is closed: the preview reads the file from disk.
         for (i in state.tabs.indices.reversed()) if (state.tabs[i].kind == TabKind.File) state.closeTab(i)
-        compose.waitForIdle()
+        settle(worker)
         awaitInPreview("Edited heading")
-        return state to b
+        return Restore(state, b, worker)
     }
 
     @Test
     fun aGitRestoreRefreshesThePreviewOfAClosedFile() {
-        val (state, b) = restoreFixture { _, backend -> backend.changeOnDisk("${backend.root}/A.md", "# Restored heading\n") }
+        val fixture = restoreFixture { _, backend -> backend.changeOnDisk("${backend.root}/A.md", "# Restored heading\n") }
+        val state = fixture.state
+        val b = fixture.backend
+        val ran = fixture.worker.ran
         state.scm.discard(state.scm.unstaged.single { it.path == "A.md" })
         state.scm.confirm!!.buttons.single().second()
+        settle(fixture.worker)
+        assertTrue("the restore queued a re-read", fixture.worker.ran > ran)
         awaitInPreview("Restored heading")
         assertEquals("the discarded heading is gone from the same tab", 0, count("Edited heading"))
         assertEquals(TabKind.MarkdownPreview, state.activeTab!!.kind)
@@ -333,13 +404,14 @@ class MarkdownPreviewUiTest {
 
     @Test
     fun aFailedDiscardKeepsThePreviewAndReportsTheError() {
-        val (state, _) = restoreFixture { _, _ -> throw GitException.Failed("the file is locked") }
+        val fixture = restoreFixture { _, _ -> throw GitException.Failed("the file is locked") }
+        val state = fixture.state
         val disk = state.diskRevision
+        val ran = fixture.worker.ran
         state.scm.discard(state.scm.unstaged.single { it.path == "A.md" })
         state.scm.confirm!!.buttons.single().second()
-        compose.waitForIdle()
-        Thread.sleep(300)
-        compose.waitForIdle()
+        settle(fixture.worker)
+        assertEquals("no re-read was queued", ran, fixture.worker.ran)
         assertTrue("the error is reported: ${state.message}", state.message!!.contains("the file is locked"))
         assertEquals("nothing was restored, so nothing is re-read", disk, state.diskRevision)
         assertEquals("the preview still shows the prior content", 1, count("Edited heading"))
@@ -349,14 +421,16 @@ class MarkdownPreviewUiTest {
 
     @Test
     fun aCheckoutRefreshesThePreviewOfAClosedFileInTheSameTab() {
-        val (state, b) = restoreFixture { _, _ -> }
+        val fixture = restoreFixture { _, _ -> }
+        val state = fixture.state
+        val b = fixture.backend
         val repo = state.scm.repo as FakeScmRepo
         val tab = state.activeTab!!
         val disk = state.diskRevision
         repo.onCheckout = { b.changeOnDisk("${b.root}/A.md", "# Other branch heading\n") }
 
         state.scm.checkout("feature/python")
-        compose.waitForIdle()
+        settle(fixture.worker)
 
         awaitInPreview("Other branch heading")
         assertEquals("the old branch's heading is gone", 0, count("Edited heading"))
@@ -367,15 +441,16 @@ class MarkdownPreviewUiTest {
 
     @Test
     fun aRefusedCheckoutKeepsThePreviewAndReportsWhy() {
-        val (state, _) = restoreFixture { _, _ -> }
+        val fixture = restoreFixture { _, _ -> }
+        val state = fixture.state
         val repo = state.scm.repo as FakeScmRepo
         val disk = state.diskRevision
+        val ran = fixture.worker.ran
         repo.onCheckout = { throw GitException.WouldOverwrite("Your local changes would be overwritten by checkout.") }
 
         state.scm.checkout("feature/python")
-        compose.waitForIdle()
-        Thread.sleep(300)
-        compose.waitForIdle()
+        settle(fixture.worker)
+        assertEquals("no re-read was queued", ran, fixture.worker.ran)
 
         assertTrue("reported: ${state.message}", state.message!!.contains("would be overwritten"))
         assertEquals("a refused checkout re-reads nothing", disk, state.diskRevision)
@@ -500,6 +575,31 @@ class MarkdownPreviewUiTest {
         assertFalse(layout.didOverflowHeight)
         assertFalse(layout.didOverflowWidth)
         assertTrue("its column is capped", long.getBoundsInRoot().width <= 280.dp)
+    }
+
+    @Test
+    fun aColumnIsNeverWiderThanTheDockedPane() {
+        val b = FakeWorkspaceBackend(initialFiles = SampleProject.files + mapOf("T.md" to wideTableMarkdown()))
+        val state = WorkbenchState(b, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined).also { it.start("T.md") }
+        windowWidth.value = 840.dp
+        show(state)
+        awaitSettled(840.dp, docked = true, state = state)
+        state.openMarkdownPreview(toSide = true)
+        compose.waitForIdle()
+        awaitInPreview("Wide table")
+
+        // At 840 dp the pane is narrower than the 280 dp column cap: the long cell wraps to the pane instead.
+        val table = compose.onNodeWithTag(MARKDOWN_TABLE_TAG).fetchSemanticsNode()
+        val long = compose.onNode(inTable(WIDE_TABLE_LONG_CELL))
+        val cell = long.fetchSemanticsNode()
+        val pane = with(compose.density) { table.size.width.toDp() }
+        assertTrue("the pane is narrower than the cap ($pane)", pane < 280.dp)
+        assertTrue(
+            "the cell's lines end inside the pane (${cell.positionInRoot.x} + ${cell.size.width} in $pane)",
+            cell.positionInRoot.x + cell.size.width <= table.positionInRoot.x + table.size.width,
+        )
+        assertTrue("it still wraps", long.textLayout().lineCount > 1)
+        assertFalse(long.textLayout().didOverflowHeight)
     }
 
     // ----- linked image badges (finding: the link was lost) ------------------------------------------------

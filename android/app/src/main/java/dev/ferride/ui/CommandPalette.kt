@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -168,7 +169,9 @@ fun CommandPalette(state: WorkbenchState, maxWidth: Dp, autoFocus: Boolean = tru
             val rowHeight by remember { derivedStateOf { listState.layoutInfo.visibleItemsInfo.firstOrNull { it.size > 0 }?.size ?: 0 } }
             var wholeRow by remember { mutableIntStateOf(0) }
             LaunchedEffect(rowHeight) { if (rowHeight > 0) wholeRow = rowHeight }
-            val snap = rememberSnapFlingBehavior(listState)
+            // Rows snap to the list's top edge: snapping to its centre (the default) rests half a row off at both
+            // edges when the list holds an even number of them.
+            val snap = rememberSnapFlingBehavior(listState, SnapPosition.Start)
             LazyColumn(
                 Modifier.heightIn(max = 440.dp).padding(top = 4.dp).then(if (tapped) Modifier.wholeRows(wholeRow) else Modifier)
                     .testTag("palette-list"),
