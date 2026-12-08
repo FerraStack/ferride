@@ -114,7 +114,7 @@ class SnippetsTest {
     }
 
     /** The keyboard's connection: what the user types reaches the model through the view, as on a device. */
-    private fun CodeEditorView.keyboard(): InputConnection = onCreateInputConnection(EditorInfo())!!
+    private fun CodeEditorView.keyboard(): InputConnection = onCreateInputConnection(EditorInfo())
 
     @Test
     fun tabMovesThroughTheStops() {

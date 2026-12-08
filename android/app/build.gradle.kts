@@ -263,6 +263,22 @@ android {
                 it.inputs.dir(themes).withPropertyName("themeFixtures").withPathSensitivity(PathSensitivity.RELATIVE)
                 it.systemProperty("ferride.themes.dir", themes.asFile.absolutePath)
                 it.jvmArgs("--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED", "--add-opens=java.base/jdk.internal.ref=ALL-UNNAMED")
+                // `-Pferride.snippetResources` runs only the snippet resource checks, each class (one case)
+                // in a JVM of its own with a fixed, pre-touched heap; a normal run leaves them out.
+                val resources = "dev/ferride/editor/resources/**"
+                if (providers.gradleProperty("ferride.snippetResources").isPresent) {
+                    it.include(resources)
+                    it.setForkEvery(1)
+                    it.maxParallelForks = 1
+                    it.maxHeapSize = "1g"
+                    it.jvmArgs("-Xms1g", "-XX:+AlwaysPreTouch")
+                    it.testLogging.showStandardStreams = true
+                    // Measurements are taken, never restored from an earlier run.
+                    it.outputs.upToDateWhen { false }
+                    it.outputs.cacheIf { false }
+                } else {
+                    it.exclude(resources)
+                }
             }
         }
     }
