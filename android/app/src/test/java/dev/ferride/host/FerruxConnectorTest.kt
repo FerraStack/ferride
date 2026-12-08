@@ -330,7 +330,7 @@ class FerruxConnectorTest {
             )
             fail("expected Unavailable for unbootstrapped \$PREFIX binary")
         } catch (e: HostBridgeException.Unavailable) {
-            assertTrue(e.message!!.contains(FerruxConnector.BOOTSTRAP_SETUP_MESSAGE))
+            assertTrue(e.message.contains(FerruxConnector.BOOTSTRAP_SETUP_MESSAGE))
         }
 
         // ERR_BOOTSTRAP_REQUIRED from Ferrux maps to the same message.
@@ -348,7 +348,7 @@ class FerruxConnectorTest {
             )
             fail("expected Unavailable for ERR_BOOTSTRAP_REQUIRED")
         } catch (e: HostBridgeException.Unavailable) {
-            assertTrue(e.message!!.contains(FerruxConnector.BOOTSTRAP_SETUP_MESSAGE))
+            assertTrue(e.message.contains(FerruxConnector.BOOTSTRAP_SETUP_MESSAGE))
         }
         conn.close()
     }
@@ -425,7 +425,7 @@ class FerruxConnectorTest {
             conn.spawn(BridgeSpawnSpec(listOf("/system/bin/sh"), emptyList(), null, 24, 80, false))
             fail("expected Failed when called on main thread")
         } catch (e: HostBridgeException.Failed) {
-            assertTrue(e.message!!.contains("main thread"))
+            assertTrue(e.message.contains("main thread"))
         }
         conn.close()
     }
