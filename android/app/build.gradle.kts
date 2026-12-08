@@ -153,8 +153,8 @@ android {
         applicationId = "dev.ferride"
         minSdk = 30
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         // Release APKs for GitHub are split per ABI (below); AGP refuses abiFilters
         // together with ABI splits, and the splits' include list does the same job.
         if (!abiSplits) {
