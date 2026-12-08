@@ -3,13 +3,15 @@ package dev.ferride.ui
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -401,15 +403,43 @@ class SplitFocusTest {
     @Test
     fun tappingTheOtherGroupsEditorMovesTheKeyboardThereInTouchMode() = theOtherEditorIsTapped(touchMode = true)
 
-    @Test
-    fun aScreenReaderCanFocusTheOtherGroupsEditor() {
-        twoEditors(touchMode = false)
+    private fun aScreenReaderFocusesTheOtherEditor(touchMode: Boolean) {
+        twoEditors(touchMode)
         val node = editorOf(0).createAccessibilityNodeInfo()
         assertTrue(node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_FOCUS })
         assertTrue(editorOf(0).performAccessibilityAction(AccessibilityNodeInfo.ACTION_FOCUS, null))
         compose.waitForIdle()
         assertKeyboardIn(0)
     }
+
+    @Test
+    fun aScreenReaderCanFocusTheOtherGroupsEditor() = aScreenReaderFocusesTheOtherEditor(touchMode = false)
+
+    @Test
+    fun aScreenReaderCanFocusTheOtherGroupsEditorInTouchMode() = aScreenReaderFocusesTheOtherEditor(touchMode = true)
+
+    /** The screen reader reaches an editor only through the tree: not focusable must not mean not there. */
+    private fun theOtherEditorIsInTheAccessibilityTree(touchMode: Boolean) {
+        twoEditors(touchMode)
+        val other = editorOf(0)
+        assertFalse(other.takesKeyboard)
+        assertTrue(other.isImportantForAccessibility)
+        assertTrue(other.createAccessibilityNodeInfo().isImportantForAccessibility)
+        val children = ArrayList<View>()
+        (other.parent as ViewGroup).addChildrenForAccessibility(children)
+        assertTrue("the parent offers it to the screen reader", other in children)
+        // Being listed gives it nothing of the keyboard.
+        assertFalse(other.isFocusable)
+        assertFalse(other.hasFocus())
+        assertTrue(editorOf(1).isFocused)
+    }
+
+    @Test
+    fun theOtherGroupsEditorStaysInTheAccessibilityTree() = theOtherEditorIsInTheAccessibilityTree(touchMode = false)
+
+    @Test
+    fun theOtherGroupsEditorStaysInTheAccessibilityTreeInTouchMode() =
+        theOtherEditorIsInTheAccessibilityTree(touchMode = true)
 
     // ----- the parked keyboard and other text inputs -----------------------------------------
 
