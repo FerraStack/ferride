@@ -152,7 +152,7 @@ jobs:
           toolchain="$(rustup show active-toolchain | awk '{print $1}')"
           ferrux_dir="$RUNNER_TEMP/ferrux"
           rm -rf "$ferrux_dir"
-          git clone --depth 1 https://github.com/FerraStack/ferrux.git "$ferrux_dir"
+          git clone --depth 1 --branch build/debug-application-id-suffix https://github.com/FerraStack/ferrux.git "$ferrux_dir"
           (
             cd "$ferrux_dir"
             RUSTUP_TOOLCHAIN="$toolchain" ANDROID_NDK_ROOT="$ANDROID_NDK_HOME" \
