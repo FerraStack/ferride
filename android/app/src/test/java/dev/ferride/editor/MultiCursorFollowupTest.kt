@@ -195,12 +195,16 @@ class MultiCursorFollowupTest {
             view.cut()
             assertEquals(case.taken, clip)
             assertEquals(case.left, model.text())
+            val selected = case.selections.filterNot { it.isEmpty }
+            assertEquals("only the cursors that cut stay", selected.size, model.selections.size)
+            assertEquals(selected.indexOf(case.selections[primary]).coerceAtLeast(0), model.primaryIndex)
             view.paste()
             assertEquals(case.text, model.text())
             view.undo()
             assertEquals("the paste is one step", case.left, model.text())
             view.undo()
             assertEquals("the cut is one step", case.text, model.text())
+            assertEquals("undo selects what was cut", selected, model.selections)
             assertFalse(model.canUndo)
         }
     }

@@ -2230,44 +2230,48 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         clipboard?.setPrimaryClip(ClipData.newPlainText("code", clipboardText(m)))
     }
 
+    /** A piece of the clipboard: the [text] Copy takes and the [removed] range Cut deletes for it. */
+    private class Taken(val text: Sel, val removed: Sel)
+
     /**
-     * What Copy and Cut put on the clipboard, like VS Code: every selection in document order, joined with line
-     * breaks. A cursor with no selection copies its whole line (once, however many cursors share it).
+     * The one rule for Copy and Cut, VS Code's: the selections in document order, and a cursor without one adds
+     * nothing. Only when no cursor has a selection, each cursor takes its whole line (once, however many share it).
      */
-    private fun clipboardText(m: EditorModel): String {
-        val sels = m.selections
-        val parts = mutableListOf<String>()
-        var previousLine = -1
-        for (s in sels) {
-            val line = m.lineOfOffset(s.start)
-            if (!s.isEmpty) {
-                parts += m.textRange(s.start, s.end)
-            } else if (line != previousLine) {
-                parts += m.textRange(m.lineStart(line), m.lineEnd(line))
-            }
-            previousLine = line
+    private fun taken(m: EditorModel): List<Taken> {
+        val selected = m.selections.filterNot { it.isEmpty }
+        if (selected.isNotEmpty()) return selected.map { Taken(it, it) }
+        return m.selections.map { m.lineOfOffset(it.head) }.distinct().map { line ->
+            val start = m.lineStart(line)
+            val end = m.lineEnd(line)
+            val next = if (line + 1 < m.lineCount) m.lineStart(line + 1) else end
+            Taken(Sel(start, end), Sel(start, next))
         }
-        // One cursor behaves as before: its line ends with "\n" whatever the file uses.
-        val eol = if (sels.size == 1) "\n" else m.normalizeEol("\n")
-        val text = parts.joinToString(eol)
-        return if (sels.all { it.isEmpty }) text + eol else text
     }
 
-    /** What Cut removes for [s]: the selection, or with none the whole line. */
-    private fun cutRange(m: EditorModel, s: Sel): Sel {
-        if (!s.isEmpty) return s
-        val line = m.lineOfOffset(s.head)
-        val end = if (line + 1 < m.lineCount) m.lineStart(line + 1) else m.lineEnd(line)
-        return Sel(m.lineStart(line), end)
+    /** The pieces of [taken], joined with line breaks; whole lines also end with one. */
+    private fun clipboardText(m: EditorModel): String {
+        // One cursor behaves as before: its line ends with "\n" whatever the file uses.
+        val eol = if (m.selections.size == 1) "\n" else m.normalizeEol("\n")
+        val text = taken(m).joinToString(eol) { m.textRange(it.text.start, it.text.end) }
+        return if (m.selections.all { it.isEmpty }) text + eol else text
     }
 
     override fun cut() {
         claimSelection()
         val m = liveModel ?: return
         copy()
-        val ranges = m.selections.map { cutRange(m, it) }
-        val single = ranges.singleOrNull()
-        if (single != null) m.replace(single.start, single.end, "", false) else m.deleteRanges(ranges)
+        // A cursor that put nothing on the clipboard goes, so that a paste right after the cut restores the text.
+        val sels = m.selections
+        val selected = sels.filterNot { it.isEmpty }
+        if (selected.isNotEmpty() && selected.size < sels.size) {
+            m.setSelections(selected, selected.indexOf(sels[m.primaryIndex]).coerceAtLeast(0))
+        }
+        val ranges = taken(m).map { it.removed }
+        if (m.selections.size == 1) {
+            m.replace(ranges.single().start, ranges.single().end, "", false)
+        } else {
+            m.deleteRanges(ranges)
+        }
         afterExternalEdit()
     }
 
