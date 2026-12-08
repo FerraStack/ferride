@@ -1,10 +1,13 @@
 package dev.ferride.ui
 
+import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import dev.ferride.editor.CodeEditorView
 import dev.ferride.workbench.CommandIds
@@ -15,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -120,8 +124,113 @@ class SplitFocusTest {
         state.focusGroup(0)
         compose.waitForIdle()
         assertFalse("no editor held the keyboard, so the first group's editor does not take it", editorOf(0).hasFocus())
-        assertTrue(editorOf(1).hasFocus())
+        assertFalse("the unfocused group's editor never keeps the keyboard", editorOf(1).hasFocus())
         assertFalse(state.editorFocusPending)
+    }
+
+    /** A key from a hardware keyboard, through the window to whatever holds the Android focus. */
+    private fun press(editor: CodeEditorView) {
+        editor.rootView.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z))
+        compose.waitForIdle()
+    }
+
+    private fun execute(command: String) {
+        assertTrue(state.commands.execute(command))
+        compose.waitForIdle()
+    }
+
+    private fun assertKeyboardReleased(editor: CodeEditorView, page: TabKind) {
+        assertEquals("$page: the page's group stays focused", 0, state.activeGroupIndex)
+        assertFalse("$page: the other group's editor lets go", editor.hasFocus())
+        assertFalse(state.editorFocused)
+        assertFalse(state.editorFocusPending)
+        val before = textOf("app.ts")
+        press(editor)
+        assertEquals("$page: typing does not reach the other group's file", before, textOf("app.ts"))
+    }
+
+    /** The first group shows pages without an editor while the second group's editor has the keyboard. */
+    private fun pagesWithoutAnEditor(touchMode: Boolean) {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(touchMode)
+        boot()
+        state.splitEditor()
+        state.openFile("$root/web/app.ts", preview = false) // group 1: app.ts
+        state.focusGroup(0)
+        state.openSettings()
+        state.openWelcome()
+        state.selectTab(state.groups[0].tabs.indexOfFirst { it.name == "README.md" })
+        state.openMarkdownPreview(toSide = false)
+        state.focusGroup(1)
+        compose.waitForIdle()
+        val editor = editorOf(1)
+        editor.requestFocus()
+        compose.waitForIdle()
+        for (page in listOf(TabKind.Settings, TabKind.Welcome, TabKind.MarkdownPreview)) {
+            assertTrue("$page: starts in the second group", editor.isFocused)
+            val before = textOf("app.ts")
+            press(editor)
+            assertNotEquals("control: the key types while its group is focused", before, textOf("app.ts"))
+            // A tap on the page's tab in the first group.
+            state.selectTab(state.groups[0].tabs.indexOfFirst { it.kind == page }, state.groups[0])
+            compose.waitForIdle()
+            assertKeyboardReleased(editor, page)
+            execute(CommandIds.FOCUS_SECOND_GROUP)
+            assertTrue("$page: Ctrl+2 gives the keyboard back", editor.isFocused)
+            // Ctrl+1 with the page already on screen.
+            execute(CommandIds.FOCUS_FIRST_GROUP)
+            assertKeyboardReleased(editor, page)
+            execute(CommandIds.FOCUS_SECOND_GROUP)
+        }
+    }
+
+    @Test
+    fun aPageWithoutAnEditorTakesTheKeyboardFromTheOtherGroup() = pagesWithoutAnEditor(touchMode = false)
+
+    @Test
+    fun aPageWithoutAnEditorTakesTheKeyboardFromTheOtherGroupInTouchMode() = pagesWithoutAnEditor(touchMode = true)
+
+    @Test
+    fun splittingHandsTheKeyboardToTheNewGroup() {
+        boot()
+        editorOf(0).requestFocus()
+        compose.waitForIdle()
+        state.splitEditor()
+        compose.waitForIdle()
+        assertTrue(focusState(), editorOf(1).isFocused)
+        assertFalse(focusState(), editorOf(0).hasFocus())
+    }
+
+    @Test
+    fun mergingTheGroupsKeepsTheKeyboardOnTheFocusedFile() {
+        boot()
+        state.splitEditor()
+        state.openFile("$root/web/app.ts", preview = false) // only in the second group
+        compose.waitForIdle()
+        editorOf(1).requestFocus()
+        compose.waitForIdle()
+        val app = textOf("app.ts")
+        state.compactWindow = true // a rotation to portrait
+        compose.waitForIdle()
+        assertEquals(1, state.groups.size)
+        assertTrue(state.editorFocused)
+        type("M")
+        assertEquals("M$app", textOf("app.ts"))
+    }
+
+    @Test
+    fun theStatusBarShowsTheCaretOfTheGroupTheUserMovedTo() {
+        boot()
+        state.splitEditor() // README.md in both groups
+        compose.waitForIdle()
+        val readme = state.activeModel!!
+        editorOf(0).select(readme.offsetAt(2, 0), readme.offsetAt(2, 0))
+        editorOf(1).select(readme.offsetAt(3, 4), readme.offsetAt(3, 4))
+        compose.waitForIdle()
+        compose.onNodeWithText("Ln 4, Col 5").assertExists()
+        execute(CommandIds.FOCUS_FIRST_GROUP)
+        compose.onNodeWithText("Ln 3, Col 1").assertExists()
+        execute(CommandIds.FOCUS_SECOND_GROUP)
+        compose.onNodeWithText("Ln 4, Col 5").assertExists()
     }
 
     @Test

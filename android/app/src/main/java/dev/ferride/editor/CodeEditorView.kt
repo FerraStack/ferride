@@ -1305,6 +1305,20 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
 
     // ----- focus & blink ------------------------------------------------------------------
 
+    /**
+     * Gives the keyboard up (another editor group is the focused one); true if this view held it. With a
+     * hardware keyboard the framework looks for a new focus target at once and must not pick this view
+     * again, so the view is not focusable while it lets go.
+     */
+    internal fun releaseKeyboard(): Boolean {
+        if (!isFocused) return false
+        isFocusable = false
+        clearFocus()
+        // Sets focusable too.
+        isFocusableInTouchMode = true
+        return true
+    }
+
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (gainFocus) claimSelection()

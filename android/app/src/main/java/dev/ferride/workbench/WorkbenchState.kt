@@ -1235,6 +1235,12 @@ class WorkbenchState(
 
     fun closeTab(index: Int, group: EditorGroup = activeGroup) {
         val tab = group.tabs.getOrNull(index) ?: return
+        // A popup belongs to the focused group's active editor and goes with it, even when the file stays
+        // open in the other group (tabClosed tells the language server only when the last copy closes).
+        if (group === activeGroup && index == group.activeIndex) {
+            lsp.dismissCompletion()
+            lsp.dismissHover()
+        }
         group.tabs.removeAt(index)
         group.activeIndex = when {
             group.tabs.isEmpty() -> -1
@@ -1295,11 +1301,17 @@ class WorkbenchState(
      */
     var editorFocusPending by mutableStateOf(false)
 
+    /**
+     * An editor gave up the keyboard because the focused group shows a page without an editor
+     * (a preview, Settings, Welcome): the next group change hands it to an editor again.
+     */
+    internal var editorKeyboardParked = false
+
     private fun activeGroupChanged() {
         // A popup belongs to the editor it was opened in.
         lsp.dismissCompletion()
         lsp.dismissHover()
-        if (editorFocused) editorFocusPending = true
+        if (editorFocused || editorKeyboardParked) editorFocusPending = true
     }
 
     /**
@@ -1308,6 +1320,7 @@ class WorkbenchState(
      */
     private fun mergeGroups() {
         if (groups.size < 2) return
+        val before = activeGroup
         val active = activeTab
         val first = groups[0]
         val dropped = mutableListOf<EditorTab>()
@@ -1340,6 +1353,8 @@ class WorkbenchState(
         dropped.forEach { tabClosed(it) }
         first.activeIndex = active?.let { a -> first.tabs.indexOfFirst { it === a || (it.kind == a.kind && it.path == a.path) } }
             ?.takeIf { it >= 0 } ?: first.activeIndex.coerceIn(-1, first.tabs.lastIndex)
+        // The focused group went away: its keyboard moves to the remaining one.
+        if (activeGroup !== before) activeGroupChanged()
     }
 
     /**

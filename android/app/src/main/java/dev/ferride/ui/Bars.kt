@@ -67,6 +67,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import dev.ferride.core.FerruxStatus
 import dev.ferride.scm.GitCommandIds
+import dev.ferride.editor.CodeEditorView
 import dev.ferride.editor.EditorActions
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.workbench.CommandIds
@@ -321,7 +322,10 @@ fun StatusBar(state: WorkbenchState, compact: Boolean) {
         }
         val m = tab?.model?.takeIf { !it.isClosed }
         if (m != null) {
-            val head = m.selection.head
+            // The caret the focused editor shows: right after a change of group the document's selection is
+            // still the other view's. A view that has not switched to this document yet is not asked.
+            val head = (state.editor as? CodeEditorView)?.takeIf { it.model === m }?.shownSelection()?.head
+                ?: m.selection.head
             val line = m.lineOfOffset(head)
             val col = head - m.lineStart(line) + 1
             StatusItem(null, "Ln ${line + 1}, Col $col") { state.commands.execute(CommandIds.GOTO_LINE) }

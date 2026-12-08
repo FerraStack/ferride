@@ -215,7 +215,10 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                 view.onInterceptKeyDown = { keyCode, event -> state.onEditorKeyDown(keyCode, event) }
                 view.onFocus = { focused ->
                     state.editorFocused = focused
-                    if (focused) state.focusGroup(state.groups.indexOf(group))
+                    if (focused) {
+                        state.editorKeyboardParked = false
+                        state.focusGroup(state.groups.indexOf(group))
+                    }
                 }
                 // The Explorer context menu is modal: the focused native editor must not take keyboard input behind it.
                 view.inputInert = state.contextMenu != null
@@ -236,6 +239,15 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                     if (state.editorFocusPending) {
                         state.editorFocusPending = false
                         view.requestFocus()
+                    }
+                } else {
+                    // Typing must never edit the unfocused group's file. A pending hand-over to the focused group's
+                    // editor takes the keyboard from this view by itself; otherwise (a preview, Settings or Welcome
+                    // there, which have no editor) this view lets go.
+                    val activeHasEditor = state.activeGroup.activeTab?.model?.isClosed == false
+                    if (!activeHasEditor || !state.editorFocusPending) {
+                        if (view.releaseKeyboard() && !activeHasEditor) state.editorKeyboardParked = true
+                        if (!activeHasEditor) state.editorFocusPending = false
                     }
                 }
             },

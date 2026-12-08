@@ -1,5 +1,6 @@
 package dev.ferride.workbench
 
+import android.view.KeyEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ferride.core.LspCompletion
 import dev.ferride.editor.EditorActions
@@ -637,6 +638,68 @@ class SplitEditorTest {
         s.focusGroup(0)
         assertNull(s.lsp.completionPopup)
         assertNull(s.lsp.hoverPopup)
+    }
+
+    private fun showPopups(s: WorkbenchState, path: String) {
+        s.lsp.showCompletionForTest(CompletionPopupState(path, 0, 0, "", listOf(LspCompletion("alpha", "fn", "alpha()"))))
+        s.lsp.showHoverForTest(HoverPopupState(path, 0, "docs"))
+    }
+
+    @Test
+    fun closingTheActiveTabDismissesItsPopupsThoughTheOtherGroupKeepsTheFile() {
+        val s = stateOn(FakeWorkspaceBackend())
+        s.splitEditor()
+        s.openFile("${s.root}/web/app.ts", preview = false)
+        s.selectTab(0) // main.rs, open in both groups
+        val main = s.activeTab!!
+        val text = main.model!!.text()
+        showPopups(s, main.path)
+        s.requestCloseTab(0)
+        assertEquals("the focused group stays, on its other tab", "app.ts", s.activeTab!!.name)
+        assertNull(s.lsp.completionPopup)
+        assertNull(s.lsp.hoverPopup)
+        for (key in listOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_TAB)) {
+            assertFalse(s.onEditorKeyDown(key, KeyEvent(KeyEvent.ACTION_DOWN, key)))
+        }
+        assertEquals("the other group's copy is untouched", text, s.groups[0].activeTab!!.model!!.text())
+    }
+
+    @Test
+    fun closingATabThatIsNotTheFocusedEditorKeepsThePopups() {
+        val s = stateOn(FakeWorkspaceBackend())
+        s.splitEditor()
+        s.openFile("${s.root}/web/app.ts", preview = false)
+        showPopups(s, s.activeTab!!.path)
+        s.closeTab(0, s.groups[1]) // a background tab of the focused group
+        assertNotNull(s.lsp.completionPopup)
+        assertNotNull(s.lsp.hoverPopup)
+        s.closeTab(0, s.groups[0]) // the other group's active tab
+        assertNotNull(s.lsp.completionPopup)
+        assertNotNull(s.lsp.hoverPopup)
+    }
+
+    @Test
+    fun mergingAwayTheFocusedGroupHandsItsKeyboardOn() {
+        val s = stateOn(FakeWorkspaceBackend())
+        s.splitEditor()
+        s.editorFocused = true
+        showPopups(s, s.activeTab!!.path)
+        assertFalse(s.editorFocusPending)
+        s.compactWindow = true
+        assertTrue(s.editorFocusPending)
+        assertNull(s.lsp.completionPopup)
+        assertNull(s.lsp.hoverPopup)
+    }
+
+    @Test
+    fun mergingIntoTheFocusedGroupMovesNoKeyboard() {
+        val s = stateOn(FakeWorkspaceBackend())
+        s.splitEditor()
+        s.focusGroup(0)
+        s.editorFocused = true
+        s.compactWindow = true
+        assertEquals(1, s.groups.size)
+        assertFalse(s.editorFocusPending)
     }
 
     @Test
