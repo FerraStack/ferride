@@ -2087,13 +2087,12 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         } else {
             val needle = m.textRange(primary.start, primary.end)
             val text = m.text()
-            val taken = sels.map { it.start }.toSet()
             var from = primary.end
             var found = -1
             repeat(2) {
                 if (found >= 0) return@repeat
                 var i = text.indexOf(needle, from)
-                while (i >= 0 && i in taken) i = text.indexOf(needle, i + 1)
+                while (i >= 0 && mergesWithACursor(sels, i, i + needle.length)) i = text.indexOf(needle, i + 1)
                 found = i
                 from = 0
             }
@@ -2101,6 +2100,20 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             m.setSelections(sels + Sel(found, found + needle.length), sels.size)
         }
         afterSelectionChange(fromIme = false)
+    }
+
+    /**
+     * True when selecting [start]..[end] would overlap one of [sels] (sorted, disjoint) or swallow a caret, so the
+     * two would become one. Selections that only touch it stay apart.
+     */
+    private fun mergesWithACursor(sels: List<Sel>, start: Int, end: Int): Boolean {
+        // The first selection that reaches [start]; thousands of cursors, so no scan from the top.
+        var i = sels.binarySearch { if (it.end < start) -1 else 1 }.let { -it - 1 }
+        while (i < sels.size && sels[i].start <= end) {
+            val s = sels[i++]
+            if (s.isEmpty || s.start < end && s.end > start) return true
+        }
+        return false
     }
 
     /** Ctrl+Shift+L (`editor.action.selectHighlights`): select every occurrence of the selection (or word). */
@@ -2125,10 +2138,12 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         val m = beginCursorCommand() ?: return
         val sels = m.selections
         val edge = if (above) sels.first() else sels.last()
-        val line = m.lineOfOffset(edge.head)
+        // The selection's outer end: from the caret inside a multi-line selection the new cursor would land in it.
+        val from = if (above) edge.start else edge.end
+        val line = m.lineOfOffset(from)
         val target = if (above) line - 1 else line + 1
         if (target !in 0 until m.lineCount) return
-        val col = edge.head - m.lineStart(line)
+        val col = from - m.lineStart(line)
         val offset = m.offsetAt(target, col)
         m.setSelections(sels + Sel.caret(offset), sels.size)
         afterSelectionChange(fromIme = false)

@@ -70,20 +70,23 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
         m: EditorModel,
         start: Int,
         end: Int,
-        s: String,
+        typed: String,
         newCursorPosition: Int,
         composing: Boolean,
     ): Boolean {
         val primary = m.selection
         val before = primary.start - start
         val after = end - primary.end
-        if (!composing && s == "\n") {
+        if (!composing && typed == "\n") {
             if (before > 0 || after > 0) m.replaceAroundSelections(before, after, "", true)
             view.clearComposing()
             m.newline()
             view.afterEdit(fromIme = true)
             return true
         }
+        // What the document will really hold: a CRLF file turns each "\n" into two units, and every
+        // offset below is measured in this text.
+        val s = m.normalizeEol(typed)
         // How much of the primary's range stays as it is, at its start and end.
         var head = 0
         var tail = 0
@@ -209,6 +212,13 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
         if (view.inputInert) return false
         val m = view.liveModel ?: return false
         view.claimSelection()
+        if (m.selections.size > 1) {
+            // Each cursor has its own text around it: the core counts the code points at every one.
+            m.deleteCodePointsAroundSelections(beforeLength.coerceAtLeast(0), afterLength.coerceAtLeast(0))
+            view.clearComposing()
+            view.afterEdit(fromIme = true)
+            return true
+        }
         val sel = m.selection
         val before = m.textRange(maxOf(0, sel.start - beforeLength * 2), sel.start)
         val after = m.textRange(sel.end, minOf(m.length, sel.end + afterLength * 2))

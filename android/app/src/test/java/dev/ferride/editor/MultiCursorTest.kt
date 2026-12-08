@@ -205,6 +205,91 @@ class MultiCursorTest {
     }
 
     @Test
+    fun ctrlDNeverAddsAMatchOverlappingASelection() {
+        editor("---")
+        view.select(0, 2)
+        view.addSelectionToNextFindMatch() // the only other "--" is 1..3, over the selected one
+        assertEquals(listOf(Sel(0, 2)), model.selections)
+
+        view.setModel(null)
+        model.close()
+        editor("aaaa")
+        model.setSelections(listOf(Sel(0, 2), Sel(2, 4)), 1)
+        view.addSelectionToNextFindMatch() // 1..3 lies over both
+        assertEquals(listOf(Sel(0, 2), Sel(2, 4)), model.selections)
+    }
+
+    @Test
+    fun ctrlDSkipsAnOverlappingMatchAndDoesNotSwallowACaret() {
+        editor("aaaaaa")
+        model.setSelections(listOf(Sel(0, 2), Sel.caret(4)), 0)
+        // 1..3 overlaps the selection; 2..4 and 3..5 and 4..6 would swallow or start at the caret.
+        view.addSelectionToNextFindMatch()
+        assertEquals(listOf(Sel(0, 2), Sel.caret(4)), model.selections)
+        model.setSelections(listOf(Sel(0, 2)), 0)
+        view.addSelectionToNextFindMatch() // touching is not overlapping
+        assertEquals(listOf(Sel(0, 2), Sel(2, 4)), model.selections)
+    }
+
+    private val fiveLines = "abcd\nefgh\nijkl\nmnop\nqrst" // lines start at 0, 5, 10, 15, 20
+
+    @Test
+    fun aCursorAboveAForwardMultiLineSelectionGoesAboveItsStart() {
+        editor(fiveLines)
+        view.select(6, 17) // line 1 column 1 to line 3 column 2
+        view.insertCursor(above = true)
+        assertEquals(listOf(Sel.caret(1), Sel(6, 17)), model.selections)
+    }
+
+    @Test
+    fun aCursorBelowABackwardMultiLineSelectionGoesBelowItsEnd() {
+        editor(fiveLines)
+        view.select(17, 6)
+        view.insertCursor(above = false)
+        assertEquals(listOf(Sel(17, 6), Sel.caret(22)), model.selections)
+    }
+
+    @Test
+    fun aMultiLineCommitInACrlfFileCanLeaveEveryCursorBeforeIt() {
+        native("a\r\nb")
+        carets(1, 4)
+        keyboard().commitText("(\n)", 0)
+        assertEquals("a(\r\n)\r\nb(\r\n)", model.text())
+        assertEquals(listOf(1, 8), heads)
+    }
+
+    @Test
+    fun aMultiLineCompositionInACrlfFileCoversTheWholeInsertedText() {
+        native("a\r\nb")
+        carets(1, 4)
+        val ic = keyboard()
+        ic.setComposingText("(\n)", 1)
+        assertEquals(listOf(5, 12), heads)
+        assertEquals("the primary's composing region", 8 to 12, view.composingRange())
+        ic.setComposingText("x", 1)
+        assertEquals("ax\r\nbx", model.text())
+    }
+
+    @Test
+    fun deletingCodePointsCountsThemAtEveryCursor() {
+        // The primary caret sits after "c", the other one after an emoji, then the other way round.
+        for (primary in listOf(0, 1)) {
+            native("x😀y\nabc")
+            carets(3, 8, primary = primary)
+            keyboard().deleteSurroundingTextInCodePoints(1, 0)
+            assertEquals("xy\nab", model.text())
+            assertEquals(listOf(1, 5), heads)
+            view.setModel(null)
+            model.close()
+        }
+        native("a😀b\ncde")
+        carets(1, 6)
+        keyboard().deleteSurroundingTextInCodePoints(0, 1)
+        assertEquals("ab\nce", model.text())
+        assertEquals(listOf(1, 4), heads)
+    }
+
+    @Test
     fun cursorsAboveStopAtTheFirstLine() {
         editor("ab\nab")
         view.select(4, 4)

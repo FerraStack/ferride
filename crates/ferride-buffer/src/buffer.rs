@@ -460,6 +460,37 @@ impl Buffer {
         Ok(byte_edits)
     }
 
+    /// Applies one edit per selection (in selection order, each covering its
+    /// selection, none overlapping) and leaves every cursor right after its own
+    /// insertion. [`apply`](Self::apply) maps positions instead, which hands a
+    /// cursor touching the range before it to that range.
+    pub fn apply_per_selection(
+        &mut self,
+        edits: Vec<Edit>,
+        kind: EditKind,
+    ) -> Result<Vec<ByteEdit>, BufferError> {
+        let primary = self.selections.primary_index();
+        let mut delta: isize = 0;
+        let carets: Vec<Selection> = edits
+            .iter()
+            .map(|e| {
+                let inserted = e.text.chars().count();
+                let caret = (e.range.start as isize + delta) as usize + inserted;
+                delta += inserted as isize - e.range.len() as isize;
+                Selection::caret(caret)
+            })
+            .collect();
+        let byte_edits = self.apply(edits, kind)?;
+        if !byte_edits.is_empty()
+            && let Some(mut sels) = Selections::new(carets, primary)
+        {
+            sels.clamp(self.len_chars());
+            self.selections = sels.clone();
+            self.history.set_last_selections_after(sels);
+        }
+        Ok(byte_edits)
+    }
+
     /// Replaces each selection with `text` (multi-cursor typing / paste).
     pub fn insert_at_selections(&mut self, text: &str, kind: EditKind) -> Vec<ByteEdit> {
         let edits = self
@@ -468,7 +499,8 @@ impl Buffer {
             .iter()
             .map(|s| Edit::new(s.start()..s.end(), text))
             .collect();
-        self.apply(edits, kind).expect("selections are always valid")
+        self.apply_per_selection(edits, kind)
+            .expect("selections are always valid")
     }
 
     /// Backspace: deletes each selection, or before each caret: a whole emoji

@@ -98,7 +98,18 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
     override fun replaceAroundSelections(before: Int, after: Int, text: String, typing: Boolean) =
         editEach { s -> Triple(s.start - before, s.end + after, text) }
 
-    override fun deleteAroundSelections(before: Int, after: Int) {
+    override fun deleteAroundSelections(before: Int, after: Int) =
+        deleteAround({ it - before }, { it + after })
+
+    override fun deleteCodePointsAroundSelections(before: Int, after: Int) = deleteAround(
+        { at -> sb.offsetByCodePoints(at, -minOf(before, sb.codePointCount(0, at))) },
+        { at -> sb.offsetByCodePoints(at, minOf(after, sb.codePointCount(at, sb.length))) },
+    )
+
+    /** The fake keeps the text it was given: no line-ending conversion. */
+    override fun normalizeEol(text: String): String = text
+
+    private fun deleteAround(from: (Int) -> Int, to: (Int) -> Int) {
         live()
         val snapshot = Snapshot(sb.toString(), cursors())
         val primary = primaryIndex
@@ -108,8 +119,8 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         for (i in sels.indices.reversed()) {
             val s = sels[i]
             val next = sels.getOrNull(i + 1)?.start ?: sb.length
-            val right = (s.end + after).coerceAtMost(next).coerceAtLeast(s.end).coerceAtMost(sb.length)
-            val left = (s.start - before).coerceAtLeast(sels.getOrNull(i - 1)?.end ?: 0).coerceAtMost(s.start)
+            val right = to(s.end).coerceAtMost(next).coerceAtLeast(s.end).coerceAtMost(sb.length)
+            val left = from(s.start).coerceAtLeast(sels.getOrNull(i - 1)?.end ?: 0).coerceAtMost(s.start)
             if (right == s.end && left == s.start) continue
             changed = true
             sb.delete(s.end, right)

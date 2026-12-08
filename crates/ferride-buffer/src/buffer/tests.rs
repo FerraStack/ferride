@@ -115,6 +115,20 @@ fn rejects_bad_edits() {
 }
 
 #[test]
+fn per_selection_edits_report_overlap_and_move_no_cursor() {
+    let mut b = Buffer::new("abc");
+    let sels = Selections::new(vec![Selection::caret(1), Selection::caret(2)], 1).unwrap();
+    b.set_selections(sels.clone());
+    assert_eq!(
+        b.apply_per_selection(vec![Edit::new(0..2, "x"), Edit::new(1..3, "x")], EditKind::Typing),
+        Err(BufferError::OverlappingEdits)
+    );
+    assert_eq!(b.text(), "abc");
+    assert_eq!(b.selections(), &sels);
+    assert!(!b.can_undo());
+}
+
+#[test]
 fn multi_cursor_typing_and_undo() {
     let mut b = Buffer::new("foo\nbar\nbaz");
     b.set_selections(

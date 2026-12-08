@@ -117,6 +117,10 @@ interface EditorModel {
     fun replaceAroundSelections(before: Int, after: Int, text: String, typing: Boolean)
     /** Multi-cursor `deleteSurroundingText`: [before]/[after] chars around every selection go, the selected text stays. */
     fun deleteAroundSelections(before: Int, after: Int)
+    /** [deleteAroundSelections] counting code points, each cursor over its own text. */
+    fun deleteCodePointsAroundSelections(before: Int, after: Int)
+    /** [text] with the file's line endings: what an edit would really insert. */
+    fun normalizeEol(text: String): String
     /** Newline with auto-indent. */
     fun newline()
     fun backspace()
@@ -223,6 +227,12 @@ class RustEditorModel(private val doc: Document, override val fileName: String) 
     override fun deleteAroundSelections(before: Int, after: Int) {
         doc.deleteAroundSelections(before, after)
     }
+
+    override fun deleteCodePointsAroundSelections(before: Int, after: Int) {
+        doc.deleteCodePointsAroundSelections(before, after)
+    }
+
+    override fun normalizeEol(text: String): String = doc.normalizeEol(text)
 
     override fun newline() {
         doc.newline()
