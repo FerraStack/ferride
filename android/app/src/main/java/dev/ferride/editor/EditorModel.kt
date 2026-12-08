@@ -115,10 +115,14 @@ interface EditorModel {
      * [before] chars before and [after] chars after it with [text].
      */
     fun replaceAroundSelections(before: Int, after: Int, text: String, typing: Boolean)
-    /** Multi-cursor `deleteSurroundingText`: [before]/[after] chars around every selection go, the selected text stays. */
+    /** [before]/[after] UTF-16 units around every selection go, the selected text stays. */
     fun deleteAroundSelections(before: Int, after: Int)
-    /** [deleteAroundSelections] counting code points, each cursor over its own text. */
+    /** [deleteAroundSelections] counting code points, each cursor over its own text (the keyboard's deletions). */
     fun deleteCodePointsAroundSelections(before: Int, after: Int)
+    /** One of [texts] replaces each selection, in document order; as many texts as selections. One undo step. */
+    fun insertEach(texts: List<String>)
+    /** Deletes [ranges] (any order, overlaps allowed) as one undo step; the cursors move with the text. */
+    fun deleteRanges(ranges: List<Sel>)
     /** [text] with the file's line endings: what an edit would really insert. */
     fun normalizeEol(text: String): String
     /** Newline with auto-indent. */
@@ -230,6 +234,14 @@ class RustEditorModel(private val doc: Document, override val fileName: String) 
 
     override fun deleteCodePointsAroundSelections(before: Int, after: Int) {
         doc.deleteCodePointsAroundSelections(before, after)
+    }
+
+    override fun insertEach(texts: List<String>) {
+        doc.insertEach(texts)
+    }
+
+    override fun deleteRanges(ranges: List<Sel>) {
+        doc.deleteRanges(ranges.map { SelectionRange(it.anchor, it.head) })
     }
 
     override fun normalizeEol(text: String): String = doc.normalizeEol(text)

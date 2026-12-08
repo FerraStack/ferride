@@ -805,6 +805,64 @@ impl Document {
         })
     }
 
+    /// Paste spread over several cursors: `texts` holds one text per selection,
+    /// in document order, each replacing its selection. One undo step; every
+    /// cursor ends up after its own text. A different count is an error and
+    /// changes nothing.
+    pub fn insert_each(&self, texts: Vec<String>) -> Result<EditOutcome, FerrideError> {
+        let mut inner = self.lock();
+        let before = inner.buffer.version() as i64;
+        let b = &inner.buffer;
+        let ranges = b.selections().ranges();
+        if texts.len() != ranges.len() {
+            return Err(FerrideError::InvalidArgument {
+                msg: format!("{} texts for {} selections", texts.len(), ranges.len()),
+            });
+        }
+        let edits: Vec<Edit> = ranges
+            .iter()
+            .zip(&texts)
+            .map(|(s, text)| Edit::new(s.start()..s.end(), b.normalize_eol(text)))
+            .collect();
+        let edits = inner
+            .buffer
+            .apply_per_selection(edits, EditKind::Other)
+            .map_err(|e| FerrideError::InvalidArgument { msg: e.to_string() })?;
+        inner.after_edit(&edits, &self.state);
+        Ok(inner.outcome(before))
+    }
+
+    /// Deletes several ranges (any order, overlaps allowed) as one undo step: a
+    /// cut with several cursors. The cursors move with the text, so undo brings
+    /// them back where they were.
+    pub fn delete_ranges(&self, ranges: Vec<SelectionRange>) -> Result<EditOutcome, FerrideError> {
+        let mut inner = self.lock();
+        let before = inner.buffer.version() as i64;
+        let mut spans: Vec<_> = ranges
+            .iter()
+            .map(|r| {
+                let start = inner.utf16(r.anchor.min(r.head));
+                let end = inner.utf16(r.anchor.max(r.head));
+                inner.buffer.widen_crlf(start..end)
+            })
+            .collect();
+        spans.sort_by_key(|r| (r.start, r.end));
+        spans.dedup_by(|next, kept| {
+            let overlaps = next.start <= kept.end;
+            if overlaps {
+                kept.end = kept.end.max(next.end);
+            }
+            overlaps
+        });
+        let edits: Vec<Edit> = spans.into_iter().map(Edit::delete).collect();
+        let edits = inner
+            .buffer
+            .apply(edits, EditKind::Other)
+            .map_err(|e| FerrideError::InvalidArgument { msg: e.to_string() })?;
+        inner.after_edit(&edits, &self.state);
+        Ok(inner.outcome(before))
+    }
+
     /// `text` with its line breaks in the document's line ending: what an edit
     /// would really insert.
     pub fn normalize_eol(&self, text: String) -> String {
