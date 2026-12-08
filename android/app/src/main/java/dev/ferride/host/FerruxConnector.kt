@@ -392,7 +392,7 @@ class FerruxConnector internal constructor(
             return
         }
         if (keepAliveHandle != null) return
-        keepAliveHandle = runCatching { conn!!.keepAlive(KEEPALIVE_REASON) }.getOrNull()
+        keepAliveHandle = runCatching { conn.keepAlive(KEEPALIVE_REASON) }.getOrNull()
     }
 
     private fun releaseKeepAliveImmediate() {
