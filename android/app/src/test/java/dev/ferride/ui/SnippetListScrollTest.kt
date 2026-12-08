@@ -107,6 +107,8 @@ class SnippetListScrollTest {
     private fun rowNodes(): List<SemanticsNode> {
         val view = viewport()
         return compose.onAllNodesWithTag("palette-row").fetchSemanticsNodes()
+            // A row that has scrolled out can stay in the tree, unplaced, where it was last drawn.
+            .filter { it.layoutInfo.isPlaced }
             .filter { it.laidOut().let { r -> r.bottom > view.top + 0.5f && r.top < view.bottom - 0.5f } }
             .sortedBy { it.positionInRoot.y }
     }
@@ -114,7 +116,7 @@ class SnippetListScrollTest {
     private fun textNodes(): List<SemanticsNode> = compose.onAllNodes(
         hasAnyAncestor(hasTestTag("palette-row")) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult),
         useUnmergedTree = true,
-    ).fetchSemanticsNodes()
+    ).fetchSemanticsNodes().filter { node -> generateSequence(node.layoutInfo) { it.parentInfo }.all { it.isPlaced } }
 
     private fun SemanticsNode.layoutResult(): TextLayoutResult {
         val out = mutableListOf<TextLayoutResult>()
