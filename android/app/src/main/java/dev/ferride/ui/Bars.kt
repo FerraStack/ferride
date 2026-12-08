@@ -334,13 +334,14 @@ fun StatusBar(state: WorkbenchState, compact: Boolean, wide: Boolean) {
             val count = cursors.all.size
             val chars = cursors.all.sumOf { it.end - it.start }
             // Always the primary caret's position. A wide window adds how many cursors and how much is
-            // selected; a narrower one has room for neither beside it, so with several cursors their
-            // number goes on a second line and no other item is squeezed.
+            // selected (VS Code's words). A narrower one has room for neither beside it: with several
+            // cursors their number goes on a second line, worded to be no wider than the position, so
+            // no other item gives up room for it.
             val position = if (wide) {
                 val extra = listOfNotNull("$count selections".takeIf { count > 1 }, "$chars selected".takeIf { chars > 0 })
                 at + if (extra.isEmpty()) "" else extra.joinToString(", ", " (", ")")
             } else {
-                at + if (count > 1) "\n$count selections" else ""
+                at + if (count > 1) "\n$count cursors" else ""
             }
             StatusItem(null, position, maxLines = 2) { state.commands.execute(CommandIds.GOTO_LINE) }
             if (!compact) {

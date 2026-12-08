@@ -300,10 +300,10 @@ class WorkbenchScreenshotTest {
     )
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
-    fun phoneMultiCursorDark() = selectionsShot("phone_multi_cursor", true, "Ln 4, Col 15\n7 selections")
+    fun phoneMultiCursorDark() = selectionsShot("phone_multi_cursor", true, "Ln 4, Col 15\n7 cursors")
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
-    fun phoneMultiCursorLight() = selectionsShot("phone_multi_cursor", false, "Ln 4, Col 15\n7 selections")
+    fun phoneMultiCursorLight() = selectionsShot("phone_multi_cursor", false, "Ln 4, Col 15\n7 cursors")
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
     fun tabletMultiCursorDark() = selectionsShot("tablet_multi_cursor", true, "Ln 4, Col 15 (7 selections, 42 selected)")
@@ -327,7 +327,7 @@ class WorkbenchScreenshotTest {
         dark = dark,
         ime = true,
         afterContent = ::composeAtThreeCarets,
-        interact = { assertStatus("Ln 15, Col 9\n3 selections") },
+        interact = { assertStatus("Ln 15, Col 9\n3 cursors") },
     )
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
@@ -360,10 +360,10 @@ class WorkbenchScreenshotTest {
     )
 
     @Test @Config(qualifiers = "w700dp-h900dp-xhdpi")
-    fun mediumSplitMultiCursorDark() = splitCursorsShot("medium_split_multi_cursor", true, "Ln 15, Col 5\n3 selections")
+    fun mediumSplitMultiCursorDark() = splitCursorsShot("medium_split_multi_cursor", true, "Ln 15, Col 5\n3 cursors")
 
     @Test @Config(qualifiers = "w700dp-h900dp-xhdpi")
-    fun mediumSplitMultiCursorLight() = splitCursorsShot("medium_split_multi_cursor", false, "Ln 15, Col 5\n3 selections")
+    fun mediumSplitMultiCursorLight() = splitCursorsShot("medium_split_multi_cursor", false, "Ln 15, Col 5\n3 cursors")
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
     fun tabletSplitMultiCursorDark() = splitCursorsShot("tablet_split_multi_cursor", true, "Ln 15, Col 5 (3 selections)")

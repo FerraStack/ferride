@@ -259,14 +259,19 @@ class UiAuditScreenshotTest {
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
     fun statusLongBranchLight() = statusLongBranch(dark = false)
 
-    /** Several cursors with a larger font: the position and the number of selections are both whole. */
+    /**
+     * Several cursors with a larger font: the position and the number of cursors are both whole, and the
+     * branch name has the room it had with one cursor.
+     */
     private fun statusSeveralCursors(dark: Boolean) {
         val state = show(dark, fontScale = 1.5f)
+        val branchWithOneCursor = text("main").fetchSemanticsNode().size.width
         compose.runOnIdle { (state.editor as CodeEditorView).insertCursor(above = false) }
         compose.waitForIdle()
-        text("Ln 2, Col 1\n2 selections").assertWholeText()
+        text("Ln 2, Col 1\n2 cursors").assertWholeText()
         text("Rust").assertWholeText()
         compose.onNodeWithContentDescription("Notifications").assertIsDisplayed()
+        assertEquals("the second line takes nothing from the branch", branchWithOneCursor, text("main").fetchSemanticsNode().size.width)
         capture("ui_status_multi_cursor_font150", dark)
     }
 
