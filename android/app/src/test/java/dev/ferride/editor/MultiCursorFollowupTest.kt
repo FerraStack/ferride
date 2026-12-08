@@ -162,14 +162,92 @@ class MultiCursorFollowupTest {
         assertFalse(model.canUndo)
     }
 
+    // With any selection, a cursor without one adds nothing: the clipboard holds exactly what Cut removes.
+
+    private class Mixed(val text: String, val selections: List<Sel>, val taken: String, val left: String)
+
+    private val selectionThenCaret = Mixed("one two\nnext", listOf(Sel(0, 3), Sel.caret(6)), "one", " two\nnext")
+    private val caretThenSelection = Mixed("one two\nnext", listOf(Sel.caret(0), Sel(4, 7)), "two", "one \nnext")
+    private val caretOnTheLastSelectedLine =
+        Mixed("one two\nthree four\nfive", listOf(Sel(4, 11), Sel.caret(15)), "two\nthr", "one ee four\nfive")
+    private val caretOnTheLastSelectedCrlfLine =
+        Mixed("one\r\ntwo\r\nsix", listOf(Sel(1, 7), Sel.caret(8)), "ne\r\ntw", "oo\r\nsix")
+    private val caretBetweenTwoSelections =
+        Mixed("one two three", listOf(Sel(0, 3), Sel.caret(5), Sel(8, 13)), "one\nthree", " two ")
+
+    private fun assertCopyTakesOnlyTheSelections(case: Mixed) {
+        for (primary in case.selections.indices) {
+            native(case.text)
+            model.setSelections(case.selections, primary)
+            clip = "stale"
+            view.copy()
+            assertEquals(case.taken, clip)
+            assertEquals(case.text, model.text())
+            assertEquals(case.selections, model.selections)
+        }
+    }
+
+    private fun assertCutThenPasteRestores(case: Mixed) {
+        for (primary in case.selections.indices) {
+            native(case.text)
+            model.setSelections(case.selections, primary)
+            clip = "stale"
+            view.cut()
+            assertEquals(case.taken, clip)
+            assertEquals(case.left, model.text())
+            view.paste()
+            assertEquals(case.text, model.text())
+            view.undo()
+            assertEquals("the paste is one step", case.left, model.text())
+            view.undo()
+            assertEquals("the cut is one step", case.text, model.text())
+            assertFalse(model.canUndo)
+        }
+    }
+
     @Test
-    fun copyOfASelectionAndABareCursorTakesTheTextAndTheLine() {
-        native("one\ntwo")
-        model.setSelections(listOf(Sel(0, 2), Sel.caret(5)), 0)
-        view.copy()
-        assertEquals("on\ntwo", clip)
+    fun copyOfASelectionAndACaretLaterOnItsLine() = assertCopyTakesOnlyTheSelections(selectionThenCaret)
+
+    @Test
+    fun cutOfASelectionAndACaretLaterOnItsLine() = assertCutThenPasteRestores(selectionThenCaret)
+
+    @Test
+    fun copyOfACaretAndASelectionLaterOnItsLine() = assertCopyTakesOnlyTheSelections(caretThenSelection)
+
+    @Test
+    fun cutOfACaretAndASelectionLaterOnItsLine() = assertCutThenPasteRestores(caretThenSelection)
+
+    @Test
+    fun copyOfAMultiLineSelectionAndACaretOnItsLastLine() =
+        assertCopyTakesOnlyTheSelections(caretOnTheLastSelectedLine)
+
+    @Test
+    fun cutOfAMultiLineSelectionAndACaretOnItsLastLine() = assertCutThenPasteRestores(caretOnTheLastSelectedLine)
+
+    @Test
+    fun copyOfAMultiLineCrlfSelectionAndACaretOnItsLastLine() =
+        assertCopyTakesOnlyTheSelections(caretOnTheLastSelectedCrlfLine)
+
+    @Test
+    fun cutOfAMultiLineCrlfSelectionAndACaretOnItsLastLine() =
+        assertCutThenPasteRestores(caretOnTheLastSelectedCrlfLine)
+
+    @Test
+    fun copyOfTwoSelectionsAndACaretBetweenThem() = assertCopyTakesOnlyTheSelections(caretBetweenTwoSelections)
+
+    @Test
+    fun cutOfTwoSelectionsAndACaretBetweenThem() = assertCutThenPasteRestores(caretBetweenTwoSelections)
+
+    @Test
+    fun cuttingOneLineSharedByTwoBareCursorsKeepsBothForUndo() {
+        native("aa\nbb")
+        carets(0, 2)
         view.cut()
-        assertEquals("e\n", model.text())
+        assertEquals("aa\n", clip)
+        assertEquals("bb", model.text())
+        view.undo()
+        assertEquals("aa\nbb", model.text())
+        assertEquals(listOf(0, 2), heads)
     }
 
     @Test
