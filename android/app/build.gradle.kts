@@ -155,6 +155,8 @@ android {
         targetSdk = 36
         versionCode = 2
         versionName = "1.1.0"
+        // The launcher label; builds not signed with the release key replace it (see buildTypes).
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         // Release APKs for GitHub are split per ABI (below); AGP refuses abiFilters
         // together with ABI splits, and the splits' include list does the same job.
         if (!abiSplits) {
@@ -204,7 +206,19 @@ android {
         }
     }
 
+    // A build that is not signed with the release key is a different app, "Ferride (debug)" (dev.ferride.debug):
+    // it installs beside a release install and never takes its place or blocks its next update.
+    // CONTRIBUTING.md, "Debug builds".
+    val debugApplicationIdSuffix = ".debug"
+    val debugVersionNameSuffix = "-debug"
+    val debugAppLabel = "Ferride (debug)"
+
     buildTypes {
+        debug {
+            applicationIdSuffix = debugApplicationIdSuffix
+            versionNameSuffix = debugVersionNameSuffix
+            manifestPlaceholders["appLabel"] = debugAppLabel
+        }
         release {
             // R8: shrinks Compose and material-icons-extended (most of the dex) and unused resources.
             isMinifyEnabled = true
@@ -215,8 +229,12 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             } else if (providers.gradleProperty("ferride.signReleaseWithDebugKey").isPresent) {
                 // CI installs the release build on the emulator to smoke-test R8's output:
-                // `-Pferride.signReleaseWithDebugKey` signs it with the debug key (never for publishing).
+                // `-Pferride.signReleaseWithDebugKey` signs it with the debug key (never for publishing),
+                // under the debug applicationId.
                 signingConfig = signingConfigs.getByName("debug")
+                applicationIdSuffix = debugApplicationIdSuffix
+                versionNameSuffix = debugVersionNameSuffix
+                manifestPlaceholders["appLabel"] = debugAppLabel
             }
         }
     }

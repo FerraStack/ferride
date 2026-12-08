@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Cross-app E2E test with both dev.ferride and dev.ferrux installed on the
-# emulator: verifies Ferrux API permission grant (knownSigner/signature),
+# Cross-app E2E test with the debug Ferride (dev.ferride.debug) and a Ferrux
+# installed as dev.ferrux (CONTRIBUTING.md, "Debug builds") on the emulator: verifies Ferrux API permission grant (knownSigner/signature),
 # live LSP over Ferrux pipes (diagnostics, completion, hover, formatting, save),
 # live Terminal PTY execution in Ferrux, and Open Ferrux Home file tree.
 # Usage: emulator-ferrux-e2e.sh <ferride-apk> <ferrux-apk> <out-dir>
@@ -11,7 +11,7 @@ FERRUX_APK="${2:?usage: emulator-ferrux-e2e.sh <ferride-apk> <ferrux-apk> <out-d
 OUT="${3:?usage: emulator-ferrux-e2e.sh <ferride-apk> <ferrux-apk> <out-dir>}"
 mkdir -p "$OUT"
 
-FERRIDE=dev.ferride
+FERRIDE=dev.ferride.debug
 FERRUX=dev.ferrux
 
 log() { echo "== e2e: $*"; }
@@ -156,7 +156,7 @@ settings_json="$(python3 -c 'import json,sys; print(json.dumps({"ferride.lsp.ena
 printf '%s\n' "$settings_json" | adb shell "run-as $FERRIDE sh -c 'mkdir -p files && cat > files/settings.json'"
 
 adb logcat -c || true
-adb shell am start -W -n "$FERRIDE/.MainActivity" >/dev/null
+adb shell am start -W -n "$FERRIDE/dev.ferride.MainActivity" >/dev/null
 sleep 8
 alive "launch"
 expect_text "Rust" "status bar language of main.rs"
