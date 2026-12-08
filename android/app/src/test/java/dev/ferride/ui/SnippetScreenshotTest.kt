@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.ferride.editor.CodeEditorView
 import dev.ferride.editor.Sel
 import dev.ferride.workbench.CommandIds
 import dev.ferride.workbench.FakeWorkspaceBackend
@@ -76,8 +77,17 @@ class SnippetScreenshotTest {
         compose.waitForIdle()
         compose.runOnIdle { setup(state) }
         compose.waitForIdle()
-        // A message (the import's result) is on screen in the frame, not already timed out.
-        state.message?.let { compose.onNodeWithText(it).assertExists() }
+        // A message (the import's result) is on screen in the frame, not already timed out: all of it, and
+        // under the editor rather than over its rows.
+        state.message?.let {
+            val shown = compose.onNodeWithText(it).fetchSemanticsNode()
+            assertEquals("the whole message is visible", shown.size.height.toFloat(), shown.boundsInWindow.height, 0.5f)
+            compose.runOnIdle {
+                val view = state.editor as CodeEditorView
+                val at = IntArray(2).also(view::getLocationInWindow)
+                assertTrue("$name: the message covers the editor", at[1] + view.height <= shown.boundsInWindow.top)
+            }
+        }
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/${name}_${if (dark) "dark" else "light"}.png")
     }
 

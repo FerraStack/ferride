@@ -115,7 +115,8 @@ pub const MAX_PREFIX: usize = 64;
 /// snippets is refused whole, so a wrong file never replaces working snippets: the file must be an
 /// object with at least one entry, every entry an object with a `body` (a string or an array of
 /// strings), a `prefix` (a string or an array of strings, each at most [`MAX_PREFIX`] UTF-16 units) and
-/// a `description` (a string) when it has them, every body must expand within the limits, and no `/*` comment may be left open.
+/// a `description` (a string) when it has them, every body must expand within the limits, no `/*` comment may be left open,
+/// and no object at any depth may write a key twice (only the last value would be read, hiding a wrong one).
 pub fn parse_snippets_strict(source: &str) -> Result<Vec<Snippet>, SnippetError> {
     let (cleaned, open_comment) = clean_jsonc(source);
     if open_comment {
@@ -123,7 +124,14 @@ pub fn parse_snippets_strict(source: &str) -> Result<Vec<Snippet>, SnippetError>
             "the file has a /* comment that is never closed".into(),
         ));
     }
-    let Value::Object(entries) = serde_json::from_str(&cleaned)? else {
+    let value: Value = serde_json::from_str(&cleaned)?;
+    // The map in `value` keeps only the last of two equal keys, so this is checked on the text.
+    if let Some(key) = duplicate_key(&cleaned) {
+        return Err(SnippetError::Invalid(format!(
+            "the key \"{key}\" is written twice in the same object"
+        )));
+    }
+    let Value::Object(entries) = value else {
         return Err(SnippetError::NotAnObject);
     };
     if entries.is_empty() {
@@ -159,7 +167,9 @@ pub fn parse_snippets_strict(source: &str) -> Result<Vec<Snippet>, SnippetError>
             let shown: String = long.chars().take(16).collect();
             return Err(bad(
                 &name,
-                &format!("has a prefix longer than {MAX_PREFIX} UTF-16 units (an emoji is 2) (\"{shown}…\")"),
+                &format!(
+                    "has a prefix longer than {MAX_PREFIX} UTF-16 units (the emoji 😀, U+1F600, counts as 2) (\"{shown}…\")"
+                ),
             ));
         }
         let description = match entry.get("description") {
@@ -178,6 +188,42 @@ pub fn parse_snippets_strict(source: &str) -> Result<Vec<Snippet>, SnippetError>
         });
     }
     Ok(list)
+}
+
+/// The first key written twice in one object of `json`, which `serde_json` has already read (so it is
+/// well formed and no deeper than its recursion limit). Keys are compared as they read: `"\u0061"` is `"a"`.
+fn duplicate_key(json: &str) -> Option<String> {
+    let bytes = json.as_bytes();
+    // The keys met so far in each open object (an array's set stays empty).
+    let mut open: Vec<HashSet<String>> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' | b'[' => open.push(HashSet::new()),
+            b'}' | b']' => {
+                open.pop();
+            }
+            b'"' => {
+                let start = i;
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+                let end = (i + 1).min(bytes.len());
+                // Only a key is followed by a colon.
+                if json[end..].trim_start().starts_with(':')
+                    && let Ok(key) = serde_json::from_str::<String>(&json[start..end])
+                    && let Some(keys) = open.last_mut()
+                    && let Some(twice) = keys.replace(key)
+                {
+                    return Some(twice);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Drops a BOM, comments and trailing commas (outside strings) so `serde_json` can read it.

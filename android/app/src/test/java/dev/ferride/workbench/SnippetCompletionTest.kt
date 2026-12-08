@@ -1217,6 +1217,32 @@ class SnippetCompletionTest {
     }
 
     @Test
+    fun aKeyWrittenTwiceNeverReplacesTheInstalledFileOrItsBackup() {
+        val dir = temp.newFolder("snippets")
+        val store = fileStore(dir)
+        store.install("rust", helloFile)
+        store.install("rust", secondFile) // the first one is now the backup
+        val active = File(dir, "rust.json")
+        val backup = File(dir, "rust.json.bak")
+        val activeBytes = active.readBytes()
+        val backupBytes = backup.readBytes()
+        val names = dir.list()!!.sorted()
+
+        val twice = mapOf(
+            "a" to """{"a":4,"a":{"body":"new"}}""", // the later value used to hide the wrong one
+            "prefix" to """{"a":{"prefix":4,"prefix":"r","body":"new"}}""",
+        )
+        for ((key, source) in twice) {
+            val e = assertThrowsAny { store.install("rust", source) }
+            assertTrue(e.message.orEmpty(), "the key \"$key\" is written twice in the same object" in e.message.orEmpty())
+        }
+        assertTrue("the active file is byte for byte as it was", activeBytes.contentEquals(active.readBytes()))
+        assertTrue("so is the backup", backupBytes.contentEquals(backup.readBytes()))
+        assertEquals("and nothing else was left in the folder", names, dir.list()!!.sorted())
+        assertEquals(listOf("Bye"), store.forLanguage("rust").map { it.name })
+    }
+
+    @Test
     fun malformedJsoncNeverReplacesTheInstalledFileOrItsBackup() {
         val dir = temp.newFolder("snippets")
         val store = fileStore(dir)
@@ -1255,6 +1281,7 @@ class SnippetCompletionTest {
         var failWrite = false
         var failRename = 0 // the nth rename fails (1-based), 0 = never
         var throwRenames = emptySet<Int>() // these renames (1-based) throw instead of returning false
+        var failCopyBack = false // the copy that puts the old file back when its rename fails
         private var creates = 0
         private var renames = 0
         val write = userSnippetWriter(
@@ -1274,6 +1301,13 @@ class SnippetCompletionTest {
                 val n = ++renames
                 if (n in throwRenames) throw java.io.IOException("rename $n threw")
                 n != failRename && from.renameTo(to)
+            },
+            copyBack = { from, to ->
+                if (failCopyBack) {
+                    to.writeText(from.readText().take(3)) // a short write again
+                    throw java.io.IOException("copy back threw")
+                }
+                from.copyTo(to, overwrite = true)
             },
         )
 
@@ -1331,14 +1365,39 @@ class SnippetCompletionTest {
     }
 
     @Test
-    fun whenTheBackupRenameThrowsTheNewFileIsTakenBackOutAndTheOldBytesAreKeptIfThatThrowsToo() {
+    fun whenBothTheBackupRenameAndTheRenameBackThrowTheOldFileIsStillPutBack() {
         val w = FailingWrites()
         w.throwRenames = setOf(2, 3) // the backup, then putting the old file back
         val e = assertThrowsAny { w.write("rust", byeInstalled) }
+        assertNothingChanged(w) // the active path holds the old file again, not the refused text
+        assertEquals("the first failure stays the cause", "rename 2 threw", e.cause?.message)
+        assertEquals(listOf("rename 3 threw"), e.cause?.suppressed?.map { it.message })
+    }
+
+    @Test
+    fun aRenameBackThatOnlyReturnsFalseIsMadeUpForByTheCopyToo() {
+        val w = FailingWrites()
+        w.throwRenames = setOf(2)
+        w.failRename = 3
+        val e = assertThrowsAny { w.write("rust", byeInstalled) }
+        assertNothingChanged(w)
+        assertEquals("rename 2 threw", e.cause?.message)
+    }
+
+    @Test
+    fun whenTheOldFileCantBePutBackAtAllTheRefusedTextIsNotLeftInstalled() {
+        val w = FailingWrites()
+        w.throwRenames = setOf(2, 3)
+        w.failCopyBack = true
+        val e = assertThrowsAny { w.write("rust", byeInstalled) }
         assertTrue(e.message.orEmpty(), "couldn't put the old one back" in e.message.orEmpty())
+        assertFalse("neither the refused text nor half a copy is active", w.active.exists())
         val kept = w.dir.listFiles()!!.filter { it.name.endsWith(".tmp") }
         assertEquals("the only copy of the old file is kept", listOf(secondFile), kept.map { it.readText() })
+        assertTrue("and the error names it: ${e.message}", kept.single().name in e.message.orEmpty())
         assertEquals("the backup is as it was", helloFile, w.backup.readText())
+        assertEquals("rename 2 threw", e.cause?.message)
+        assertEquals(listOf("rename 3 threw", "copy back threw"), e.cause?.suppressed?.map { it.message })
     }
 
     @Test

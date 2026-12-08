@@ -153,6 +153,14 @@ fun FerrideWorkbench(
                             }
                             Column(Modifier.weight(1f).fillMaxHeight().background(colors.editorBackground)) {
                                 EditorArea(state, Modifier.weight(1f))
+                                // The message has a row of its own: the editor shrinks instead of being covered. Under a
+                                // scrim it is drawn over the workbench instead (below).
+                                val msg = state.message
+                                if (msg != null && scrimCount == 0 && state.contextMenu == null) {
+                                    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                                        MessageToast(msg) { state.message = null }
+                                    }
+                                }
                                 if (state.panelVisible) Panel(state, Modifier.height(panelHeight))
                             }
                         }
@@ -233,26 +241,37 @@ fun FerrideWorkbench(
                         delay(4000)
                         if (state.message == msg) state.message = null
                     }
-                    // Above the status and activity bars, and above the symbols row (45 dp) when it is shown.
+                    // Over a scrim (the drawer, the palette, a Git quick input) the editor is covered already, and the
+                    // message must not be hidden behind it: above the status and activity bars, and above the symbols
+                    // row (45 dp) when it is shown. Otherwise it sits in its own row under the editor (above).
                     val above = if (showSymbols) 80.dp + 45.dp else 80.dp
                     // Not drawn while a context menu is open: the menu is modal, so the toast neither takes the outside
                     // tap nor is announced behind it. The timer above keeps running.
-                    if (state.contextMenu == null) Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = above), contentAlignment = Alignment.BottomCenter) {
-                        Text(
-                            msg,
-                            color = colors.inputForeground,
-                            fontSize = 13.sp,
-                            modifier = Modifier
-                                // Announced by screen readers when it appears (it disappears after 4 s).
-                                .semantics { liveRegion = LiveRegionMode.Polite }
-                                .padding(horizontal = 16.dp)
-                                .background(colors.quickInputBackground, RoundedCornerShape(6.dp))
-                                .clickable { state.message = null }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                        )
+                    if (scrimCount > 0 && state.contextMenu == null) {
+                        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = above), contentAlignment = Alignment.BottomCenter) {
+                            MessageToast(msg) { state.message = null }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+/** The workbench's passing message; tapping it dismisses it. */
+@Composable
+private fun MessageToast(message: String, onDismiss: () -> Unit) {
+    val colors = LocalWorkbenchColors.current
+    Text(
+        message,
+        color = colors.inputForeground,
+        fontSize = 13.sp,
+        modifier = Modifier
+            // Announced by screen readers when it appears (it disappears after 4 s).
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .padding(horizontal = 16.dp)
+            .background(colors.quickInputBackground, RoundedCornerShape(6.dp))
+            .clickable(onClick = onDismiss)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    )
 }

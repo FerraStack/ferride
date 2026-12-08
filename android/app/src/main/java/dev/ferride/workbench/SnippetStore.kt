@@ -67,33 +67,49 @@ class SnippetStore(
 
 /**
  * Keeps the user's snippet files in [dir] as `<language>.json`. A file it replaces stays beside it as
- * `<language>.json.bak`. Publication is staged so a failure at any step leaves the file and its backup
- * exactly as they were: the new text and a copy of the current file are first written to temporary files
- * of their own ([createTemp]: a name no other import uses, so two writers never share one), then the new
- * text is renamed over the file and the copy over the backup; if the second rename fails the first is
- * undone (a rename that throws counts as one that returns false, and each rename is taken to be atomic:
- * it happened or it didn't). The backup is never touched before the new text is safely on disk. The
- * caller serializes the writers of one language ([SnippetStore.install]); the temporary files of a
- * failure are removed.
- * [writeTemp] and [rename] are the steps a test makes fail.
+ * `<language>.json.bak`. Publication is staged so a failure leaves the file and its backup as they
+ * were: the new text and a copy of the current file are first written to temporary files of their own
+ * ([createTemp]: a name no other import uses, so two writers never share one), then the new text is
+ * renamed over the file and the copy over the backup; if the second rename fails the first is undone
+ * (a rename that throws counts as one that returns false, and each rename is taken to be atomic: it
+ * happened or it didn't). When the rename that puts the old file back fails too, the old bytes are
+ * copied over the new ones; when even that fails, the file is removed so the refused text is not left
+ * installed, and the old bytes stay in the temporary file the error names. The error's cause is the
+ * first exception thrown, with the later ones suppressed in it. The backup is never touched before the
+ * new text is safely on disk. The caller serializes the writers of one language
+ * ([SnippetStore.install]); the other temporary files of a failure are removed.
+ * [createTemp], [writeTemp], [rename] and [copyBack] are the steps a test makes fail.
  */
 fun userSnippetWriter(
     dir: File,
     createTemp: (dir: File, language: String) -> File = { d, language -> File.createTempFile(".install-$language-", ".tmp", d) },
     writeTemp: (file: File, text: String) -> Unit = { file, text -> file.writeText(text) },
     rename: (from: File, to: File) -> Boolean = { from, to -> from.renameTo(to) },
+    copyBack: (from: File, to: File) -> Unit = { from, to -> from.copyTo(to, overwrite = true) },
 ): (language: String, text: String) -> Unit = { language, text ->
     dir.mkdirs()
     val target = File(dir, "$language.json")
     val backup = File(dir, "$language.json.bak")
     val staged = ArrayList<File>()
     // A step that throws instead of returning false is a failure like any other: it is undone the
-    // same way, and its exception is kept as the cause of the error that is reported.
+    // same way. The first exception is the cause of the error that is reported; a later one (of the
+    // undoing) is added to it as suppressed and never takes its place.
     var cause: Exception? = null
+    fun note(e: Exception) {
+        val first = cause
+        if (first == null) cause = e else first.addSuppressed(e)
+    }
     fun move(from: File, to: File): Boolean = try {
         rename(from, to)
     } catch (e: Exception) {
-        cause = e
+        note(e)
+        false
+    }
+    fun putBack(previous: File): Boolean = move(previous, target) || try {
+        copyBack(previous, target)
+        true
+    } catch (e: Exception) {
+        note(e)
         false
     }
     fun fail(what: String): Nothing = throw IllegalStateException(what, cause)
@@ -109,7 +125,8 @@ fun userSnippetWriter(
         if (!move(fresh, target)) fail("couldn't replace $language.json")
         if (previous != null && !move(previous, backup)) {
             // Put the file back as it was; the backup was not touched.
-            if (!move(previous, target)) {
+            if (!putBack(previous)) {
+                target.delete() // neither the refused text nor half a copy stays installed
                 staged -= previous // its bytes are the only copy of the old file: keep them
                 fail("couldn't back up $language.json, and couldn't put the old one back (it is in ${previous.name})")
             }

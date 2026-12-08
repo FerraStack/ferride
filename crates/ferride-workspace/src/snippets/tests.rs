@@ -1088,10 +1088,66 @@ fn an_import_refuses_a_prefix_longer_than_the_completion_window_can_replace() {
         r#"{{ "a": {{ "prefix": "{}", "body": "x" }} }}"#,
         "\u{1F600}".repeat(MAX_PREFIX / 2 + 1)
     );
+    let e = parse_snippets_strict(&astral).unwrap_err().to_string();
     assert!(
-        parse_snippets_strict(&astral).is_err(),
-        "33 emoji are 66 UTF-16 units"
+        e.contains("longer than 64 UTF-16 units (the emoji 😀, U+1F600, counts as 2)"),
+        "33 of U+1F600 are 66 UTF-16 units: {e}"
     );
+    // "An emoji" has no one length: 👩‍💻 (two emoji and a joiner) is 5 units, so 12 of them and 4
+    // letters are at the limit and 13 of them are past it.
+    let joined = |prefix: String| format!(r#"{{ "a": {{ "prefix": "{prefix}", "body": "x" }} }}"#);
+    let woman_technologist = "\u{1F469}\u{200D}\u{1F4BB}";
+    assert!(parse_snippets_strict(&joined(woman_technologist.repeat(12) + "abcd")).is_ok());
+    assert!(parse_snippets_strict(&joined(woman_technologist.repeat(13))).is_err());
     // The file the user keeps by hand still loads whatever the prefix length.
     assert_eq!(parse_snippets(&at(MAX_PREFIX + 1)).unwrap().len(), 1);
+}
+
+#[test]
+fn an_import_refuses_a_key_written_twice_in_any_object() {
+    for (what, key, source) in [
+        (
+            "an entry whose later value hides a number",
+            "a",
+            r#"{"a":4,"a":{"body":"new"}}"#,
+        ),
+        (
+            "two entries of one name",
+            "a",
+            r#"{"a":{"body":"x"},"b":{"body":"y"},"a":{"body":"z"}}"#,
+        ),
+        (
+            "a prefix that hides a number",
+            "prefix",
+            r#"{"a":{"prefix":4,"prefix":"r","body":"new"}}"#,
+        ),
+        ("two bodies", "body", r#"{"a":{"body":7,"body":"new"}}"#),
+        (
+            "the same key spelled with an escape",
+            "body",
+            r#"{"a":{"body":"x","bod\u0079":"y"}}"#,
+        ),
+        (
+            "an object in a list in an unread field",
+            "k",
+            r#"{"a":{"body":"x","extra":[{"j":1},{"k":1,"k":2}]}}"#,
+        ),
+        (
+            "a comment between the key and its colon",
+            "n",
+            "{\"a\":{\"body\":\"x\",\"n\" /* c */ :1,\"n\" // c\n :2,},}",
+        ),
+    ] {
+        let e = parse_snippets_strict(source).unwrap_err().to_string();
+        assert_eq!(
+            e,
+            format!("the key \"{key}\" is written twice in the same object"),
+            "{what}"
+        );
+    }
+    // One name in different objects, and braces, quotes and colons inside strings, are no repeat.
+    let fine = r#"{"body":{"body":"{\"body\": 1, \"body\": 2}","description":"a: \\","extra":[{"k":1},{"k":2},"k","k"]},"b":{"body":"y","prefix":["b","b"]}}"#;
+    assert_eq!(parse_snippets_strict(fine).unwrap().len(), 2);
+    // The reader of the files the user keeps by hand still takes the last value.
+    assert_eq!(parse_snippets(r#"{"a":4,"a":{"body":"new"}}"#).unwrap().len(), 1);
 }
