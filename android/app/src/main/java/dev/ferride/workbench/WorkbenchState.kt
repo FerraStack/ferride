@@ -21,7 +21,11 @@ import dev.ferride.core.markdownBlocks
 import dev.ferride.editor.EditorActions
 import dev.ferride.editor.EditorModel
 import dev.ferride.editor.Sel
+import dev.ferride.editor.Snippet
+import dev.ferride.editor.Snippets
 import dev.ferride.editor.TopAnchor
+import dev.ferride.editor.readableMessage
+import dev.ferride.editor.snippetOffsets
 import dev.ferride.scm.CredentialStore
 import dev.ferride.scm.InMemoryCredentialStore
 import dev.ferride.scm.NoScmProvider
@@ -32,6 +36,7 @@ import dev.ferride.theme.DarkModern
 import dev.ferride.theme.LightModern
 import dev.ferride.theme.WorkbenchColors
 import java.io.Closeable
+import java.util.Calendar
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -726,6 +731,9 @@ class WorkbenchState(
     /** Copies text to the system clipboard (set by the UI). */
     var setClipboard: (String) -> Unit = {}
 
+    /** The system clipboard's text, or null when it is empty or can't be read (set by the UI; `$CLIPBOARD` of a snippet). */
+    var getClipboard: () -> String? = { null }
+
     private val rootNode: FileNode get() = FileNode(backend.name, backend.root, "", true, false)
 
     /** Folder that new files go into: the given one, else the active file's folder, else the root. */
@@ -1229,6 +1237,10 @@ class WorkbenchState(
         val m = activeModel ?: return
         val matches = find.matches(m.text())
         if (matches.isEmpty()) return
+        // The matches are positions in the text as it is now: a snippet that is still being walked would
+        // rewrite its mirrors between the edits and shift every later position (as it does for Format
+        // Document, the walk ends before the batch; the text stays as it is).
+        editor?.endSnippet()
         // Back to front so offsets stay valid.
         matches.asReversed().forEach { r -> editor?.replaceRange(r.first, r.last + 1, find.replacement) }
         message = "Replaced ${matches.size} occurrences"
@@ -1522,7 +1534,13 @@ class WorkbenchState(
                     lsp.dismissCompletion()
                 }
                 KeyEvent.KEYCODE_TAB -> {
-                    if (!event.isCtrlPressed && popup.filteredItems.isNotEmpty()) {
+                    // On a choice stop Tab keeps the shown option and goes on to the next stop.
+                    if (!event.isCtrlPressed && !popup.isChoice && popup.filteredItems.isNotEmpty()) {
+                        if (editor?.snippetActive == true) {
+                            // Tab and Shift+Tab walk the snippet's stops (Enter accepts a row): the stale rows go, the key goes on.
+                            lsp.dismissCompletion()
+                            return false
+                        }
                         lsp.acceptCompletion()
                         return true
                     }
@@ -1594,6 +1612,15 @@ class WorkbenchState(
         cmd(CommandIds.CHANGE_ENCODING, "Change File Encoding", null, enabled = { activeTab?.kind == TabKind.File }) {
             showQuickPick(encodingActionPick())
         }
+        cmd(CommandIds.INSERT_SNIPPET, "Insert Snippet", "Snippets", enabled = hasEditor) {
+            showQuickPick(snippetPick())
+        }
+        cmd(
+            CommandIds.IMPORT_SNIPPETS,
+            "Import Snippets File…",
+            "Snippets",
+            enabled = { pickSnippetsFile != null && snippetInstaller != null },
+        ) { pickSnippetsFile?.invoke() }
         val isMarkdown = { activeTab?.kind == TabKind.File && activeModel?.language == "markdown" }
         cmd(CommandIds.MARKDOWN_PREVIEW, "Open Preview", "Markdown", KeyChord.ctrl(KeyEvent.KEYCODE_V, shift = true), isMarkdown) {
             openMarkdownPreview(toSide = false)
@@ -1772,6 +1799,138 @@ class WorkbenchState(
                 tab.encodingLabel = previous.second
                 message = it.message
             }
+        }
+    }
+
+    // ----- snippets ---------------------------------------------------------------
+
+    /**
+     * Snippets for a language id (VS Code snippet JSON): the app reads the
+     * built-in ones from assets and the user's from `files/snippets/` (see
+     * [SnippetStore]); tests pass their own.
+     */
+    var snippetLoader: (String) -> List<Snippet> = { emptyList() }
+
+    /** The clock behind `CURRENT_YEAR` and friends. */
+    var snippetClock: () -> Calendar = { Calendar.getInstance() }
+
+    /**
+     * Installs a user snippets file for a language id and returns how many snippets it holds (set by the
+     * app: [SnippetStore.install]). Null where user snippets can't be stored.
+     */
+    var snippetInstaller: ((language: String, json: String) -> Int)? = null
+
+    /** Shows the system file picker for Snippets: Import Snippets File (set by the app); the file comes back to [importSnippets]. */
+    var pickSnippetsFile: (() -> Unit)? = null
+
+    /**
+     * Installs the picked snippets file [fileName] with [text]. Its language is its name (`rust.json`,
+     * `rust.code-snippets`) when that is a language id, else the active file's language. It replaces
+     * the user's snippets of that language; a file that isn't a snippets file changes nothing.
+     */
+    fun importSnippets(fileName: String, text: String) {
+        val install = snippetInstaller ?: run {
+            message = "User snippets can't be imported here"
+            return
+        }
+        val language = fileName.substringBefore('.').takeIf { Languages.get(it) != null }
+            ?: activeModel?.language?.takeIf { Languages.get(it) != null }
+        if (language == null) {
+            message = "Name the file after its language (rust.json) or open a file of that language first"
+            return
+        }
+        // Checking every entry (each body is expanded once) and writing the file is not main-thread work.
+        scope.launch {
+            withContext(io) { runCatching { install(language, text) } }
+                .onSuccess { count ->
+                    // A popup that is open keeps the rows it was built with: they go, the server's stay.
+                    lsp.onSnippetsReplaced(language)
+                    message = "Imported $count snippet${if (count == 1) "" else "s"} for ${Languages.displayName(language)}"
+                    log("Imported $fileName as the $language snippets ($count)")
+                }
+                .onFailure { message = "Couldn't import $fileName: ${it.readableMessage()}" }
+        }
+    }
+
+    /** The editor selected a snippet tab stop (see [LspManager.onSnippetStop]). */
+    fun onSnippetStop(tab: EditorTab, start: Int, end: Int, choices: List<String>) =
+        lsp.onSnippetStop(tab, start, end, choices)
+
+    /** The snippets that apply to [tab]'s language, offered by prefix as the user types. */
+    fun snippetsFor(tab: EditorTab?): List<Snippet> {
+        val model = tab?.model?.takeIf { !it.isClosed && tab.kind == TabKind.File } ?: return emptyList()
+        return runCatching { snippetLoader(model.language ?: Languages.PLAIN_TEXT_ID) }.getOrDefault(emptyList())
+    }
+
+    /** Snippets: Insert Snippet — the active language's snippets by prefix and name. */
+    fun snippetPick(): QuickPick = QuickPick("Select a snippet") {
+        val tab = activeTab
+        val model = tab?.model?.takeIf { !it.isClosed }
+        val list = snippetsFor(tab)
+        if (list.isEmpty()) {
+            listOf(PaletteItem("No snippets for ${Languages.displayName(model?.language)}") {})
+        } else {
+            list.sortedBy { it.prefixes.firstOrNull() ?: it.name }.map { sn ->
+                PaletteItem(
+                    label = sn.prefixes.firstOrNull() ?: sn.name,
+                    description = sn.description ?: sn.name,
+                ) {
+                    paletteOpen = false
+                    quickPick = null
+                    insertSnippet(sn)
+                }
+            }
+        }
+    }
+
+    /**
+     * Expands [snippet] for the active editor (indentation, tabs, variables)
+     * and inserts it, selecting its first tab stop. It replaces the selection,
+     * or the text from [replaceFrom] to the caret (the prefix just typed).
+     */
+    fun insertSnippet(snippet: Snippet, replaceFrom: Int? = null) {
+        val tab = activeTab ?: return
+        val model = tab.model?.takeIf { !it.isClosed } ?: return
+        val sel = model.selection
+        val start = if (replaceFrom != null) replaceFrom.coerceIn(0, sel.head) else sel.start
+        val end = if (replaceFrom != null) sel.head else sel.end
+        val line = model.lineOfOffset(start)
+        val lineText = model.textRange(model.lineStart(line), model.lineEnd(line))
+        val indent = lineText.takeWhile { it == ' ' || it == '\t' }
+        val tabText = if (settings.insertSpaces) " ".repeat(settings.tabSize) else "\t"
+        val selected = if (replaceFrom != null) "" else model.textRange(start, end)
+        val column = (start - model.lineStart(line)).coerceIn(0, lineText.length)
+        var wordStart = column
+        while (wordStart > 0 && CompletionPopupState.isWordChar(lineText[wordStart - 1])) wordStart--
+        var wordEnd = column
+        while (wordEnd < lineText.length && CompletionPopupState.isWordChar(lineText[wordEnd])) wordEnd++
+        val variables = snippetVariables(
+            tab.name, tab.path, backend.root, backend.name, selected, lineText, line, snippetClock(),
+            currentWord = lineText.substring(wordStart, wordEnd),
+            clipboard = runCatching { getClipboard() }.getOrNull().orEmpty(),
+            workspaceFolder = backend.root.takeIf { it.startsWith('/') }.orEmpty(),
+        )
+        // A body past the expansion limits is refused before anything is written: the document stays as it is.
+        val expanded = runCatching { Snippets.expand(snippet.body, indent, tabText, variables) }
+            .getOrElse {
+                message = "Can't insert \"${snippet.name}\": ${it.readableMessage()}"
+                lsp.dismissCompletion()
+                return
+            }
+        val editor = editor
+        if (editor != null) {
+            model.selection = Sel(start, end)
+            editor.insertSnippet(expanded)
+        } else {
+            // No editor view yet: insert the text and select the first stop (no Tab navigation).
+            model.sealUndoGroup()
+            val inserted = model.replace(start, end, expanded.text, false)
+            model.sealUndoGroup()
+            // The model may have converted line endings: place the stop on the text it holds.
+            val offsets = snippetOffsets(expanded.text, model.textRange(start, inserted.coerceIn(start, model.length)))
+            val first = expanded.stops.first().ranges.first()
+            model.selection = Sel(start + offsets[first.first], start + offsets[first.last + 1])
+            onEditorChanged(tab, true)
         }
     }
 

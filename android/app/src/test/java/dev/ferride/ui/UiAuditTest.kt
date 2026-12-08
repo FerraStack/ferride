@@ -472,6 +472,53 @@ class UiAuditTest {
         ).assertExists()
     }
 
+    /** The message has a row of its own under the editor; only over a scrim is it drawn on top of the workbench. */
+    @Test
+    fun messageShrinksTheEditorInsteadOfCoveringItsRows() {
+        val state = workbench()
+        state.start("src/main.rs")
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.runOnIdle { state.sideBarVisible = false }
+        compose.waitForIdle()
+        val view = state.editor as CodeEditorView
+        val message = "Couldn't import rust.json: \"long\" has a prefix longer than 64 UTF-16 units " +
+            "(the emoji 😀, U+1F600, counts as 2) (\"aaaaaaaaaaaaaaaa…\")"
+        for (panel in listOf(false, true)) {
+            compose.runOnIdle { state.panelVisible = panel }
+            compose.waitForIdle()
+            val full = compose.runOnIdle { view.height }
+            compose.runOnIdle { state.message = message }
+            compose.waitForIdle()
+            val toast = compose.onNode(hasText(message)).assertIsDisplayed().fetchSemanticsNode()
+            assertEquals("panel=$panel: the whole message is visible", toast.size.height.toFloat(), toast.boundsInWindow.height, 0.5f)
+            compose.runOnIdle {
+                val at = IntArray(2).also(view::getLocationInWindow)
+                assertTrue("panel=$panel: the editor gave up the room: ${view.height} of $full", view.height < full)
+                assertTrue("panel=$panel: the editor ends above the message", at[1] + view.height <= toast.boundsInWindow.top)
+            }
+            compose.onNode(hasText(message)).performClick()
+            compose.waitForIdle()
+            compose.runOnIdle { assertEquals("panel=$panel: dismissed, the editor takes the room back", full, view.height) }
+        }
+
+        // Under the drawer's scrim the message stays on top of it (an Explorer action reports there) and takes the tap.
+        compose.runOnIdle { state.panelVisible = false }
+        compose.waitForIdle()
+        val full = compose.runOnIdle { view.height }
+        compose.runOnIdle {
+            state.showView(SideView.Explorer)
+            state.message = message
+        }
+        compose.waitForIdle()
+        compose.onNode(hasText(message)).assertIsDisplayed()
+        compose.runOnIdle { assertEquals("the editor is covered already, so it keeps its size", full, view.height) }
+        compose.onNode(hasText(message)).performClick()
+        compose.runOnIdle {
+            assertNull("the tap reached the message", state.message)
+            assertTrue("not the scrim behind it", state.sideBarVisible)
+        }
+    }
+
     @Test
     fun popupCloseControlsAreNamedButtonsWithA32dpTarget() {
         var dismissed = 0

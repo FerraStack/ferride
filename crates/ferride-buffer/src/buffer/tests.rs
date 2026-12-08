@@ -180,6 +180,76 @@ fn ime_composition_is_one_undo_step() {
 }
 
 #[test]
+fn a_joined_edit_undoes_and_redoes_with_the_edit_it_follows() {
+    // A snippet's `${1:name} = $1`: a paste into the first copy, then the mirror.
+    let mut b = Buffer::new("name = name");
+    b.apply(vec![Edit::new(0..4, "value")], EditKind::Other).unwrap();
+    b.apply(vec![Edit::new(8..12, "value")], EditKind::Joined)
+        .unwrap();
+    assert_eq!(b.text(), "value = value");
+    b.undo().unwrap();
+    assert_eq!(b.text(), "name = name", "one undo reverts both copies");
+    assert!(!b.can_undo());
+    b.redo().unwrap();
+    assert_eq!(b.text(), "value = value", "one redo restores both copies");
+    b.undo().unwrap();
+    assert_eq!(b.text(), "name = name");
+}
+
+#[test]
+fn redo_restores_the_selection_set_after_a_joined_edit() {
+    // A snippet's `$1$1`: type `a`, and its mirror is written at the same offset, which maps the
+    // caret to the far side of the mirror. The editor puts the caret back after the typed text.
+    let mut b = Buffer::new("");
+    b.apply(vec![Edit::insert(0, "a")], EditKind::Typing).unwrap();
+    b.apply(vec![Edit::insert(1, "a")], EditKind::Joined).unwrap();
+    assert_eq!(
+        b.selections().primary(),
+        Selection::caret(2),
+        "mapped through the mirror"
+    );
+    b.set_selection_after_edit(Selection::caret(1));
+    assert_eq!(b.selections().primary(), Selection::caret(1));
+    b.undo().unwrap();
+    assert_eq!(b.text(), "");
+    assert_eq!(b.selections().primary(), Selection::caret(0));
+    b.redo().unwrap();
+    assert_eq!(b.text(), "aa");
+    assert_eq!(
+        b.selections().primary(),
+        Selection::caret(1),
+        "Redo puts the caret where it was"
+    );
+    // It is still one step, and typing goes on in a new one.
+    b.undo().unwrap();
+    assert_eq!(b.text(), "");
+    assert!(!b.can_undo());
+}
+
+#[test]
+fn a_joined_edit_with_nothing_before_it_is_its_own_step() {
+    let mut b = Buffer::new("ab");
+    b.apply(vec![Edit::new(0..1, "x")], EditKind::Joined).unwrap();
+    b.undo().unwrap();
+    assert_eq!(b.text(), "ab");
+}
+
+#[test]
+fn typing_after_a_joined_edit_starts_a_new_step() {
+    let mut b = Buffer::new("a = a");
+    b.set_selection(Selection::caret(1));
+    b.apply(vec![Edit::insert(1, "b")], EditKind::Typing).unwrap();
+    b.apply(vec![Edit::insert(6, "b")], EditKind::Joined).unwrap();
+    b.apply(vec![Edit::insert(2, "c")], EditKind::Typing).unwrap();
+    b.apply(vec![Edit::insert(8, "c")], EditKind::Joined).unwrap();
+    assert_eq!(b.text(), "abc = abc");
+    b.undo().unwrap();
+    assert_eq!(b.text(), "ab = ab");
+    b.undo().unwrap();
+    assert_eq!(b.text(), "a = a");
+}
+
+#[test]
 fn seal_breaks_typing_run() {
     let mut b = Buffer::new("");
     b.insert_at_selections("a", EditKind::Typing);

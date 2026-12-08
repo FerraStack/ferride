@@ -47,6 +47,9 @@ pub enum EditKind {
     Typing,
     /// Anything else (paste, cut, indent, replace-all...): its own undo step.
     Other,
+    /// A follow-up of the edit just made (a snippet's mirrors, say): folded into
+    /// that edit's undo step, so one undo reverts both.
+    Joined,
 }
 
 /// A row/column point where the column is in **bytes** (tree-sitter's model).
@@ -337,6 +340,17 @@ impl Buffer {
         self.set_selections(Selections::single(sel));
     }
 
+    /// Sets the selection the edit just made (with the edits joined to it) leaves, and records it as
+    /// what redoing that step restores. A joined edit maps the caret through its own change, which
+    /// can land on the other side of text typed at the same offset; the editor puts it where the
+    /// user sees it, and Redo must put it back there. Typing is not sealed.
+    pub fn set_selection_after_edit(&mut self, sel: Selection) {
+        let mut sels = Selections::single(sel);
+        sels.clamp(self.len_chars());
+        self.selections = sels.clone();
+        self.history.set_last_selections_after(sels);
+    }
+
     // ----- versions ------------------------------------------------------
 
     /// Monotonic counter bumped by every change (including undo/redo).
@@ -432,15 +446,17 @@ impl Buffer {
         after.clamp(self.len_chars());
         self.selections = after.clone();
         let now = self.clock.unwrap_or_else(Instant::now);
-        self.history.record(
-            Transaction {
-                changes,
-                selections_before: before,
-                selections_after: after,
-                mergeable: kind == EditKind::Typing,
-            },
-            now,
-        );
+        let tx = Transaction {
+            changes,
+            selections_before: before,
+            selections_after: after,
+            mergeable: kind == EditKind::Typing,
+        };
+        if kind == EditKind::Joined {
+            self.history.join(tx, now);
+        } else {
+            self.history.record(tx, now);
+        }
         Ok(byte_edits)
     }
 

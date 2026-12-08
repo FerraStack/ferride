@@ -13,6 +13,7 @@ mod host;
 mod lsp;
 mod markdown;
 mod scm;
+mod snippets;
 mod theme;
 mod workspace;
 
@@ -29,6 +30,10 @@ pub use scm::{
     GitError, ScmBranch, ScmCancel, ScmChange, ScmCommit, ScmCredential, ScmDiffLine, ScmFileDiff, ScmGroup,
     ScmHead, ScmHunk, ScmIdentity, ScmLineChange, ScmLineChangeKind, ScmNetworkListener, ScmRefKind,
     ScmRefLabel, ScmRepository, ScmWordRange, scm_clone, scm_discover, scm_init, scm_line_changes,
+};
+pub use snippets::{
+    SnippetDef, SnippetExpansion, SnippetPlace, SnippetRange, SnippetStop, SnippetVariable, expand_snippet,
+    parse_snippets, parse_snippets_strict,
 };
 pub use theme::{TokenStyle, TokenTheme, scope_stack};
 pub use workspace::{

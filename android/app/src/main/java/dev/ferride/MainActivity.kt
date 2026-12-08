@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.Settings as AndroidSettings
+import android.util.Log
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -39,6 +40,8 @@ import dev.ferride.workbench.RustWorkspaceBackend
 import dev.ferride.workbench.SampleProject
 import dev.ferride.workbench.SettingsStore
 import dev.ferride.ui.routeKeyEvent
+import dev.ferride.workbench.SnippetStore
+import dev.ferride.workbench.userSnippetWriter
 import dev.ferride.workbench.WorkbenchState
 import dev.ferride.workbench.WorkspaceBackend
 import dev.ferride.workbench.WorkspaceHost
@@ -76,6 +79,34 @@ class FerrideViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Set by the activity: launches the system folder picker. */
     var pickFolderRequest: (() -> Unit)? = null
+
+    /** The picked snippets file (Snippets: Import Snippets File): its name and text, read off the main thread. */
+    fun importSnippetsFile(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val read = runCatching {
+                val resolver = getApplication<Application>().contentResolver
+                val name = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                    ?: uri.lastPathSegment.orEmpty()
+                val bytes = resolver.openInputStream(uri)?.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val chunk = ByteArray(8192)
+                    while (true) {
+                        val n = input.read(chunk)
+                        if (n < 0) break
+                        out.write(chunk, 0, n)
+                        check(out.size() <= MAX_SNIPPETS_FILE) { "the file is larger than ${MAX_SNIPPETS_FILE / 1024} KB" }
+                    }
+                    out.toByteArray()
+                } ?: error("couldn't open the file")
+                name to bytes.toString(Charsets.UTF_8)
+            }
+            withContext(Dispatchers.Main) {
+                read.onSuccess { (name, text) -> state.importSnippets(name, text) }
+                    .onFailure { state.message = "Couldn't read the snippets file: ${it.message}" }
+            }
+        }
+    }
 
     private val host = object : WorkspaceHost {
         override val projectsDir: String = this@FerrideViewModel.projectsDir.absolutePath
@@ -125,6 +156,14 @@ class FerrideViewModel(app: Application) : AndroidViewModel(app) {
     private val restoredLocal: WorkspaceBackend? = last?.removePrefix("path:")?.takeIf { last.startsWith("path:") }
         ?.let { runCatching { RustWorkspaceBackend.open(it) }.getOrNull() }
 
+    /** Built-in snippets from the assets, the user's from `files/snippets/<language>.json`. */
+    private val snippets = SnippetStore(
+        builtIn = { file -> runCatching { app.assets.open("snippets/$file.json").bufferedReader().use { it.readText() } }.getOrNull() },
+        user = { language -> File(app.filesDir, "snippets/$language.json").takeIf { it.isFile }?.readText() },
+        onError = { file, message -> Log.w("Ferride", "Ignoring $file: $message") },
+        writeUser = userSnippetWriter(File(app.filesDir, "snippets")),
+    )
+
     val state: WorkbenchState = WorkbenchState(
         backend = restoredLocal ?: RustWorkspaceBackend.open(SampleProject.seed(projectsDir).absolutePath),
         scope = viewModelScope,
@@ -141,6 +180,8 @@ class FerrideViewModel(app: Application) : AndroidViewModel(app) {
         connector.setWorkspaceOpen(true)
         it.onWorkspaceOpened = ::remember
         it.scm.projectsDir = projectsDir.absolutePath
+        it.snippetLoader = snippets::forLanguage
+        it.snippetInstaller = snippets::install
         it.start(openFirst = if (restoredLocal == null) "src/main.rs" else null, showWelcome = true)
     }
 
@@ -200,6 +241,7 @@ class FerrideViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         private const val KEY_LAST = "last"
         private const val KEY_RECENTS = "recents"
+        private const val MAX_SNIPPETS_FILE = 1024 * 1024
     }
 }
 
@@ -208,6 +250,10 @@ class MainActivity : ComponentActivity() {
 
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) vm.openFolder(uri)
+    }
+
+    private val snippetsPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importSnippetsFile(uri)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -228,6 +274,7 @@ class MainActivity : ComponentActivity() {
             },
         )
         vm.pickFolderRequest = { folderPicker.launch(null) }
+        vm.state.pickSnippetsFile = { snippetsPicker.launch(arrayOf("*/*")) }
         if (BuildConfig.ALL_FILES_ACCESS) {
             vm.state.commands.register(
                 dev.ferride.workbench.Command(
@@ -251,6 +298,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         vm.pickFolderRequest = null
+        vm.state.pickSnippetsFile = null
         super.onDestroy()
     }
 

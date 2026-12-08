@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -65,7 +66,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import dev.ferride.core.LspCompletion
 import dev.ferride.editor.CodeEditorView
 import dev.ferride.editor.EditorModel
 import dev.ferride.editor.SelectionUi
@@ -73,6 +73,7 @@ import dev.ferride.editor.Squiggle
 import dev.ferride.scm.GitCommandIds
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.workbench.CommandIds
+import dev.ferride.workbench.CompletionEntry
 import dev.ferride.workbench.CompletionPopupState
 import dev.ferride.workbench.EditorTab
 import dev.ferride.workbench.HoverPopupState
@@ -182,6 +183,8 @@ private fun CodeEditor(state: WorkbenchState, tab: EditorTab, model: EditorModel
                 state.disposeRetired(model)
                 view.onChange = { changed -> state.onEditorChanged(tab, changed) }
                 view.onSyntaxUpdated = { tab.revision++ }
+                view.onSnippetStop = { start, end, choices -> state.onSnippetStop(tab, start, end, choices) }
+                view.onSnippetEnded = { reason -> state.message = reason }
                 view.onInterceptKeyDown = { keyCode, event -> state.onEditorKeyDown(keyCode, event) }
                 view.onFocus = { focused -> state.editorFocused = focused }
                 // The Explorer context menu is modal: the focused native editor must not take keyboard input behind it.
@@ -198,6 +201,8 @@ private fun CodeEditor(state: WorkbenchState, tab: EditorTab, model: EditorModel
             onRelease = { view ->
                 view.onSyntaxUpdated = null
                 view.onInterceptKeyDown = null
+                view.onSnippetStop = null
+                view.onSnippetEnded = null
                 view.onSelectionUi = null
                 selectionUi = null
                 if (viewRef[0] === view) viewRef[0] = null
@@ -436,7 +441,7 @@ private fun CompletionPopup(
     lineHeightPx: Float,
     maxContainerWidth: Dp,
     maxContainerHeight: Dp,
-    onSelect: (LspCompletion) -> Unit,
+    onSelect: (CompletionEntry) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val c = LocalWorkbenchColors.current
@@ -495,14 +500,19 @@ private fun CompletionPopup(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .background(if (selected) c.menuSelectionBackground else c.menuBackground)
+                            // Every row is a 48 dp target of its own: rows share no tap area.
+                            .heightIn(min = MinTouchTarget)
+                            .testTag("completion-row")
+                            // One TalkBack stop per row ("fn, Snippet: Function"), announced as selected when highlighted.
+                            .semantics(mergeDescendants = true) { this.selected = selected }
+                            .background(RowColors.completionBackground(selected, c))
                             .clickable { onSelect(item) }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             item.label,
-                            color = if (selected) c.menuSelectionForeground else c.menuForeground,
+                            color = RowColors.completionLabel(selected, c),
                             fontSize = 13.sp,
                             fontFamily = FontFamily.Monospace,
                             maxLines = 1,
@@ -514,7 +524,7 @@ private fun CompletionPopup(
                             Spacer(Modifier.width(10.dp))
                             Text(
                                 detail,
-                                color = if (selected) c.menuSelectionForeground.copy(alpha = 0.8f) else c.descriptionForeground,
+                                color = RowColors.completionDetail(selected, c),
                                 fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
