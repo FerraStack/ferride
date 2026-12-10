@@ -204,8 +204,14 @@ class MultiCursorFollowupTest {
             assertEquals("the paste is one step", case.left, model.text())
             view.undo()
             assertEquals("the cut is one step", case.text, model.text())
-            assertEquals("undo selects what was cut", selected, model.selections)
+            // The cut's undo step starts from every cursor it had, the bare ones included.
+            assertEquals("undo brings back every cursor the cut started with", case.selections, model.selections)
             assertFalse(model.canUndo)
+            view.redo()
+            assertEquals("redo leaves the cursors the cut left", case.left, model.text())
+            assertEquals("redo leaves only the cursors that cut", selected.size, model.selections.size)
+            view.paste()
+            assertEquals("the paste after a redo restores the text too", case.text, model.text())
         }
     }
 
@@ -310,6 +316,185 @@ class MultiCursorFollowupTest {
         view.paste()
         assertEquals("a\nb", model.text())
         assertFalse(model.canUndo)
+    }
+
+    // ----- Cut, then Paste: the text comes back byte for byte ----------------------------------------
+
+    @Test
+    fun separatedBareLinesGetTheirLineEndingsBack() {
+        native("a\nx\nb\ny")
+        carets(0, 4)
+        view.cut()
+        assertEquals("a\nb\n", clip)
+        assertEquals("x\ny", model.text())
+        assertEquals(listOf(0, 2), heads)
+        view.paste()
+        assertEquals("a\nx\nb\ny", model.text())
+        view.undo()
+        assertEquals("x\ny", model.text())
+        assertEquals(listOf(0, 2), heads)
+    }
+
+    @Test
+    fun adjacentBareLinesAreOnePieceAndComeBack() {
+        native("a\nb\nc")
+        carets(0, 2)
+        view.cut()
+        assertEquals("a\nb\n", clip)
+        assertEquals("c", model.text())
+        view.paste()
+        assertEquals("a\nb\nc", model.text())
+    }
+
+    @Test
+    fun aLineSharedByTwoBareCursorsComesBackOnce() {
+        native("aa\nbb")
+        carets(0, 1)
+        view.cut()
+        assertEquals("aa\n", clip)
+        view.paste()
+        assertEquals("aa\nbb", model.text())
+    }
+
+    @Test
+    fun aBareCursorOnALastLineWithoutAFinalNewlineComesBackWithoutOne() {
+        native("a\nb")
+        carets(2)
+        view.cut()
+        assertEquals("b", clip)
+        assertEquals("a\n", model.text())
+        view.paste()
+        assertEquals("a\nb", model.text())
+    }
+
+    @Test
+    fun touchingSelectionsAreOneCutAndComeBackAsOneText() {
+        native("abcdef")
+        model.setSelections(listOf(Sel(0, 3), Sel(3, 6)), 1)
+        val original = model.selections
+        view.cut()
+        assertEquals("abcdef", clip)
+        assertEquals("", model.text())
+        assertEquals(listOf(0), heads)
+        view.paste()
+        assertEquals("abcdef", model.text())
+        view.undo()
+        assertEquals("", model.text())
+        view.undo()
+        assertEquals("abcdef", model.text())
+        assertEquals(original, model.selections)
+    }
+
+    @Test
+    fun multiLineAndMixedSelectionsWithABareCursorComeBackAndRedoAgrees() {
+        native("ab\ncd\nef\ngh")
+        model.setSelections(listOf(Sel(1, 4), Sel(6, 8), Sel.caret(10)), 0)
+        val original = model.selections
+        view.cut()
+        assertEquals("b\nc\nef", clip)
+        assertEquals("ad\n\ngh", model.text())
+        assertEquals("the bare cursor takes nothing", 2, model.selections.size)
+        view.undo()
+        assertEquals("ab\ncd\nef\ngh", model.text())
+        assertEquals("undo brings back all three cursors", original, model.selections)
+        view.redo()
+        assertEquals("ad\n\ngh", model.text())
+        assertEquals("redo leaves the two cursors the cut left", 2, model.selections.size)
+        view.paste()
+        assertEquals("ab\ncd\nef\ngh", model.text())
+    }
+
+    @Test
+    fun crlfBareLinesGetTheirLineEndingsBack() {
+        native("a\r\nx\r\nb\r\ny")
+        carets(0, 6)
+        view.cut()
+        assertEquals("a\r\nb\r\n", clip)
+        assertEquals("x\r\ny", model.text())
+        view.paste()
+        assertEquals("a\r\nx\r\nb\r\ny", model.text())
+    }
+
+    @Test
+    fun crlfBareCursorOnALastLineWithoutAFinalNewlineComesBackWithoutOne() {
+        native("a\r\nb")
+        carets(3)
+        view.cut()
+        assertEquals("b", clip)
+        assertEquals("a\r\n", model.text())
+        view.paste()
+        assertEquals("a\r\nb", model.text())
+    }
+
+    // ----- Paste of text that is not a Cut's record -----------------------------------------------
+
+    @Test
+    fun aForeignTextWithTheSameWordsIsPastedByItsLinesNotByThePiecesOfACut() {
+        native("a\nx\nb\ny")
+        carets(0, 4)
+        view.cut()
+        clip = "a\nb\n" // the words of the cut, but a plain clip
+        view.paste()
+        assertEquals("ax\nby", model.text())
+    }
+
+    @Test
+    fun aRecordThatDoesNotFitItsTextIsIgnored() {
+        native("x\ny")
+        carets(0, 2)
+        clipboard.setPrimaryClip(ClipData.newPlainText("test", "a\nb").also {
+            CutClipboard.attach(it, "other text", listOf(0 to 2, 2 to 3))
+        })
+        view.paste()
+        assertEquals("ax\nby", model.text())
+    }
+
+    @Test
+    fun aRecordThatFitsItsTextIsUsedForItsPieces() {
+        native("x\ny")
+        carets(0, 2)
+        clipboard.setPrimaryClip(ClipData.newPlainText("test", "a\nb").also {
+            CutClipboard.attach(it, "a\nb", listOf(0 to 2, 2 to 3))
+        })
+        view.paste()
+        assertEquals("a\nx\nby", model.text())
+    }
+
+    @Test
+    fun aCutPastedWithOneCursorGoesInWholeAsItsText() {
+        native("a\nx\nb\ny")
+        carets(0, 4)
+        view.cut()
+        carets(1)
+        view.paste()
+        assertEquals("xa\nb\n\ny", model.text())
+    }
+
+    // ----- Huge counts from the keyboard: the caret arithmetic is widened before it is clamped ----
+
+    @Test
+    fun aHugeCountAfterTheCaretReachesTheEnd() {
+        native("abc")
+        carets(1)
+        assertEquals("bc", keyboard().getTextAfterCursor(Int.MAX_VALUE, 0).toString())
+    }
+
+    @Test
+    fun aHugeCursorPositionAfterCommitTextPutsTheCaretAtTheEnd() {
+        native("abc")
+        carets(1)
+        keyboard().commitText("x", Int.MAX_VALUE)
+        assertEquals("axbc", model.text())
+        assertEquals(listOf(4), heads)
+    }
+
+    @Test
+    fun aHugeCursorPositionAfterReplaceTextPutsTheCaretAtTheEnd() {
+        native("abc")
+        carets(1)
+        keyboard().replaceText(1, 1, "x", Int.MAX_VALUE, null)
+        assertEquals("axbc", model.text())
+        assertEquals(listOf(4), heads)
     }
 
     // ----- Ctrl+D --------------------------------------------------------------------------------
