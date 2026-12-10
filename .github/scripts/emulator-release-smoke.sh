@@ -60,15 +60,24 @@ tap_matching() {
 # and then the diagnostic counts. The open file's language is a tile in the panel's sheet, so open the sheet, check the
 # text (any attribute: the tile merges its title and subtitle), and close it again with Back.
 expect_language_in_panel() {
-  local xy x y
+  local tile="content-desc=\"$1, Language\"" xy x y i found=0 gone=0
+  # The tile's merged description is exactly "<Language>, Language": the bare word could be the editor's text or a
+  # branch name, which would pass a looser match.
   xy="$(ui_dump | center_of 'content-desc="Status panel')" || true
   [ -n "$xy" ] || fail "no status panel button on screen: $2"
   read -r x y <<< "$xy"
   adb shell input tap "$x" "$y"
-  sleep 2
-  expect_part "$1" "$2"
+  for i in 1 2 3; do
+    if ui_dump | grep -Fq "$tile"; then found=1; break; fi
+    sleep 1
+  done
+  [ "$found" = 1 ] || fail "expected the language tile \"$1, Language\" in the status panel: $2"
   adb shell input keyevent 4
-  sleep 1
+  for i in 1 2 3; do
+    if ! ui_dump | grep -Fq "$tile"; then gone=1; break; fi
+    sleep 1
+  done
+  [ "$gone" = 1 ] || fail "the status panel did not close: \"$1, Language\" is still on screen: $2"
 }
 
 adb uninstall dev.ferride.debug > /dev/null 2>&1 || true

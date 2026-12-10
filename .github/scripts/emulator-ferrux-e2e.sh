@@ -63,15 +63,18 @@ dismiss_system_dialogs() {
 # and then the diagnostic counts. The open file's language is a tile in the panel's sheet, so open the sheet, check the
 # text, and close it again with Back.
 expect_language_in_panel() {
-  local want="$1" desc="$2" xy x y
+  local want="$1" desc="$2" xy x y tile
+  # The panel's tile for the language merges its title and subtitle: its description is exactly "<Language>, Language".
+  # Matching that, not the bare word, means the editor's text or a branch name cannot pass for the tile.
+  tile="content-desc=\"$want, Language\""
   xy="$(ui_dump | center_of_desc 'Status panel[^"]*')" || true
   [ -n "$xy" ] || fail "no status panel button on screen ($desc)"
   read -r x y <<< "$xy"
   adb shell input tap "$x" "$y"
   sleep 2
-  expect_text "$want" "$desc"
+  expect_text "$tile" "$desc"
   adb shell input keyevent 4
-  sleep 1
+  expect_no_text "$tile" "the language tile is gone after Back ($desc)"
 }
 
 expect_text() {
