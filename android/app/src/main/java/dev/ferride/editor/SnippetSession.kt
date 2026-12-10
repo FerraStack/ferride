@@ -31,6 +31,21 @@ internal class SnippetSession private constructor(
         val primary: Span get() = spans.first()
     }
 
+    /** One copy of a batch: its span and where it sat before the batch. */
+    private class Write(val span: Span, val start: Int, val end: Int)
+
+    /**
+     * Whether a flat body's copies are written as one batch (the default). False writes them one by one,
+     * as the walk always did, which the batch is checked against.
+     */
+    internal var batchMirrors = true
+
+    /** Span visits made folding edits into the stops: the work the copies cost (a measure for the tests). */
+    internal var visits = 0L
+
+    /** The stops and their spans as they are now (for the tests). */
+    internal val walk: List<Stop> get() = stops
+
     private var current = 0
 
     /** Whether any span sits inside another (a body without nested placeholders skips the ancestry walk). */
@@ -177,6 +192,7 @@ internal class SnippetSession private constructor(
             val spans = stop.spans.iterator()
             while (spans.hasNext()) {
                 val span = spans.next()
+                visits++
                 if (span in doomed || !move(span, p, e, d, inserted, own, span in enclosing)) {
                     if (span === primary) {
                         stop.alive = false
@@ -268,6 +284,134 @@ internal class SnippetSession private constructor(
                 "${"%,d".format(java.util.Locale.US, limit)} characters. Your text is kept and the copies were left as they were."
             return false
         }
+        // A copy that already shows the text is left alone: no write, no move.
+        val differing = stop.spans.drop(1).filter { m.textRange(it.start, it.end) != text }
+        if (differing.isEmpty()) return true
+        val order = if (batchMirrors && !nested) batchOrder(differing, stop.primary) else null
+        return if (order != null) writeBatch(m, stop, text, order) else writeOneByOne(m, stop, text)
+    }
+
+    /**
+     * The copies in the order the one-by-one walk writes them (last to first; copies at one offset by id),
+     * or null when a batch can't stand in for that walk: copies of different lengths or ids, copies that
+     * overlap, or empty copies in an empty stop (none that the snippet's own edits make).
+     */
+    private fun batchOrder(copies: List<Span>, primary: Span): List<Span>? {
+        val len = copies[0].end - copies[0].start
+        if (copies.any { it.end - it.start != len }) return null
+        if (len == 0 && primary.start == primary.end) return null
+        if (copies.mapTo(HashSet<Int>()) { it.id }.size != copies.size) return null
+        val ascending = copies.sortedWith(compareBy<Span>({ it.start }, { it.id }))
+        for (i in 1 until ascending.size) if (ascending[i].start < ascending[i - 1].end) return null
+        return copies.sortedWith(compareBy<Span>({ -it.start }, { it.id }))
+    }
+
+    /**
+     * The copies in [order] written as one model call and one pass over the spans, leaving the spans,
+     * the callback and the caret where [writeOneByOne] leaves them.
+     */
+    private fun writeBatch(m: EditorModel, stop: Stop, text: String, order: List<Span>): Boolean {
+        var anchor = m.selection.anchor
+        var head = m.selection.head
+        val primaryEnd = stop.primary.end
+        val before = order.map { Write(it, it.start, it.end) }
+        // Joined to the edit that caused it: one Undo (and Redo) covers the stop and its copies.
+        val inserted = m.replaceEachJoined(before.map { Sel(it.start, it.end) }, text)
+        moveBatch(before, inserted)
+        // Copy by copy, in the order the walk wrote them: where each copy was written (the ones at one offset
+        // move along as each is written) and whether the caret stays with the stop being typed into.
+        var atOffset = -1
+        var placed = 0
+        for (w in before) {
+            val d = inserted - (w.end - w.start)
+            if (w.start != atOffset) {
+                atOffset = w.start
+                placed = 0
+            }
+            val s = w.start + inserted * placed
+            placed++
+            val e = s + (w.end - w.start)
+            val after = w.start >= primaryEnd
+            onMirrorReplaced?.invoke(s, e, inserted)
+            fun shifts(at: Int): Boolean = at >= e && !(after && s == e && at == e)
+            if (shifts(anchor)) anchor += d
+            if (shifts(head)) head += d
+            regionEnd += d
+        }
+        // The caret the user sees is also the one Redo gives back: the model recorded the one the last
+        // copy's write mapped, which can sit on the other side of text typed at the same offset.
+        m.setSelectionAfterEdit(Sel(anchor, head))
+        return true
+    }
+
+    /**
+     * Moves every span through the batch [before] (`inserted` characters each, every copy at its place
+     * before the batch) in one pass: a span moves by the change of every copy before its start, and by
+     * the copies that land on its offset: all of them when the span is not empty, the ones with a lower
+     * id when it is (the walk's order at one offset). A copy's own span grows to its new text.
+     */
+    private fun moveBatch(before: List<Write>, inserted: Int) {
+        val asc = before.sortedWith(compareBy<Write>({ it.start }, { it.end }, { it.span.id }))
+        val prefix = LongArray(asc.size + 1)
+        for (i in asc.indices) prefix[i + 1] = prefix[i] + (inserted - (asc[i].end - asc[i].start))
+        val owned = before.mapTo(HashSet<Span>()) { it.span }
+        for (stop in stops) {
+            if (!stop.alive) continue
+            for (span in stop.spans) {
+                visits++
+                val a = span.start
+                val b = span.end
+                val below = firstAtOrAfter(asc, a) // the copies that start before a
+                val atEnd = firstAfter(asc, a) // [below, atEnd): the copies that are empty at a
+                val onOffset = if (a < b) {
+                    (atEnd - below) * inserted
+                } else {
+                    lowerIdCount(asc, below, atEnd, span.id) * inserted
+                }
+                val start = a + prefix[below].toInt() + onOffset
+                span.start = start
+                span.end = if (span in owned) start + inserted else start + (b - a)
+            }
+        }
+        visits += asc.size
+    }
+
+    /** The first index of [asc] whose start is at least [offset]. */
+    private fun firstAtOrAfter(asc: List<Write>, offset: Int): Int {
+        var lo = 0
+        var hi = asc.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (asc[mid].start < offset) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    /** The first index of [asc] past the copies at [offset] that are empty, and past every copy starting later. */
+    private fun firstAfter(asc: List<Write>, offset: Int): Int {
+        var lo = 0
+        var hi = asc.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            val w = asc[mid]
+            if (w.start > offset || (w.start == offset && w.end > offset)) hi = mid else lo = mid + 1
+        }
+        return lo
+    }
+
+    /** How many of `asc[lo until hi]` (copies at one offset, by id) have an id below [id]. */
+    private fun lowerIdCount(asc: List<Write>, lo: Int, hi: Int, id: Int): Int {
+        var l = lo
+        var h = hi
+        while (l < h) {
+            val mid = (l + h) ushr 1
+            if (asc[mid].span.id < id) l = mid + 1 else h = mid
+        }
+        return l - lo
+    }
+
+    /** The copies as one walk writes them: one model call per copy, and [apply] for each. */
+    private fun writeOneByOne(m: EditorModel, stop: Stop, text: String): Boolean {
         var anchor = m.selection.anchor
         var head = m.selection.head
         var rewrote = false

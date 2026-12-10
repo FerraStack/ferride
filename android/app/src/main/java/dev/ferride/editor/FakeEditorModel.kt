@@ -313,6 +313,29 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         return a + text.length
     }
 
+    /** Like the core: every range takes [text] at once, in one pass over the text; overlapping ranges are refused. */
+    override fun replaceEachJoined(ranges: List<Sel>, text: String): Int {
+        val doc = live()
+        val sorted = ranges.map { Sel(it.start.coerceIn(0, doc.length), it.end.coerceIn(0, doc.length)) }
+            .sortedWith(compareBy({ it.start }, { it.end }))
+        if (sorted.isEmpty()) return text.length
+        val out = StringBuilder(doc.length + sorted.size * text.length)
+        var at = 0
+        var caret = 0
+        for (r in sorted) {
+            require(r.start >= at) { "ranges overlap at ${r.start}" }
+            out.append(doc, at, r.start).append(text)
+            at = r.end
+            caret = out.length
+        }
+        out.append(doc, at, doc.length)
+        doc.setLength(0)
+        doc.append(out)
+        version++
+        selection = Sel.caret(caret)
+        return text.length
+    }
+
     override fun setSelectionAfterEdit(sel: Sel) {
         live()
         // Undo stores the selection as it is when it runs, which is what Redo gives back: nothing to record.
