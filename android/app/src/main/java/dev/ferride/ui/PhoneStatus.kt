@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -204,15 +205,17 @@ fun PhoneStatusSheet(state: WorkbenchState, onDismiss: () -> Unit) {
     val model = tab?.model?.takeIf { !it.isClosed }
     // Larger text: two tiles a row, so every label has room to wrap (not to be cut).
     val columns = if (LocalDensity.current.fontScale >= 1.3f) 2 else 3
+    // The tile grid is opened whole, not half-expanded: a half-expanded sheet is placed at half the window, and its tiles
+    // then run off the bottom edge where they cannot be reached.
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         modifier = Modifier.testTag(PHONE_STATUS_SHEET_TAG),
         containerColor = c.quickInputBackground,
         contentColor = c.inputForeground,
     ) {
-        // Capped well inside the window: the sheet's own maximum is lower than the tile grid at three columns, and a
-        // grid taller than the sheet runs off its bottom edge, where its last tiles cannot be reached. The bottom space
-        // is inside the scroll region, so it counts against the cap.
+        // Capped inside the window, so the open sheet keeps its last tiles on screen; the bottom space is inside the
+        // scroll region, so it counts against the cap.
         val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.6f
         Column(
             Modifier
