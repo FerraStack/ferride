@@ -193,10 +193,12 @@ jobs:
           path: android/app/build/outputs/apk/play/release/*.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
+        # Also on failure: the frames captured before a failing assertion are the evidence for it.
+        if: always()
         with:
           name: screenshots-roborazzi
           path: android/app/build/outputs/roborazzi/*.png
-          if-no-files-found: error
+          if-no-files-found: warn
       # Each pathological snippet case in a JVM of its own; its numbers are the "snippet resource" lines.
       # Last, after the screenshots are uploaded: it runs the test task again with its own filter.
       - name: Snippet resource checks (one JVM per case)
