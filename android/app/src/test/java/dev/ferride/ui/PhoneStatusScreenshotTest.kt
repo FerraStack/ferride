@@ -139,6 +139,10 @@ abstract class PhoneStatusFrames {
 
     /** Scrolls the open sheet to each text and asserts the text is whole (no ellipsis, no cut lines). */
     private fun assertSheetTextWhole() {
+        // The sheet itself must lie inside the window; reported with its bounds so a failure shows how far it runs over.
+        val sheet = compose.onNodeWithTag(PHONE_STATUS_SHEET_TAG).fetchSemanticsNode()
+        val window = generateSequence(sheet) { it.parent }.last().boundsInRoot
+        assertTrue("the sheet ${sheet.boundsInRoot} runs past the window $window", sheet.boundsInRoot.bottom <= window.bottom + 1)
         val texts = compose.onAllNodes(
             hasAnyAncestor(hasTestTag(PHONE_STATUS_SHEET_TAG)) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Text),
             useUnmergedTree = true,

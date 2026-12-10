@@ -235,7 +235,8 @@ class PhoneStatusTest {
 
         // Long press on "(" opens its alternates in a popup. Choosing one (which inserts "()") is covered by the
         // symbols audit in UiAuditScreenshotTest, so this test only proves the popup opens from the keys row.
-        compose.onNodeWithContentDescription("(").performTouchInput { longClick() }
+        // The keys row was scrolled to Redo above, so "(" is off-screen until it is scrolled back into view.
+        compose.onNodeWithContentDescription("(").performScrollTo().performTouchInput { longClick() }
         compose.waitForIdle()
         compose.onNode(isPopup()).assertExists()
         compose.onNode(hasText("()") and hasAnyAncestor(isPopup()), useUnmergedTree = true).assertExists()
