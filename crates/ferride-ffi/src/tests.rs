@@ -1151,6 +1151,28 @@ fn redo_after_a_joined_replace_restores_the_caret_the_editor_chose() {
 }
 
 #[test]
+fn several_cursors_set_after_an_edit_are_what_redo_restores_and_undo_brings_back_all() {
+    // A cut of the first two lines: the cursor on the third line is the only one that stays.
+    let doc = with_selections("aa\nbb\ncc", &[(1, 1), (4, 4), (7, 7)]);
+    doc.delete_ranges(vec![SelectionRange { anchor: 0, head: 6 }])
+        .unwrap();
+    assert_eq!(doc.text(), "cc");
+    doc.set_selections_after_edit(vec![SelectionRange { anchor: 0, head: 0 }], 0);
+    assert_eq!(selections_of(&doc), vec![(0, 0)]);
+    doc.undo();
+    assert_eq!(doc.text(), "aa\nbb\ncc");
+    assert_eq!(selections_of(&doc), vec![(1, 1), (4, 4), (7, 7)]);
+    assert!(!doc.can_undo(), "one step");
+    doc.redo();
+    assert_eq!(doc.text(), "cc");
+    assert_eq!(
+        selections_of(&doc),
+        vec![(0, 0)],
+        "redo restores what the edit left, not the cursors it started with"
+    );
+}
+
+#[test]
 fn a_joined_replace_is_one_undo_step_with_the_edit_before_it() {
     let doc = Document::new("name = name".into(), None);
     doc.replace(0, 4, "value".into(), false).unwrap();
@@ -1161,6 +1183,124 @@ fn a_joined_replace_is_one_undo_step_with_the_edit_before_it() {
     assert_eq!(doc.text(), "name = name");
     doc.redo();
     assert_eq!(doc.text(), "value = value");
+}
+
+#[test]
+fn replace_each_joined_is_one_undo_step_with_the_edit_before_it() {
+    let doc = Document::new("name = name".into(), None);
+    doc.replace(0, 4, "value".into(), false).unwrap();
+    let n = doc
+        .replace_each_joined(vec![SelectionRange { anchor: 8, head: 12 }], "value".into())
+        .unwrap();
+    assert_eq!(n, 5);
+    assert_eq!(doc.text(), "value = value");
+    doc.undo();
+    assert_eq!(
+        doc.text(),
+        "name = name",
+        "one undo takes back the edit and its copies"
+    );
+    doc.redo();
+    assert_eq!(doc.text(), "value = value");
+}
+
+#[test]
+fn replace_each_joined_gives_ranges_empty_at_one_offset_their_copies_in_turn() {
+    let doc = Document::new("ab".into(), None);
+    let n = doc
+        .replace_each_joined(
+            vec![
+                SelectionRange { anchor: 1, head: 1 },
+                SelectionRange { anchor: 1, head: 1 },
+            ],
+            "Z".into(),
+        )
+        .unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(doc.text(), "aZZb", "two empty copies at 1, one after the other");
+}
+
+#[test]
+fn replace_each_joined_normalizes_line_breaks_to_the_documents_and_reports_their_length() {
+    let doc = Document::new("a\r\nb".into(), None);
+    let n = doc
+        .replace_each_joined(
+            vec![
+                SelectionRange { anchor: 0, head: 1 },
+                SelectionRange { anchor: 3, head: 4 },
+            ],
+            "x\ny".into(),
+        )
+        .unwrap();
+    assert_eq!(n, 4, "x, CRLF, y: the length the document stores");
+    assert_eq!(doc.text(), "x\r\ny\r\nx\r\ny");
+}
+
+#[test]
+fn replace_each_joined_refuses_an_overlap_and_changes_nothing() {
+    let doc = Document::new("abcd".into(), None);
+    let before = doc.version();
+    let refused = doc.replace_each_joined(
+        vec![
+            SelectionRange { anchor: 0, head: 2 },
+            SelectionRange { anchor: 1, head: 3 },
+        ],
+        "x".into(),
+    );
+    assert!(matches!(refused, Err(FerrideError::InvalidArgument { .. })));
+    assert_eq!(doc.text(), "abcd");
+    assert_eq!(doc.version(), before);
+    assert!(!doc.can_undo(), "a refused batch leaves no undo step");
+}
+
+#[test]
+fn replace_each_joined_refuses_an_out_of_bounds_range_and_changes_nothing() {
+    let doc = Document::new("abc".into(), None);
+    let before = doc.version();
+    let refused = doc.replace_each_joined(vec![SelectionRange { anchor: 0, head: 9 }], "x".into());
+    assert!(matches!(refused, Err(FerrideError::InvalidArgument { .. })));
+    assert_eq!(doc.text(), "abc");
+    assert_eq!(doc.version(), before);
+}
+
+/// Model write cost of the 4,095 copies of a snippet's one-character stop, written the way the
+/// editor wrote them (one `replace_joined` each, last to first) and as one batch. Prints the
+/// medians; run by hand: `cargo test -p ferride-ffi --release -- --ignored --nocapture model_write_cost`.
+#[test]
+#[ignore = "timing probe, run by hand"]
+fn model_write_cost_sequential_vs_batch() {
+    use std::time::Instant;
+    const N: i32 = 4095;
+    let body = "x".repeat(N as usize);
+    let ranges: Vec<SelectionRange> = (0..N)
+        .map(|i| SelectionRange {
+            anchor: i,
+            head: i + 1,
+        })
+        .collect();
+    let (mut seq_ms, mut batch_ms) = (Vec::new(), Vec::new());
+    for _ in 0..5 {
+        let seq = Document::new(body.clone(), Some("probe.rs".into()));
+        let t = Instant::now();
+        for r in ranges.iter().rev() {
+            seq.replace_joined(r.anchor, r.head, "yy".into()).unwrap();
+        }
+        seq_ms.push(t.elapsed().as_secs_f64() * 1e3);
+        let batch = Document::new(body.clone(), Some("probe.rs".into()));
+        let t = Instant::now();
+        batch.replace_each_joined(ranges.clone(), "yy".into()).unwrap();
+        batch_ms.push(t.elapsed().as_secs_f64() * 1e3);
+        assert_eq!(seq.text(), batch.text());
+    }
+    let median = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    println!(
+        "model write, {N} copies: sequential median {:.2} ms, batch median {:.2} ms (5 rounds, release)",
+        median(&mut seq_ms),
+        median(&mut batch_ms)
+    );
 }
 
 #[test]

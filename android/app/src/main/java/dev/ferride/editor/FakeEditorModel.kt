@@ -302,8 +302,12 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         return a + text.length
     }
 
+    /** Calls to [replaceJoined] and [replaceEachJoined] so far (what a test counts per edit). */
+    internal var writes = 0L
+
     override fun replaceJoined(start: Int, end: Int, text: String): Int {
         live()
+        writes++
         val a = minOf(start, end).coerceIn(0, sb.length)
         val b = maxOf(start, end).coerceIn(0, sb.length)
         // No snapshot of its own: Undo goes back to before the edit it follows.
@@ -311,6 +315,30 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         version++
         selection = Sel.caret(a + text.length)
         return a + text.length
+    }
+
+    /** Like the core: every range takes [text] at once, in one pass over the text; overlapping ranges are refused. */
+    override fun replaceEachJoined(ranges: List<Sel>, text: String): Int {
+        val doc = live()
+        writes++
+        val sorted = ranges.map { Sel(it.start.coerceIn(0, doc.length), it.end.coerceIn(0, doc.length)) }
+            .sortedWith(compareBy({ it.start }, { it.end }))
+        if (sorted.isEmpty()) return text.length
+        val out = StringBuilder(doc.length + sorted.size * text.length)
+        var at = 0
+        var caret = 0
+        for (r in sorted) {
+            require(r.start >= at) { "ranges overlap at ${r.start}" }
+            out.append(doc, at, r.start).append(text)
+            at = r.end
+            caret = out.length
+        }
+        out.append(doc, at, doc.length)
+        doc.setLength(0)
+        doc.append(out)
+        version++
+        selection = Sel.caret(caret)
+        return text.length
     }
 
     override fun setSelectionAfterEdit(sel: Sel) {
