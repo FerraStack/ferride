@@ -1,9 +1,15 @@
-# Ferride launcher icon: Ember Glow
+# Ferride launcher icon
 
-A pair of round braces with a pill-shaped caret between them (`{I}`), in a light-to-blue
-gradient (`#A9E0FF` to `#3B82FF`) on a deep navy tile (`#102448` to `#070F22`, with a soft
-`#3B82FF` glow at the upper left). Adaptive icon, 108 dp canvas, artwork inside the
-66 dp safe circle.
+An origami-ribbon "F" inside an octagonal ribbon ring, drawn in flat colours with no
+gradients and no glow. Adaptive icon, 108 dp canvas, artwork inside the 66 dp safe circle
+(every vertex within 33 dp of the centre).
+
+| Role | Colour |
+| --- | --- |
+| Background tile | `#0C1216` |
+| Light orange | `#FA7019` |
+| Mid orange | `#E8540B` |
+| Dark rust | `#A03412` |
 
 | File | What it is |
 | --- | --- |
@@ -14,17 +20,23 @@ gradient (`#A9E0FF` to `#3B82FF`) on a deep navy tile (`#102448` to `#070F22`, w
 
 ## Provenance
 
-The SVG layers, `icon.svg` and `icon-512.png` are taken unchanged from the approved
-Ember Glow logo proposal (December 2026, direction 2, Ferride mark). They are not
-generated in this repository. `preview.png` is the proposal's mask preview stacked over its
-48 px legibility preview (enlarged 2x with nearest-neighbour sampling, centred on the mask
-preview's ground colour). Replace the files by copying new proposal output over them.
+The mark is the operator-supplied ferride logo (December 2026; the chosen final design of
+the two logo images supplied for ferride). It is traced as flat vectors in this repository:
+the coordinates map from the 2048 px source with `X = 54 + (px - 1024) * 0.0420` and
+`Y = 54 + (py - 1024) * 0.0420`. `icon-512.png` is rendered from `icon.svg`:
+
+```
+rsvg-convert -w 512 -h 512 window.svg -o branding/icon/icon-512.png   # window.svg = icon.svg with viewBox="18 18 72 72"
+```
+
+`preview.png` is built with ImageMagick from `icon-512.png`: three masks (circle, 30 %
+rounded square, 12 % rounded square) on top, and 48 px renders on light, dark and the
+themed monochrome on `#E8DEF8` below.
 
 ## Android resources
 
 `android/app/src/main/res/drawable/ic_launcher_{background,foreground,monochrome}.xml`
-are generated from the three layer SVGs (108 x 108 dp viewport, gradients as
-`aapt:attr` gradients). `mipmap-anydpi/ic_launcher.xml` wires them as adaptive icon
+are generated from the three layer SVGs (108 x 108 dp viewport, solid fills). `mipmap-anydpi/ic_launcher.xml` wires them as adaptive icon
 plus monochrome (themed icon) layer. minSdk is 30, so there are no legacy bitmap mipmaps.
 
 ```
