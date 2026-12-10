@@ -293,13 +293,12 @@ internal class SnippetSession private constructor(
 
     /**
      * The copies in the order the one-by-one walk writes them (last to first; copies at one offset by id),
-     * or null when a batch can't stand in for that walk: copies of different lengths or ids, copies that
-     * overlap, or empty copies in an empty stop (none that the snippet's own edits make).
+     * or null when a batch can't stand in for that walk: duplicate ids, copies that overlap, or empty copies
+     * in an empty stop (none that the snippet's own edits make). Copies of different lengths are fine: each
+     * one is written and moved by its own range, as the walk does.
      */
     private fun batchOrder(copies: List<Span>, primary: Span): List<Span>? {
-        val len = copies[0].end - copies[0].start
-        if (copies.any { it.end - it.start != len }) return null
-        if (len == 0 && primary.start == primary.end) return null
+        if (copies.any { it.start == it.end } && primary.start == primary.end) return null
         if (copies.mapTo(HashSet<Int>()) { it.id }.size != copies.size) return null
         val ascending = copies.sortedWith(compareBy<Span>({ it.start }, { it.id }))
         for (i in 1 until ascending.size) if (ascending[i].start < ascending[i - 1].end) return null
@@ -345,10 +344,11 @@ internal class SnippetSession private constructor(
     }
 
     /**
-     * Moves every span through the batch [before] (`inserted` characters each, every copy at its place
-     * before the batch) in one pass: a span moves by the change of every copy before its start, and by
-     * the copies that land on its offset: all of them when the span is not empty, the ones with a lower
-     * id when it is (the walk's order at one offset). A copy's own span grows to its new text.
+     * Moves every span through the batch [before] (each copy becomes `inserted` characters, from the range it
+     * had before the batch; the ranges may differ in length) in one pass: a span moves by the change of every
+     * copy before its start, and by the copies that land on its offset: all of them when the span is not
+     * empty, the ones with a lower id when it is (the walk's order at one offset). A copy's own span grows
+     * to its new text.
      */
     private fun moveBatch(before: List<Write>, inserted: Int) {
         val asc = before.sortedWith(compareBy<Write>({ it.start }, { it.end }, { it.span.id }))

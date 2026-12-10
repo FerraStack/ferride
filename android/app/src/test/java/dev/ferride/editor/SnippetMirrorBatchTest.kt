@@ -195,6 +195,66 @@ class SnippetMirrorBatchTest {
         assertTrue("walk visits ${walk.session.visits}", walk.session.visits >= (places - 1).toLong() * spans)
     }
 
+    /** Selects [caret] the way the view does: the selection, then the session's record of it. */
+    private fun place(r: Run, caret: Int) {
+        r.m.selection = Sel(caret, caret)
+        assertTrue(r.session.onSelection(r.m))
+        r.session.snapshot(r.m)
+    }
+
+    /**
+     * The 4,095-place snippet `ab-ab-…-ab`: one copy in the middle is edited directly by [edit] (it reads
+     * [copyAfterEdit] afterwards), then the next keystroke is typed inside the stop's primary. That keystroke
+     * rewrites every copy, the edited one of a different length, in one model call within the visit bound,
+     * and leaves the state the one-by-one walk leaves.
+     */
+    private fun keystrokeAfterADirectEdit(copyAfterEdit: String, edit: (Run, Int) -> Unit) {
+        val places = 4095
+        val text = (0 until places).joinToString("-") { "ab" }
+        val ranges = (0 until places).map { 3 * it until 3 * it + 2 }
+        val snippet = expand(text, listOf(TestStop(1, ranges), TestStop(0, listOf(text.length until text.length))))
+        val batch = Run(text, snippet, batch = true)
+        val walk = Run(text, snippet, batch = false)
+        val at = 3 * 2000 // a copy in the middle: neither the primary (the first) nor the last
+        for (r in listOf(batch, walk)) {
+            edit(r, at)
+            assertEquals(copyAfterEdit, r.m.textRange(at, at + copyAfterEdit.length))
+        }
+
+        place(batch, 1) // inside the primary: the keystroke is typed into the stop
+        batch.session.visits = 0
+        val batchWrites = batch.m.writes
+        assertTrue(typeAtCaret(batch, "Y"))
+        assertEquals("the batch writes every copy in one model call", 1L, batch.m.writes - batchWrites)
+        val spans = places + 1
+        assertTrue("batch visits ${batch.session.visits}", batch.session.visits <= 3L * (spans + places))
+
+        place(walk, 1)
+        val walkWrites = walk.m.writes
+        assertTrue(typeAtCaret(walk, "Y"))
+        assertEquals("the walk writes each copy", (places - 1).toLong(), walk.m.writes - walkWrites)
+
+        assertEquals((0 until places).joinToString("-") { "aYb" }, batch.m.text())
+        assertEquals(state(walk), state(batch))
+    }
+
+    @Test
+    fun aDirectInsertIntoOneCopyLeavesTheNextKeystrokeAsOneModelCall() {
+        keystrokeAfterADirectEdit("aXb") { r, at ->
+            place(r, at + 1)
+            assertTrue(typeAtCaret(r, "X"))
+        }
+    }
+
+    @Test
+    fun aDirectDeleteFromOneCopyLeavesTheNextKeystrokeAsOneModelCall() {
+        keystrokeAfterADirectEdit("a") { r, at ->
+            place(r, at + 2) // at the end of the copy: the backspace takes its `b`
+            r.m.backspace()
+            assertTrue(r.session.onEdit(r.m))
+        }
+    }
+
     @Test
     fun aRandomFlatSnippetWalksTheSameWithTheBatchAsOneByOne() {
         for (seed in 1..300) {
