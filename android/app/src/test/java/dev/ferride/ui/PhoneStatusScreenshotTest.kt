@@ -156,14 +156,13 @@ abstract class PhoneStatusFrames {
 
     /** Scrolls the open sheet to each text and asserts the text is whole (no ellipsis, no cut lines). */
     private fun assertSheetTextWhole() {
-        // The sheet itself must lie inside the window; reported with its bounds so a failure shows how far it runs over.
-        val sheet = compose.onNodeWithTag(PHONE_STATUS_SHEET_TAG).fetchSemanticsNode()
-        val window = generateSequence(sheet) { it.parent }.last().boundsInRoot
-        assertTrue("the sheet ${sheet.boundsInRoot} runs past the window $window", sheet.boundsInRoot.bottom <= window.bottom + 1)
+        // The scroll region must lie inside the window, so its last tiles can be scrolled on screen. (The sheet's own
+        // node is not used here: its bounds are reported before the slide offset, so they do not give the sheet's place.)
         val content = compose.onNodeWithTag(PHONE_STATUS_CONTENT_TAG).fetchSemanticsNode()
+        val window = generateSequence(content) { it.parent }.last().boundsInRoot
         assertTrue(
-            "the sheet content ${content.boundsInRoot} runs past the sheet ${sheet.boundsInRoot}",
-            content.boundsInRoot.bottom <= sheet.boundsInRoot.bottom + 1,
+            "the sheet content ${content.boundsInRoot} runs past the window $window",
+            content.boundsInRoot.bottom <= window.bottom + 1,
         )
         val texts = compose.onAllNodes(
             hasAnyAncestor(hasTestTag(PHONE_STATUS_SHEET_TAG)) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Text),
