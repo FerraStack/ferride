@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,6 +38,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -51,6 +53,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ferride.core.FerruxStatus
@@ -63,14 +66,24 @@ import dev.ferride.workbench.PanelTab
 import dev.ferride.workbench.SideView
 import dev.ferride.workbench.TabKind
 import dev.ferride.workbench.WorkbenchState
+import kotlin.math.min
 
 /** Test tags of the phone's status controls. */
 internal const val PHONE_STATUS_BUTTON_TAG = "phone-status-button"
 internal const val PHONE_STATUS_SHEET_TAG = "phone-status-sheet"
 internal const val PHONE_STATUS_CONTENT_TAG = "phone-status-content"
+internal const val PHONE_STATUS_ICON_TAG = "phone-status-icon"
+internal const val PHONE_STATUS_BADGE_TAG = "phone-status-badge"
+
+/** The largest font scale the count badge's text follows: a badge beside the icon must stay small (see [DiagnosticsBadge]). */
+private const val BADGE_MAX_FONT_SCALE = 1.2f
 
 /** The phone's bottom row (or keys row): a 1 dp rule and a 48 dp row. */
 internal val PHONE_BOTTOM_ROW_HEIGHT = 49.dp
+
+/** The status button's icon: 22 dp, centred in its 48 dp target. */
+private val ICON_SIZE = 22.dp
+private val ICON_RIGHT_EDGE = (48.dp - ICON_SIZE) / 2 + ICON_SIZE
 
 /**
  * The status panel button (variant C «Пульт»): a 48 dp target at the left of the phone's bottom row and of the keys
@@ -104,10 +117,17 @@ internal fun PhoneStatusButton(state: WorkbenchState, open: Boolean, onClick: ()
                 .background(if (open) c.listActiveSelectionBackground else Color.Transparent, RoundedCornerShape(6.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Outlined.Dashboard, null, tint = c.activityBarForeground, modifier = Modifier.size(22.dp))
+            Icon(
+                Icons.Outlined.Dashboard,
+                null,
+                tint = c.activityBarForeground,
+                modifier = Modifier.size(ICON_SIZE).testTag(PHONE_STATUS_ICON_TAG),
+            )
         }
         if (errors > 0 || warnings > 0) {
-            DiagnosticsBadge(errors, warnings, Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 2.dp))
+            // Beside the glyph's top-right corner, not over it: the icon is centred in the 48 dp target, so its right edge
+            // is at (48 - 22) / 2 + 22 = 35 dp, and the badge starts 1 dp past it. Its height (14 dp) stays at the top.
+            DiagnosticsBadge(errors, warnings, Modifier.align(Alignment.TopStart).offset(x = ICON_RIGHT_EDGE + 1.dp))
         }
     }
 }
@@ -123,27 +143,37 @@ private fun DiagnosticsBadge(errors: Int, warnings: Int, modifier: Modifier) {
     val background = if (isError) c.errorForeground else c.warningForeground
     // Whichever of dark or white text has the higher contrast (the two are equal near a relative luminance of 0.18).
     val content = if (background.luminance() > 0.18f) Color(0xFF1F1F1F) else Color.White
-    Row(
-        modifier
-            .heightIn(min = 18.dp)
-            .background(background, RoundedCornerShape(50))
-            .padding(horizontal = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val density = LocalDensity.current
+    // Bounded at large text: the badge's text follows the font scale only up to 1.2, so the 14 dp pill keeps its height
+    // and the count fits in it. The accessible name still says the counts in full.
+    CompositionLocalProvider(
+        LocalDensity provides Density(density.density, min(density.fontScale, BADGE_MAX_FONT_SCALE)),
     ) {
-        Icon(
-            if (isError) Icons.Outlined.ErrorOutline else Icons.Outlined.WarningAmber,
-            null,
-            tint = content,
-            modifier = Modifier.size(12.dp),
-        )
-        Spacer(Modifier.width(2.dp))
-        Text(
-            (if (isError) errors else warnings).toString(),
-            color = content,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
+        Row(
+            modifier
+                .testTag(PHONE_STATUS_BADGE_TAG)
+                .height(14.dp)
+                .background(background, RoundedCornerShape(7.dp))
+                .padding(horizontal = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                if (isError) Icons.Outlined.ErrorOutline else Icons.Outlined.WarningAmber,
+                null,
+                tint = content,
+                modifier = Modifier.size(9.dp),
+            )
+            Spacer(Modifier.width(2.dp))
+            // Its own line height: the text does not inherit the 24 sp line of the bar's text style.
+            Text(
+                (if (isError) errors else warnings).toString(),
+                color = content,
+                fontSize = 10.sp,
+                lineHeight = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -214,9 +244,10 @@ fun PhoneStatusSheet(state: WorkbenchState, onDismiss: () -> Unit) {
         containerColor = c.quickInputBackground,
         contentColor = c.inputForeground,
     ) {
-        // Capped inside the window, so the open sheet keeps its last tiles on screen; the bottom space is inside the
-        // scroll region, so it counts against the cap.
-        val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.6f
+        // Capped at 90% of the window: at the default font the tiles of a phone (360x800 to 412x915) fit without scrolling,
+        // and at a large font the rest scrolls inside the sheet. The bottom space is inside the scroll region, so it counts
+        // against the cap.
+        val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.9f
         Column(
             Modifier
                 .testTag(PHONE_STATUS_CONTENT_TAG)
@@ -429,6 +460,7 @@ private fun SectionHeader(text: String) {
         text,
         color = c.descriptionForeground,
         fontSize = 12.sp,
+        lineHeight = 16.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
     )
@@ -453,12 +485,12 @@ private fun StatusTile(tile: PhoneTile, modifier: Modifier) {
     Column(
         modifier
             .testTag("phone-tile-${tile.tag}")
-            .heightIn(min = 88.dp)
+            .heightIn(min = 80.dp)
             .background(c.inputBackground, RoundedCornerShape(8.dp))
             .border(1.dp, c.panelBorder, RoundedCornerShape(8.dp))
             .semantics(mergeDescendants = true) { contentDescription = name }
             .then(action)
-            .padding(horizontal = 6.dp, vertical = 10.dp),
+            .padding(horizontal = 6.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -468,10 +500,10 @@ private fun StatusTile(tile: PhoneTile, modifier: Modifier) {
             // (circle or triangle) names the kind as well.
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.ErrorOutline, null, tint = c.errorForeground, modifier = Modifier.size(20.dp))
-                Text("${counts.first}", color = c.inputForeground, fontSize = 14.sp, maxLines = 1)
+                Text("${counts.first}", color = c.inputForeground, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 1)
                 Spacer(Modifier.width(10.dp))
                 Icon(Icons.Outlined.WarningAmber, null, tint = c.warningForeground, modifier = Modifier.size(20.dp))
-                Text("${counts.second}", color = c.inputForeground, fontSize = 14.sp, maxLines = 1)
+                Text("${counts.second}", color = c.inputForeground, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 1)
             }
         } else if (tile.icon != null) {
             Icon(tile.icon, null, tint = c.inputForeground, modifier = Modifier.size(24.dp))
@@ -483,6 +515,7 @@ private fun StatusTile(tile: PhoneTile, modifier: Modifier) {
             modifier = Modifier.fillMaxWidth(),
             color = c.inputForeground,
             fontSize = 14.sp,
+            lineHeight = 18.sp,
             textAlign = TextAlign.Center,
         )
         if (tile.subtitle != null) {
@@ -491,6 +524,7 @@ private fun StatusTile(tile: PhoneTile, modifier: Modifier) {
                 modifier = Modifier.fillMaxWidth(),
                 color = c.descriptionForeground,
                 fontSize = 12.sp,
+                lineHeight = 16.sp,
                 textAlign = TextAlign.Center,
             )
         }

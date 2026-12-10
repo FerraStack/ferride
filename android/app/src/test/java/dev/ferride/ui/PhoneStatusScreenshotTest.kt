@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -25,13 +26,21 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import dev.ferride.core.FerruxStatus
+import dev.ferride.core.ScmHead
+import dev.ferride.editor.Sel
+import dev.ferride.scm.FakeScmProvider
+import dev.ferride.scm.FakeScmRepo
+import dev.ferride.scm.NoScmProvider
+import dev.ferride.scm.ScmOperation
+import dev.ferride.scm.ScmProvider
 import dev.ferride.workbench.Diagnostic
 import dev.ferride.workbench.FakeWorkspaceBackend
 import dev.ferride.workbench.InMemorySettingsStore
 import dev.ferride.workbench.WorkbenchState
-import dev.ferride.editor.Sel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -75,15 +84,22 @@ abstract class PhoneStatusFrames {
         resources.updateConfiguration(configuration, resources.displayMetrics)
     }
 
-    private fun workbench(dark: Boolean, backend: FakeWorkspaceBackend): WorkbenchState {
+    /** A workbench with [open] as its first file (null: none), and [scm] as its Git repository source. */
+    private fun workbench(
+        dark: Boolean,
+        backend: FakeWorkspaceBackend,
+        scm: ScmProvider = NoScmProvider,
+        open: String? = "src/main.rs",
+    ): WorkbenchState {
         val state = WorkbenchState(
             backend,
             CoroutineScope(Dispatchers.Unconfined),
             Dispatchers.Unconfined,
             settingsStore = InMemorySettingsStore(null),
+            scmProvider = scm,
         )
         state.systemDark = dark
-        state.start("src/main.rs")
+        state.start(open)
         // The caret on `word_counts(text)`: the tile shows a real position, not the first line.
         state.activeModel?.let { m ->
             val at = m.text().indexOf("word_counts(text)")
@@ -92,12 +108,47 @@ abstract class PhoneStatusFrames {
         return state
     }
 
-    private fun setDiagnostics(state: WorkbenchState, backend: FakeWorkspaceBackend) {
-        state.diagnostics["${backend.root}/src/main.rs"] = listOf(
-            Diagnostic(41, 8, 41, 14, 1, "mismatched types", "rustc", "E0308"),
-            Diagnostic(13, 8, 13, 14, 2, "unused variable: `counts`", "rust-analyzer", "unused_variables"),
-            Diagnostic(15, 10, 15, 17, 1, "no method named `sort_by`", "rustc", "E0599"),
-        )
+    /** Two errors and a warning, or (warnings only) two warnings: the badge names whichever the status has. */
+    private fun setDiagnostics(state: WorkbenchState, backend: FakeWorkspaceBackend, warningsOnly: Boolean = false) {
+        state.diagnostics["${backend.root}/src/main.rs"] = if (warningsOnly) {
+            listOf(
+                Diagnostic(13, 8, 13, 14, 2, "unused variable: `counts`", "rust-analyzer", "unused_variables"),
+                Diagnostic(15, 10, 15, 17, 2, "no method named `sort_by`", "rustc", "E0599"),
+            )
+        } else {
+            listOf(
+                Diagnostic(41, 8, 41, 14, 1, "mismatched types", "rustc", "E0308"),
+                Diagnostic(13, 8, 13, 14, 2, "unused variable: `counts`", "rust-analyzer", "unused_variables"),
+                Diagnostic(15, 10, 15, 17, 1, "no method named `sort_by`", "rustc", "E0599"),
+            )
+        }
+    }
+
+    /**
+     * The badge sits beside the status icon, not over it: the two boxes do not overlap, at any font scale. Also says the
+     * badge is there at all.
+     */
+    private fun assertBadgeClearsIcon() {
+        val icon = compose.onNodeWithTag(PHONE_STATUS_ICON_TAG, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val badge = compose.onNodeWithTag(PHONE_STATUS_BADGE_TAG, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertFalse("the badge $badge covers the status icon $icon", badge.overlaps(icon))
+    }
+
+    /** Every label of the open sheet, from the unmerged tree: a tile's title and subtitle, the section headers. */
+    private fun sheetTexts() = compose.onAllNodes(
+        hasAnyAncestor(hasTestTag(PHONE_STATUS_SHEET_TAG)) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Text),
+        useUnmergedTree = true,
+    )
+
+    /**
+     * At the default font, every label of the open sheet is whole on first open: each is asserted before the sheet is
+     * scrolled, so a label cut by the window's bottom edge fails here, not only after a scroll brought it into view.
+     */
+    private fun assertSheetTextWholeOnFirstOpen() {
+        val texts = sheetTexts()
+        val count = texts.fetchSemanticsNodes().size
+        assertTrue("the sheet has text", count > 0)
+        for (i in 0 until count) texts[i].assertWholeText()
     }
 
     private fun frame(prefix: String, name: String) = captureScreenRoboImage("build/outputs/roborazzi/$prefix-$name.png")
@@ -135,6 +186,7 @@ abstract class PhoneStatusFrames {
         }
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Status panel, 2 errors, 1 warning").assertIsDisplayed()
+        assertBadgeClearsIcon()
         frame(prefix, "3-diagnostics")
 
         // 4: the open panel. Every text is whole, the last tiles reachable by scrolling the sheet.
@@ -143,7 +195,11 @@ abstract class PhoneStatusFrames {
         compose.waitForSheetAtRest()
         compose.onNodeWithTag(PHONE_STATUS_SHEET_TAG).assertIsDisplayed()
         frame(prefix, "4-open")
+        // At the default font every label is whole before the sheet is scrolled; a large font scrolls (see 4b).
+        if (fontScale == 1f) assertSheetTextWholeOnFirstOpen()
         assertSheetTextWhole()
+        // 4b: scrolled to the last label, with every label whole on the way.
+        frame(prefix, "4b-open-last-label")
 
         // 5: the keys row with the badge, after the panel is closed with Back.
         compose.runOnUiThread { ShadowDialog.getLatestDialog().onBackPressed() }
@@ -151,7 +207,97 @@ abstract class PhoneStatusFrames {
         compose.runOnIdle { keyboard.value = true }
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Status panel, 2 errors, 1 warning").assertIsDisplayed()
+        assertBadgeClearsIcon()
         frame(prefix, "5-keyboard-diagnostics")
+    }
+
+    /**
+     * The panel and its badge in the states the review named: the Git sync, publish and syncing tiles, the three Ferrux
+     * states, a badge with warnings only, and the panel with no file open. Each state is its own workbench, shown in turn
+     * in one composition. Every label of each panel is whole once it is scrolled to its last one.
+     */
+    protected fun states(width: Int, dark: Boolean, fontScale: Float) {
+        if (fontScale != 1f) setFontScale(fontScale)
+        val prefix = "phone-status-w$width-${if (dark) "dark" else "light"}-font${if (fontScale == 1f) "100" else "150"}"
+        val commit = "0123456789abcdef0123456789abcdef01234567"
+        val upstream = ScmHead("main", commit, false, "origin/main", 1, 0, "main")
+        val noUpstream = ScmHead("main", commit, false, null, 0, 0, "main")
+        val shown = mutableStateOf<WorkbenchState?>(null)
+        compose.setContent {
+            shown.value?.let { state ->
+                key(state) {
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f)) { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+                    }
+                }
+            }
+        }
+        // Shows a workbench: [setup] runs on the UI thread, before the workbench is composed.
+        fun show(
+            backend: FakeWorkspaceBackend,
+            scm: ScmProvider = NoScmProvider,
+            open: String? = "src/main.rs",
+            setup: (WorkbenchState, FakeWorkspaceBackend) -> Unit = { _, _ -> },
+        ) {
+            val state = workbench(dark, backend, scm, open)
+            compose.runOnIdle {
+                setup(state, backend)
+                shown.value = state
+            }
+            compose.waitForIdle()
+        }
+        // Opens the panel, asserts its labels, keeps its frame, and closes it with Back.
+        fun openAndFrame(name: String, noFile: Boolean = false) {
+            compose.onNodeWithTag(PHONE_STATUS_BUTTON_TAG).performClick()
+            compose.waitForIdle()
+            compose.waitForSheetAtRest()
+            compose.onNodeWithTag(PHONE_STATUS_SHEET_TAG).assertIsDisplayed()
+            if (noFile) compose.onNodeWithTag("phone-tile-position", useUnmergedTree = true).assertDoesNotExist()
+            assertSheetTextWhole()
+            frame(prefix, "state-$name-open")
+            compose.runOnUiThread { ShadowDialog.getLatestDialog().onBackPressed() }
+            compose.waitForIdle()
+        }
+        fun repo(backend: FakeWorkspaceBackend, head: ScmHead) =
+            FakeScmProvider(FakeScmRepo(backend.root, changes = emptyList(), headState = head))
+
+        val syncing = FakeWorkspaceBackend()
+        show(syncing, repo(syncing, upstream)) { state, _ -> state.scm.operation = ScmOperation("Fetching branch") }
+        openAndFrame("syncing")
+
+        val sync = FakeWorkspaceBackend()
+        show(sync, repo(sync, upstream))
+        openAndFrame("sync")
+
+        val publish = FakeWorkspaceBackend()
+        show(publish, repo(publish, noUpstream))
+        openAndFrame("publish")
+
+        show(FakeWorkspaceBackend(ferruxProvider = { FerruxStatus.Ready("Ferrux 0.1.0 (API v1)") })) { state, _ ->
+            state.refreshFerruxStatus()
+        }
+        openAndFrame("ferrux-ready")
+
+        show(FakeWorkspaceBackend(ferruxProvider = { FerruxStatus.NotPaired })) { state, _ -> state.refreshFerruxStatus() }
+        openAndFrame("ferrux-not-paired")
+
+        show(FakeWorkspaceBackend(ferruxProvider = { FerruxStatus.Unavailable("Ferrux is disabled") })) { state, _ ->
+            state.refreshFerruxStatus()
+        }
+        openAndFrame("ferrux-unavailable")
+
+        // Warnings only: the badge counts them (no error badge), and the name says so.
+        val warnings = FakeWorkspaceBackend()
+        show(warnings) { state, backend -> setDiagnostics(state, backend, warningsOnly = true) }
+        compose.onNodeWithContentDescription("Status panel, 2 warnings").assertIsDisplayed()
+        assertBadgeClearsIcon()
+        frame(prefix, "state-warnings-only-closed")
+        openAndFrame("warnings-only")
+
+        // No file open: the sheet keeps its project tiles and drops the file's.
+        show(FakeWorkspaceBackend(), open = null)
+        compose.onNodeWithTag(PHONE_STATUS_BUTTON_TAG).assertIsDisplayed()
+        openAndFrame("no-file", noFile = true)
     }
 
     /** Scrolls the open sheet to each text and asserts the text is whole (no ellipsis, no cut lines). */
@@ -204,6 +350,10 @@ class PhoneStatusW360ScreenshotTest : PhoneStatusFrames() {
     @Test fun darkFont150() = frames(360, dark = true, fontScale = 1.5f)
     @Test fun lightFont100() = frames(360, dark = false, fontScale = 1f)
     @Test fun lightFont150() = frames(360, dark = false, fontScale = 1.5f)
+    @Test fun darkFont100States() = states(360, dark = true, fontScale = 1f)
+    @Test fun darkFont150States() = states(360, dark = true, fontScale = 1.5f)
+    @Test fun lightFont100States() = states(360, dark = false, fontScale = 1f)
+    @Test fun lightFont150States() = states(360, dark = false, fontScale = 1.5f)
 }
 
 @RunWith(AndroidJUnit4::class)
@@ -244,6 +394,10 @@ class PhoneStatusW412ScreenshotTest : PhoneStatusFrames() {
     @Test fun darkFont150() = frames(412, dark = true, fontScale = 1.5f)
     @Test fun lightFont100() = frames(412, dark = false, fontScale = 1f)
     @Test fun lightFont150() = frames(412, dark = false, fontScale = 1.5f)
+    @Test fun darkFont100States() = states(412, dark = true, fontScale = 1f)
+    @Test fun darkFont150States() = states(412, dark = true, fontScale = 1.5f)
+    @Test fun lightFont100States() = states(412, dark = false, fontScale = 1f)
+    @Test fun lightFont150States() = states(412, dark = false, fontScale = 1.5f)
 }
 
 /** Wide regression: a medium window (600 dp) keeps its status bar and rail. */
