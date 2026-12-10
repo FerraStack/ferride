@@ -4,7 +4,6 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -16,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.click
@@ -156,13 +156,17 @@ class PhoneStatusTest {
 
     @Test
     fun theTerminalTileShowsTheFerruxStateInWords() {
-        val state = workbench()
-        compose.runOnIdle { state.ferrux = FerruxStatus.NotPaired }
+        var ferrux: FerruxStatus = FerruxStatus.NotPaired
+        val state = workbench(backend = FakeWorkspaceBackend(ferruxProvider = { ferrux }))
+        compose.runOnIdle { state.refreshFerruxStatus() }
         openPanel()
         compose.onNodeWithContentDescription("Terminal, Ferrux not paired").assertHasClickAction()
         compose.onNodeWithTag(PHONE_STATUS_SHEET_TAG).performTouchInput { click(Offset(center.x, -20f)) }
         compose.waitForIdle()
-        compose.runOnIdle { state.ferrux = FerruxStatus.Ready("Ferrux (API v1)") }
+        compose.runOnIdle {
+            ferrux = FerruxStatus.Ready("Ferrux (API v1)")
+            state.refreshFerruxStatus()
+        }
         openPanel()
         compose.onNodeWithContentDescription("Terminal, Ferrux ready").assertHasClickAction()
     }
