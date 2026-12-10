@@ -208,6 +208,9 @@ jobs:
   snippet-resources:
     name: Android · snippet resource checks (one JVM per case)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     timeout-minutes: 60
     env:
       NDK_VERSION: 30.0.16248370
