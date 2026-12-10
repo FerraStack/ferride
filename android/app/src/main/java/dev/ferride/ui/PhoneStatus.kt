@@ -465,9 +465,22 @@ private fun StatusTile(tile: PhoneTile, modifier: Modifier) {
             Icon(tile.icon, null, tint = c.inputForeground, modifier = Modifier.size(24.dp))
         }
         Spacer(Modifier.height(6.dp))
-        Text(tile.title, color = c.inputForeground, fontSize = 14.sp, textAlign = TextAlign.Center)
+        // Centred text fills the tile: a centred line measured narrower than its paragraph would be drawn off-centre.
+        Text(
+            tile.title,
+            modifier = Modifier.fillMaxWidth(),
+            color = c.inputForeground,
+            fontSize = 14.sp,
+            textAlign = TextAlign.Center,
+        )
         if (tile.subtitle != null) {
-            Text(tile.subtitle, color = c.descriptionForeground, fontSize = 12.sp, textAlign = TextAlign.Center)
+            Text(
+                tile.subtitle,
+                modifier = Modifier.fillMaxWidth(),
+                color = c.descriptionForeground,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }

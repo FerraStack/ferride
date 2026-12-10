@@ -254,9 +254,10 @@ class UiAuditScreenshotTest {
         show(dark, backend = FakeWorkspaceBackend(branch = branch), fontScale = 1.5f)
         openStatusPanel()
         // The tile wraps the branch name at a larger font: whole, not cut short with an ellipsis.
-        text(branch).assertWholeText()
-        text("Ln 1, Col 1").assertWholeText()
-        text("Rust").assertWholeText()
+        // The file tiles sit below the project tiles: scroll each one into view before reading it.
+        text(branch).performScrollTo().assertWholeText()
+        text("Ln 1, Col 1").performScrollTo().assertWholeText()
+        text("Rust").performScrollTo().assertWholeText()
         compose.onNodeWithContentDescription("Notifications, Output").assertIsDisplayed()
         capture("ui_status_long_branch_font150", dark, wholeScreen = true)
     }
@@ -275,9 +276,9 @@ class UiAuditScreenshotTest {
         compose.runOnIdle { (state.editor as CodeEditorView).insertCursor(above = false) }
         compose.waitForIdle()
         openStatusPanel()
-        text("Ln 2, Col 1").assertWholeText()
-        text("2 cursors").assertWholeText()
-        text("Rust").assertWholeText()
+        text("Ln 2, Col 1").performScrollTo().assertWholeText()
+        text("2 cursors").performScrollTo().assertWholeText()
+        text("Rust").performScrollTo().assertWholeText()
         compose.onNodeWithContentDescription("Notifications, Output").assertIsDisplayed()
         capture("ui_status_multi_cursor_font150", dark, wholeScreen = true)
     }

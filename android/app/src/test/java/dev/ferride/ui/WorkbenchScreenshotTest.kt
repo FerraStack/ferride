@@ -27,6 +27,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -60,6 +61,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 /**
  * Screenshots of the main workbench screens, rendered on the JVM with
@@ -304,8 +306,8 @@ class WorkbenchScreenshotTest {
     private fun assertPanelStatus(caret: String, cursors: String) {
         compose.onNodeWithTag(PHONE_STATUS_BUTTON_TAG).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText(caret, useUnmergedTree = true).assertWholeText()
-        compose.onNodeWithText(cursors, useUnmergedTree = true).assertWholeText()
+        compose.onNodeWithText(caret, useUnmergedTree = true).performScrollTo().assertWholeText()
+        compose.onNodeWithText(cursors, useUnmergedTree = true).performScrollTo().assertWholeText()
         compose.onNodeWithContentDescription("Notifications, Output").assertIsDisplayed()
     }
 
@@ -346,7 +348,12 @@ class WorkbenchScreenshotTest {
         dark = dark,
         ime = true,
         afterContent = ::composeAtThreeCarets,
-        interact = { assertStatus("Ln 15, Col 9\n3 cursors") },
+        interact = {
+            assertPanelStatus("Ln 15, Col 9", "3 cursors")
+            // Close the sheet again: the frame is the keyboard with the composing text, as on a phone.
+            compose.runOnUiThread { ShadowDialog.getLatestDialog().onBackPressed() }
+            compose.waitForIdle()
+        },
     )
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
