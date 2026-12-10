@@ -11,7 +11,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertWidthIsAtLeast
-import androidx.compose.ui.test.hasRole
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -147,9 +147,9 @@ class PhoneStatusTest {
         workbench()
         // Enter cannot be injected into a dialog window in Robolectric, so keyboard reachability is asserted through the
         // semantics the keyboard uses: a click action and a focus request.
-        compose.onNodeWithTag(PHONE_STATUS_BUTTON_TAG)
-            .assertHasClickAction()
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.RequestFocus))
+        compose.onNodeWithTag(PHONE_STATUS_BUTTON_TAG).assertHasClickAction()
+        compose.onNode(hasTestTag(PHONE_STATUS_BUTTON_TAG) and SemanticsMatcher.keyIsDefined(SemanticsActions.RequestFocus))
+            .assertExists()
         openPanel()
         compose.onNodeWithTag(PHONE_STATUS_SHEET_TAG).assertIsDisplayed()
         pressBack()
