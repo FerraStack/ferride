@@ -923,6 +923,58 @@ impl Document {
         self.replace_kind(start, end, text, EditKind::Joined)
     }
 
+    /// Replaces every range of `ranges` (UTF-16 offsets, all in the text before the batch) with
+    /// `text`, as one undo step joined to the edit just made (a snippet's mirrored copies). Ranges
+    /// empty at one offset take their copies there in turn. Returns the UTF-16 length `text` takes
+    /// once its line breaks are the document's. Atomic: an overlap or an out-of-bounds range is
+    /// refused and changes nothing.
+    pub fn replace_each_joined(
+        &self,
+        ranges: Vec<SelectionRange>,
+        text: String,
+    ) -> Result<i32, FerrideError> {
+        let mut inner = self.lock();
+        // Clamping would let two ranges past the end collapse into copies at one offset: refuse instead.
+        let len = i64::try_from(inner.buffer.len_utf16()).unwrap_or(i64::MAX);
+        if ranges
+            .iter()
+            .any(|r| i64::from(r.anchor.min(r.head)) < 0 || i64::from(r.anchor.max(r.head)) > len)
+        {
+            return Err(FerrideError::InvalidArgument {
+                msg: format!("a range lies outside the document (0..{len} UTF-16 units)"),
+            });
+        }
+        let text = inner.buffer.normalize_eol(&text);
+        let inserted = text.encode_utf16().count();
+        let mut spans: Vec<_> = ranges
+            .iter()
+            .map(|r| {
+                let a = inner.utf16(r.anchor.min(r.head));
+                let b = inner.utf16(r.anchor.max(r.head));
+                inner.buffer.widen_crlf(a..b)
+            })
+            .collect();
+        spans.sort_by_key(|r| (r.start, r.end));
+        let mut edits: Vec<Edit> = Vec::with_capacity(spans.len());
+        for range in spans {
+            match edits.last_mut() {
+                // `Buffer::apply` refuses two empty edits at one offset: they become one insertion of copies.
+                Some(last)
+                    if range.is_empty() && last.range.is_empty() && last.range.start == range.start =>
+                {
+                    last.text.push_str(&text);
+                }
+                _ => edits.push(Edit::new(range, text.clone())),
+            }
+        }
+        let edits = inner
+            .buffer
+            .apply(edits, EditKind::Joined)
+            .map_err(|e| FerrideError::InvalidArgument { msg: e.to_string() })?;
+        inner.after_edit(&edits, &self.state);
+        Ok(inserted as i32)
+    }
+
     /// Types/pastes `text` at every selection.
     pub fn insert(&self, text: String, typing: bool) -> EditOutcome {
         let mut inner = self.lock();

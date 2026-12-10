@@ -109,6 +109,12 @@ interface EditorModel {
      */
     fun replaceJoined(start: Int, end: Int, text: String): Int
     /**
+     * [replaceJoined] for several ranges in one call and one step: each of [ranges] (offsets before the
+     * batch; none overlaps another, but ranges empty at one offset take their copies there in turn) takes
+     * [text]. Returns the length [text] takes in the document. Refused, and changing nothing, otherwise.
+     */
+    fun replaceEachJoined(ranges: List<Sel>, text: String): Int
+    /**
      * Sets the selection as the one the edit just made (and the edits joined to it) leaves: Redo of
      * that step restores it, where [selection] alone would be forgotten by the next Undo/Redo.
      */
@@ -226,6 +232,9 @@ class RustEditorModel(private val doc: Document, override val fileName: String) 
 
     override fun replaceJoined(start: Int, end: Int, text: String): Int =
         doc.replaceJoined(start, end, text).end
+
+    override fun replaceEachJoined(ranges: List<Sel>, text: String): Int =
+        doc.replaceEachJoined(ranges.map { SelectionRange(it.anchor, it.head) }, text)
 
     override fun setSelectionAfterEdit(sel: Sel) = doc.setSelectionAfterEdit(sel.anchor, sel.head)
 
