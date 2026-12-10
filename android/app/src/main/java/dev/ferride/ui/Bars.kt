@@ -69,6 +69,7 @@ import dev.ferride.core.FerruxStatus
 import dev.ferride.scm.GitCommandIds
 import dev.ferride.editor.CodeEditorView
 import dev.ferride.editor.EditorActions
+import dev.ferride.editor.EditorModel
 import dev.ferride.editor.cursors
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.workbench.CommandIds
@@ -86,67 +87,63 @@ fun SideView.icon(): ImageVector = when (this) {
 }
 
 /**
- * Activity Bar: a left rail (medium/expanded) or a bottom bar (compact). The
- * active view gets VS Code's 2dp accent bar; the gear opens the Settings editor.
+ * Activity Bar: the left rail of medium and expanded windows. The active view gets VS Code's 2dp accent bar; the gear
+ * opens the Settings editor. A phone has no rail: the same views sit in its bottom row ([PhoneNavRow]).
  */
 @Composable
-fun ActivityBar(state: WorkbenchState, vertical: Boolean) {
+fun ActivityBar(state: WorkbenchState) {
     val c = LocalWorkbenchColors.current
-    @Composable
-    fun Item(icon: ImageVector, label: String, active: Boolean, badge: Int = 0, onClick: () -> Unit) {
-        val tint = if (active) c.activityBarForeground else c.activityBarInactiveForeground
-        Box(contentAlignment = if (vertical) Alignment.CenterStart else Alignment.TopCenter) {
-            BarIcon(
-                icon,
-                if (badge > 0) "$label ($badge pending changes)" else label,
-                tint,
-                modifier = Modifier.semantics { this.selected = active },
-                size = 48.dp,
-                iconSize = 24.dp,
-                onClick = onClick,
-            )
-            if (active) {
-                val indicator = if (vertical) Modifier.width(2.dp).height(48.dp) else Modifier.width(32.dp).height(2.dp)
-                Box(indicator.background(c.activityBarActiveBorder))
-            }
-            if (badge > 0) ActivityBadge(badge, Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = 24.dp))
-        }
-    }
-    @Composable
-    fun Views() {
-        SideView.entries.forEach { v ->
-            // On the bottom bar the current view stays marked even while the drawer is closed.
-            val active = state.activeView == v && (state.sideBarVisible || !vertical) &&
-                state.activeTab?.kind != TabKind.Settings
-            val badge = if (v == SideView.SourceControl) state.scm.count else 0
-            Item(v.icon(), v.title, active, badge) { state.showView(v) }
-        }
-    }
     val settingsActive = state.activeTab?.kind == TabKind.Settings
-    if (vertical) {
-        Row(Modifier.fillMaxHeight()) {
-            Column(
-                Modifier.width(48.dp).fillMaxHeight().background(c.activityBarBackground),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Views()
-                Spacer(Modifier.weight(1f))
-                Item(Icons.Outlined.Settings, "Settings", settingsActive) { state.commands.execute(CommandIds.OPEN_SETTINGS) }
+    Row(Modifier.fillMaxHeight()) {
+        Column(
+            Modifier.width(48.dp).fillMaxHeight().background(c.activityBarBackground),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            SideView.entries.forEach { v ->
+                val active = state.activeView == v && state.sideBarVisible && !settingsActive
+                val badge = if (v == SideView.SourceControl) state.scm.count else 0
+                ActivityItem(v.icon(), v.title, active, vertical = true, badge = badge) { state.showView(v) }
             }
-            Box(Modifier.width(1.dp).fillMaxHeight().background(c.panelBorder))
-        }
-    } else {
-        Column(Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(c.panelBorder))
-            Row(
-                Modifier.fillMaxWidth().height(48.dp).background(c.activityBarBackground),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Views()
-                Item(Icons.Outlined.Settings, "Settings", settingsActive) { state.commands.execute(CommandIds.OPEN_SETTINGS) }
+            Spacer(Modifier.weight(1f))
+            ActivityItem(Icons.Outlined.Settings, "Settings", settingsActive, vertical = true) {
+                state.commands.execute(CommandIds.OPEN_SETTINGS)
             }
         }
+        Box(Modifier.width(1.dp).fillMaxHeight().background(c.panelBorder))
+    }
+}
+
+/**
+ * One view of the Activity Bar (a rail, [vertical]) or of the phone's bottom row: the icon, the selected accent (a bar
+ * on the left in the rail, on top in the row) and the pending-changes badge.
+ */
+@Composable
+internal fun ActivityItem(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    vertical: Boolean,
+    modifier: Modifier = Modifier,
+    badge: Int = 0,
+    onClick: () -> Unit,
+) {
+    val c = LocalWorkbenchColors.current
+    val tint = if (active) c.activityBarForeground else c.activityBarInactiveForeground
+    Box(modifier, contentAlignment = if (vertical) Alignment.CenterStart else Alignment.TopCenter) {
+        BarIcon(
+            icon,
+            if (badge > 0) "$label ($badge pending changes)" else label,
+            tint,
+            modifier = Modifier.semantics { this.selected = active },
+            size = 48.dp,
+            iconSize = 24.dp,
+            onClick = onClick,
+        )
+        if (active) {
+            val indicator = if (vertical) Modifier.width(2.dp).height(48.dp) else Modifier.width(32.dp).height(2.dp)
+            Box(indicator.background(c.activityBarActiveBorder))
+        }
+        if (badge > 0) ActivityBadge(badge, Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = 24.dp))
     }
 }
 
@@ -292,9 +289,25 @@ fun TitleBar(state: WorkbenchState, wide: Boolean) {
     }
 }
 
-/** VS Code's status bar: Ferrux, branch, problems, then cursor/indent/encoding/EOL/language/LSP. */
+/**
+ * The cursors the focused editor shows: right after a change of group the document's are still the other view's. A view
+ * that has not switched to this document yet is not asked. Shared by the status bar and the phone's status sheet.
+ */
+internal fun focusedCursors(state: WorkbenchState, m: EditorModel) =
+    (state.editor as? CodeEditorView)?.takeIf { it.model === m }?.shownCursors() ?: m.cursors()
+
+/** The primary caret as the status bar and the phone's tiles word it: `Ln 4, Col 15`. */
+internal fun caretText(m: EditorModel, head: Int): String {
+    val line = m.lineOfOffset(head)
+    return "Ln ${line + 1}, Col ${head - m.lineStart(line) + 1}"
+}
+
+/**
+ * VS Code's status bar on medium and expanded windows: Ferrux, branch, problems, then cursor/indent/encoding/EOL/
+ * language/LSP. A phone has no status bar; the same items are tiles of [PhoneStatusSheet].
+ */
 @Composable
-fun StatusBar(state: WorkbenchState, compact: Boolean, wide: Boolean) {
+fun StatusBar(state: WorkbenchState, wide: Boolean) {
     val c = LocalWorkbenchColors.current
     val tab = state.activeTab
     tab?.revision // recompose on cursor moves and edits
@@ -307,10 +320,10 @@ fun StatusBar(state: WorkbenchState, compact: Boolean, wide: Boolean) {
         // The left group takes the room the right group leaves, so a long branch name is shortened
         // with an ellipsis instead of pushing the cursor position and language off the screen.
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            StatusItem(Icons.Outlined.Terminal, if (compact) "Ferrux" else ferruxLabel(state.ferrux)) {
+            StatusItem(Icons.Outlined.Terminal, ferruxLabel(state.ferrux)) {
                 state.commands.execute(CommandIds.TOGGLE_TERMINAL)
             }
-            ScmStatusItems(state, compact)
+            ScmStatusItems(state)
             Row(
                 Modifier.heightIn(min = 24.dp).clickable { state.commands.execute(CommandIds.VIEW_PROBLEMS) }.padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -323,14 +336,8 @@ fun StatusBar(state: WorkbenchState, compact: Boolean, wide: Boolean) {
         }
         val m = tab?.model?.takeIf { !it.isClosed }
         if (m != null) {
-            // The cursors the focused editor shows: right after a change of group the document's are still
-            // the other view's. A view that has not switched to this document yet is not asked.
-            val cursors = (state.editor as? CodeEditorView)?.takeIf { it.model === m }?.shownCursors()
-                ?: m.cursors()
-            val head = cursors.main.head
-            val line = m.lineOfOffset(head)
-            val col = head - m.lineStart(line) + 1
-            val at = "Ln ${line + 1}, Col $col"
+            val cursors = focusedCursors(state, m)
+            val at = caretText(m, cursors.main.head)
             val count = cursors.all.size
             val chars = cursors.all.sumOf { it.end - it.start }
             // Always the primary caret's position. A wide window adds how many cursors and how much is
@@ -344,19 +351,17 @@ fun StatusBar(state: WorkbenchState, compact: Boolean, wide: Boolean) {
                 at + if (count > 1) "\n$count cursors" else ""
             }
             StatusItem(null, position, maxLines = 2) { state.commands.execute(CommandIds.GOTO_LINE) }
-            if (!compact) {
-                val s = state.settings
-                StatusItem(null, if (s.insertSpaces) "Spaces: ${s.tabSize}" else "Tab Size: ${s.tabSize}") {
-                    state.openSettings()
-                }
-                // VS Code's short form: "Windows 1252" for "Western (Windows 1252)".
-                val enc = tab.encodingLabel.substringAfter('(').substringBefore(')')
-                StatusItem(null, enc) { state.commands.execute(CommandIds.CHANGE_ENCODING) }
-                // Plain label: Ferride has no end-of-line picker, so it isn't a (dead) button.
-                StatusLabel("LF")
+            val s = state.settings
+            StatusItem(null, if (s.insertSpaces) "Spaces: ${s.tabSize}" else "Tab Size: ${s.tabSize}") {
+                state.openSettings()
             }
+            // VS Code's short form: "Windows 1252" for "Western (Windows 1252)".
+            val enc = tab.encodingLabel.substringAfter('(').substringBefore(')')
+            StatusItem(null, enc) { state.commands.execute(CommandIds.CHANGE_ENCODING) }
+            // Plain label: Ferride has no end-of-line picker, so it isn't a (dead) button.
+            StatusLabel("LF")
             StatusItem(null, languageDisplayName(m.language)) { state.commands.execute(CommandIds.CHANGE_LANGUAGE_MODE) }
-            if (!compact) StatusItem(null, "{ } LSP: ${state.lsp.statusSummary(tab)}") { state.showView(SideView.Languages) }
+            StatusItem(null, "{ } LSP: ${state.lsp.statusSummary(tab)}") { state.showView(SideView.Languages) }
         }
         StatusItem(Icons.Outlined.Notifications, null, description = "Notifications") { state.showPanel(PanelTab.Output) }
     }
@@ -385,7 +390,7 @@ private fun ActivityBadge(count: Int, modifier: Modifier = Modifier) {
  * (`1↓ 2↑`, or the cloud to publish a branch without upstream).
  */
 @Composable
-private fun RowScope.ScmStatusItems(state: WorkbenchState, compact: Boolean) {
+private fun RowScope.ScmStatusItems(state: WorkbenchState) {
     val scm = state.scm
     val head = scm.head
     val label = scm.headLabel
@@ -397,8 +402,9 @@ private fun RowScope.ScmStatusItems(state: WorkbenchState, compact: Boolean) {
     when {
         scm.operation != null -> StatusItem(Codicons.sync, null, description = "Syncing")
         head.upstream != null -> {
-            val text = if (compact && head.ahead == 0 && head.behind == 0) null else "${head.behind}↓ ${head.ahead}↑"
-            StatusItem(Codicons.sync, text, description = "Sync Changes") { state.commands.execute(GitCommandIds.SYNC) }
+            StatusItem(Codicons.sync, "${head.behind}↓ ${head.ahead}↑", description = "Sync Changes") {
+                state.commands.execute(GitCommandIds.SYNC)
+            }
         }
         head.branch != null && head.commit != null ->
             StatusItem(Codicons.cloudUpload, null, description = "Publish Branch") { state.commands.execute(GitCommandIds.PUBLISH) }
@@ -507,76 +513,87 @@ private val EXTRA_KEYS: List<ExtraKey> = listOf(
  * Extra keys above the soft keyboard: Esc, Tab, arrows, brackets and common
  * symbols, undo/redo. Equal-width monospace keys with press feedback; long
  * press shows alternates (e.g. `(` → `()` `[` `]` `{` `}`).
+ *
+ * [leading] (a phone's status panel button) stays pinned at the left edge; only the keys scroll.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun SymbolsRow(state: WorkbenchState) {
+fun SymbolsRow(state: WorkbenchState, leading: (@Composable () -> Unit)? = null) {
     val c = LocalWorkbenchColors.current
     val popupGap = with(LocalDensity.current) { 4.dp.roundToPx() }
     val popupPosition = remember(popupGap) { KeyAlternatesPosition(popupGap) }
     Column(Modifier.fillMaxWidth().background(c.sideBarBackground)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.panelBorder))
         Row(
-            Modifier.fillMaxWidth().heightIn(min = KEY_SIZE).horizontalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().heightIn(min = KEY_SIZE),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            EXTRA_KEYS.forEach { key ->
-                var showAlternates by remember { mutableStateOf(false) }
-                Box(
-                    Modifier
-                        .width(KEY_SIZE)
-                        .height(KEY_SIZE)
-                        // "⇥" and "←" are read out as symbol names; say what the key does instead.
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = key.description
-                            role = Role.Button
+            if (leading != null) {
+                leading()
+                Box(Modifier.width(1.dp).height(24.dp).background(c.panelBorder))
+            }
+            Row(
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                EXTRA_KEYS.forEach { key ->
+                    var showAlternates by remember { mutableStateOf(false) }
+                    Box(
+                        Modifier
+                            .width(KEY_SIZE)
+                            .height(KEY_SIZE)
+                            // "⇥" and "←" are read out as symbol names; say what the key does instead.
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = key.description
+                                role = Role.Button
+                            }
+                            .combinedClickable(
+                                onClickLabel = key.description,
+                                onLongClick = if (key.alternates.isNotEmpty()) ({ showAlternates = true }) else null,
+                            ) { state.editor?.let { key.action(state, it) } },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(key.label, color = c.sideBarForeground, fontSize = 16.sp, fontFamily = FontFamily.Monospace)
+                        if (key.alternates.isNotEmpty()) {
+                            // Small hint dot for keys with alternates.
+                            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(3.dp).background(c.descriptionForeground, RoundedCornerShape(50)))
                         }
-                        .combinedClickable(
-                            onClickLabel = key.description,
-                            onLongClick = if (key.alternates.isNotEmpty()) ({ showAlternates = true }) else null,
-                        ) { state.editor?.let { key.action(state, it) } },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(key.label, color = c.sideBarForeground, fontSize = 16.sp, fontFamily = FontFamily.Monospace)
-                    if (key.alternates.isNotEmpty()) {
-                        // Small hint dot for keys with alternates.
-                        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(3.dp).background(c.descriptionForeground, RoundedCornerShape(50)))
-                    }
-                    if (showAlternates) {
-                        Popup(popupPositionProvider = popupPosition, onDismissRequest = { showAlternates = false }) {
-                            Row(
-                                Modifier.background(c.quickInputBackground, RoundedCornerShape(6.dp))
-                                    .border(1.dp, c.panelBorder, RoundedCornerShape(6.dp))
-                                    .padding(4.dp),
-                            ) {
-                                key.alternates.forEach { alt ->
-                                    Box(
-                                        Modifier.widthIn(min = 40.dp).height(40.dp).clickable(role = Role.Button) {
-                                            showAlternates = false
-                                            state.editor?.insertText(alt)
-                                        },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            alt.replace("\n", "⏎"),
-                                            color = c.inputForeground,
-                                            fontSize = 15.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            modifier = Modifier.padding(horizontal = 6.dp),
-                                        )
+                        if (showAlternates) {
+                            Popup(popupPositionProvider = popupPosition, onDismissRequest = { showAlternates = false }) {
+                                Row(
+                                    Modifier.background(c.quickInputBackground, RoundedCornerShape(6.dp))
+                                        .border(1.dp, c.panelBorder, RoundedCornerShape(6.dp))
+                                        .padding(4.dp),
+                                ) {
+                                    key.alternates.forEach { alt ->
+                                        Box(
+                                            Modifier.widthIn(min = 40.dp).height(40.dp).clickable(role = Role.Button) {
+                                                showAlternates = false
+                                                state.editor?.insertText(alt)
+                                            },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                alt.replace("\n", "⏎"),
+                                                color = c.inputForeground,
+                                                fontSize = 15.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                modifier = Modifier.padding(horizontal = 6.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
-            Box(Modifier.width(1.dp).height(24.dp).background(c.panelBorder))
-            BarIcon(Icons.AutoMirrored.Filled.Undo, "Undo", c.sideBarForeground, size = KEY_SIZE, iconSize = 20.dp) {
-                state.editor?.undo()
-            }
-            BarIcon(Icons.AutoMirrored.Filled.Redo, "Redo", c.sideBarForeground, size = KEY_SIZE, iconSize = 20.dp) {
-                state.editor?.redo()
+                Box(Modifier.width(1.dp).height(24.dp).background(c.panelBorder))
+                BarIcon(Icons.AutoMirrored.Filled.Undo, "Undo", c.sideBarForeground, size = KEY_SIZE, iconSize = 20.dp) {
+                    state.editor?.undo()
+                }
+                BarIcon(Icons.AutoMirrored.Filled.Redo, "Redo", c.sideBarForeground, size = KEY_SIZE, iconSize = 20.dp) {
+                    state.editor?.redo()
+                }
             }
         }
     }

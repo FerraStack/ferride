@@ -1180,9 +1180,12 @@ class UiAuditTest {
             scmProvider = FakeScmProvider(repo))
         state.start()
         compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
-        compose.onNode(hasRole(Role.Button) and hasContentDescription("Notifications")).performClick()
+        // On a phone the status items are tiles of the status panel, opened from the bottom row.
+        compose.onNodeWithTag(PHONE_STATUS_BUTTON_TAG).performClick()
+        compose.onNode(hasRole(Role.Button) and hasContentDescription("Notifications, Output")).performClick()
         compose.runOnIdle { assertTrue(state.panelVisible); assertEquals(PanelTab.Output, state.panelTab) }
-        compose.onNode(hasRole(Role.Button) and hasContentDescription("Sync Changes")).assertHasClickAction()
+        compose.onNodeWithTag(PHONE_STATUS_BUTTON_TAG).performClick()
+        compose.onNode(hasRole(Role.Button) and hasContentDescription("Sync, ", substring = true)).assertHasClickAction()
         compose.runOnIdle {
             state.scm.operation = ScmOperation("Fetching branch")
         }
@@ -1192,7 +1195,7 @@ class UiAuditTest {
             repo.headState = repo.headState.copy(upstream = null)
             state.scm.refresh()
         }
-        compose.onNode(hasRole(Role.Button) and hasContentDescription("Publish Branch")).performClick()
+        compose.onNode(hasRole(Role.Button) and hasContentDescription("Publish, ", substring = true)).performClick()
         compose.runOnIdle { assertEquals("origin/main", state.scm.head?.upstream) }
     }
 

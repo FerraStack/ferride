@@ -27,6 +27,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -60,6 +61,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 /**
  * Screenshots of the main workbench screens, rendered on the JVM with
@@ -297,11 +299,33 @@ class WorkbenchScreenshotTest {
         setup = ::selectCounts,
     )
 
-    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
-    fun phoneMultiCursorDark() = selectionsShot("phone_multi_cursor", true, "Ln 4, Col 15\n7 cursors")
+    /**
+     * On a phone the status is the status panel's tiles: the caret is one tile's title, the cursor count its subtitle,
+     * and both are whole in the open sheet.
+     */
+    private fun assertPanelStatus(caret: String, cursors: String) {
+        compose.onNodeWithTag(PHONE_STATUS_BUTTON_TAG).performClick()
+        compose.waitForIdle()
+        compose.waitForSheetAtRest()
+        compose.onNodeWithText(caret, useUnmergedTree = true).performScrollTo().assertWholeText()
+        compose.onNodeWithText(cursors, useUnmergedTree = true).performScrollTo().assertWholeText()
+        compose.onNodeWithContentDescription("Notifications, Output").assertIsDisplayed()
+    }
+
+    private fun phoneSelectionsShot(name: String, dark: Boolean) = shoot(
+        name,
+        dark = dark,
+        afterContent = ::multiCursor,
+        interact = { assertPanelStatus("Ln 4, Col 15", "7 cursors") },
+        setup = ::selectCounts,
+        wholeScreen = true,
+    )
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
-    fun phoneMultiCursorLight() = selectionsShot("phone_multi_cursor", false, "Ln 4, Col 15\n7 cursors")
+    fun phoneMultiCursorDark() = phoneSelectionsShot("phone_multi_cursor", true)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneMultiCursorLight() = phoneSelectionsShot("phone_multi_cursor", false)
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
     fun tabletMultiCursorDark() = selectionsShot("tablet_multi_cursor", true, "Ln 4, Col 15 (7 selections, 42 selected)")
@@ -325,7 +349,12 @@ class WorkbenchScreenshotTest {
         dark = dark,
         ime = true,
         afterContent = ::composeAtThreeCarets,
-        interact = { assertStatus("Ln 15, Col 9\n3 cursors") },
+        interact = {
+            assertPanelStatus("Ln 15, Col 9", "3 cursors")
+            // Close the sheet again: the frame is the keyboard with the composing text, as on a phone.
+            compose.runOnUiThread { ShadowDialog.getLatestDialog().onBackPressed() }
+            compose.waitForIdle()
+        },
     )
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)

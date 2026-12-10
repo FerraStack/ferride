@@ -30,7 +30,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -58,8 +61,10 @@ const val SCRIM_ALPHA = 0.4f
  * The VS Code-style workbench: title bar (menus + command center) → Activity
  * Bar → Side Bar → editor area (tabs, breadcrumbs, editor) → Panel → Status Bar.
  *
- * - **Compact** (phones, portrait): Activity Bar at the bottom, Side Bar as a
- *   drawer, Panel above the status bar, symbols row above the keyboard.
+ * - **Compact** (phones, portrait): one bottom row (the status panel button, Files, Search,
+ *   Source Control, Terminal) instead of the status bar and the Activity Bar; the status panel
+ *   is a bottom sheet; Side Bar as a drawer; the keys row above the keyboard, with the button
+ *   pinned at its left.
  * - **Medium**: Activity Bar becomes a left rail; Side Bar is still a drawer.
  * - **Expanded** (tablets, landscape, DeX): desktop layout with a docked Side Bar.
  *
@@ -121,9 +126,13 @@ fun FerrideWorkbench(
                 var barSurface = chrome
                 repeat(scrimCount) { barSurface = Color.Black.copy(alpha = SCRIM_ALPHA).compositeOver(barSurface) }
                 SystemBarAppearance(status = barSurface, navigation = barSurface)
+                val compact = widthClass == WidthClass.Compact
+                // The status panel sheet (phones only). Held here, not in the button, so it survives the keys row and
+                // the bottom row swapping places when the keyboard opens or closes.
+                var phoneSheetOpen by remember { mutableStateOf(false) }
                 LaunchedEffect(widthClass) {
                     val wasDocked = state.sideBarDocked
-                    state.compactWindow = widthClass == WidthClass.Compact
+                    state.compactWindow = compact
                     state.sideBarDocked = widthClass == WidthClass.Expanded
                     if (state.sideBarDocked) {
                         state.sideBarVisible = true
@@ -132,12 +141,16 @@ fun FerrideWorkbench(
                         // without this it would reappear as a drawer over the editor, and over an open Find.
                         state.sideBarVisible = false
                     }
+                    // Leaving the phone layout closes the status panel: its sheet is not part of the wide layout.
+                    if (!compact) phoneSheetOpen = false
                 }
                 val panelHeight = if (widthClass == WidthClass.Expanded) 220.dp else maxHeight * 0.38f
                 // Measured here: the inner Box below is a different layout scope and cannot read this one's maxWidth.
                 val drawerWidth = minOf(360.dp, maxWidth * 0.85f)
+                // A phone shows the keys only above the keyboard: its bottom row replaces the second row it had with the
+                // keyboard down. Medium and expanded keep the keys row as it was.
                 val showSymbols = state.settings.extraKeys && state.activeModel != null &&
-                    widthClass != WidthClass.Expanded && (keyboardUp || !hasHardwareKeyboard)
+                    widthClass != WidthClass.Expanded && (if (compact) keyboardUp else keyboardUp || !hasHardwareKeyboard)
 
                 // A context menu is modal: the whole workbench behind it (the main column, the drawer with its
                 // Explorer actions, and the Close side bar scrim) leaves the accessibility tree while it is open.
@@ -148,7 +161,7 @@ fun FerrideWorkbench(
                     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                         TitleBar(state, wide = widthClass == WidthClass.Expanded)
                         Row(Modifier.weight(1f).fillMaxWidth()) {
-                            if (widthClass != WidthClass.Compact) ActivityBar(state, vertical = true)
+                            if (!compact) ActivityBar(state)
                             if (widthClass == WidthClass.Expanded && state.sideBarVisible) {
                                 SideBar(state, Modifier.width(280.dp).fillMaxHeight())
                                 Box(Modifier.width(1.dp).fillMaxHeight().background(colors.panelBorder))
@@ -166,9 +179,19 @@ fun FerrideWorkbench(
                                 if (state.panelVisible) Panel(state, Modifier.height(panelHeight))
                             }
                         }
-                        if (showSymbols) SymbolsRow(state)
-                        StatusBar(state, compact = widthClass == WidthClass.Compact, wide = widthClass == WidthClass.Expanded)
-                        if (widthClass == WidthClass.Compact && !keyboardUp) ActivityBar(state, vertical = false)
+                        if (compact) {
+                            // A phone has no status bar: the button that opens its items is the row's left item, with the
+                            // keys above the keyboard or with the views below it.
+                            val openPanel = { phoneSheetOpen = true }
+                            if (showSymbols) {
+                                SymbolsRow(state, leading = { PhoneStatusButton(state, phoneSheetOpen, openPanel) })
+                            } else {
+                                PhoneNavRow(state, phoneSheetOpen, showViews = !keyboardUp, onStatus = openPanel)
+                            }
+                        } else {
+                            if (showSymbols) SymbolsRow(state)
+                            StatusBar(state, wide = widthClass == WidthClass.Expanded)
+                        }
                     }
 
                     if (widthClass != WidthClass.Expanded && state.sideBarVisible) {
@@ -187,6 +210,11 @@ fun FerrideWorkbench(
                         )
                         BackHandler { state.sideBarVisible = false }
                     }
+                }
+
+                // The status panel (phones): a modal bottom sheet, a dialog window of its own that takes Back and a tap outside.
+                if (compact && phoneSheetOpen) {
+                    PhoneStatusSheet(state) { phoneSheetOpen = false }
                 }
 
                 if (state.paletteOpen) {
@@ -244,9 +272,13 @@ fun FerrideWorkbench(
                         if (state.message == msg) state.message = null
                     }
                     // Over a scrim (the drawer, the palette, a Git quick input) the editor is covered already, and the
-                    // message must not be hidden behind it: above the status and activity bars, and above the symbols
-                    // row (45 dp) when it is shown. Otherwise it sits in its own row under the editor (above).
-                    val above = if (showSymbols) 80.dp + 45.dp else 80.dp
+                    // message must not be hidden behind it: above the bottom row (a phone's), or above the status and
+                    // activity bars and the symbols row (45 dp) when it is shown. Otherwise it sits in its own row (above).
+                    val above = when {
+                        compact -> PHONE_BOTTOM_ROW_HEIGHT + 8.dp
+                        showSymbols -> 80.dp + 45.dp
+                        else -> 80.dp
+                    }
                     // Not drawn while a context menu is open: the menu is modal, so the toast neither takes the outside
                     // tap nor is announced behind it. The timer above keeps running.
                     if (scrimCount > 0 && state.contextMenu == null) {
