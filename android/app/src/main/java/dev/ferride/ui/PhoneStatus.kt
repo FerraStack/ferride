@@ -66,6 +66,7 @@ import dev.ferride.workbench.WorkbenchState
 /** Test tags of the phone's status controls. */
 internal const val PHONE_STATUS_BUTTON_TAG = "phone-status-button"
 internal const val PHONE_STATUS_SHEET_TAG = "phone-status-sheet"
+internal const val PHONE_STATUS_CONTENT_TAG = "phone-status-content"
 
 /** The phone's bottom row (or keys row): a 1 dp rule and a 48 dp row. */
 internal val PHONE_BOTTOM_ROW_HEIGHT = 49.dp
@@ -209,11 +210,13 @@ fun PhoneStatusSheet(state: WorkbenchState, onDismiss: () -> Unit) {
         containerColor = c.quickInputBackground,
         contentColor = c.inputForeground,
     ) {
-        // Capped at nine tenths of the window: a taller sheet runs off the bottom edge, and its last tiles cannot be
-        // scrolled into view. The bottom space is inside the scroll region, so it counts against the cap.
-        val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.9f
+        // Capped well inside the window: the sheet's own maximum is lower than the tile grid at three columns, and a
+        // grid taller than the sheet runs off its bottom edge, where its last tiles cannot be reached. The bottom space
+        // is inside the scroll region, so it counts against the cap.
+        val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.6f
         Column(
             Modifier
+                .testTag(PHONE_STATUS_CONTENT_TAG)
                 .fillMaxWidth()
                 .heightIn(max = maxSheetHeight)
                 .verticalScroll(rememberScrollState())

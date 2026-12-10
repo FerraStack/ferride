@@ -143,6 +143,11 @@ abstract class PhoneStatusFrames {
         val sheet = compose.onNodeWithTag(PHONE_STATUS_SHEET_TAG).fetchSemanticsNode()
         val window = generateSequence(sheet) { it.parent }.last().boundsInRoot
         assertTrue("the sheet ${sheet.boundsInRoot} runs past the window $window", sheet.boundsInRoot.bottom <= window.bottom + 1)
+        val content = compose.onNodeWithTag(PHONE_STATUS_CONTENT_TAG).fetchSemanticsNode()
+        assertTrue(
+            "the sheet content ${content.boundsInRoot} runs past the sheet ${sheet.boundsInRoot}",
+            content.boundsInRoot.bottom <= sheet.boundsInRoot.bottom + 1,
+        )
         val texts = compose.onAllNodes(
             hasAnyAncestor(hasTestTag(PHONE_STATUS_SHEET_TAG)) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Text),
             useUnmergedTree = true,
