@@ -297,11 +297,32 @@ class WorkbenchScreenshotTest {
         setup = ::selectCounts,
     )
 
-    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
-    fun phoneMultiCursorDark() = selectionsShot("phone_multi_cursor", true, "Ln 4, Col 15\n7 cursors")
+    /**
+     * On a phone the status is the status panel's tiles: the caret is one tile's title, the cursor count its subtitle,
+     * and both are whole in the open sheet.
+     */
+    private fun assertPanelStatus(caret: String, cursors: String) {
+        compose.onNodeWithTag(PHONE_STATUS_BUTTON_TAG).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(caret, useUnmergedTree = true).assertWholeText()
+        compose.onNodeWithText(cursors, useUnmergedTree = true).assertWholeText()
+        compose.onNodeWithContentDescription("Notifications, Output").assertIsDisplayed()
+    }
+
+    private fun phoneSelectionsShot(name: String, dark: Boolean) = shoot(
+        name,
+        dark = dark,
+        afterContent = ::multiCursor,
+        interact = { assertPanelStatus("Ln 4, Col 15", "7 cursors") },
+        setup = ::selectCounts,
+        wholeScreen = true,
+    )
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
-    fun phoneMultiCursorLight() = selectionsShot("phone_multi_cursor", false, "Ln 4, Col 15\n7 cursors")
+    fun phoneMultiCursorDark() = phoneSelectionsShot("phone_multi_cursor", true)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun phoneMultiCursorLight() = phoneSelectionsShot("phone_multi_cursor", false)
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
     fun tabletMultiCursorDark() = selectionsShot("tablet_multi_cursor", true, "Ln 4, Col 15 (7 selections, 42 selected)")

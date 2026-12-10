@@ -243,14 +243,22 @@ class UiAuditScreenshotTest {
 
     private fun text(label: String) = compose.onNodeWithText(label, useUnmergedTree = true)
 
+    /** The phone's status items are the status panel's tiles: the panel is opened from the bottom row. */
+    private fun openStatusPanel() {
+        compose.onNodeWithTag(PHONE_STATUS_BUTTON_TAG).performClick()
+        compose.waitForIdle()
+    }
+
     private fun statusLongBranch(dark: Boolean) {
         val branch = "feature/a-very-long-branch-name-for-the-status-bar"
         show(dark, backend = FakeWorkspaceBackend(branch = branch), fontScale = 1.5f)
-        text(branch).assertWholeText(allowEllipsis = true)
+        openStatusPanel()
+        // The tile wraps the branch name at a larger font: whole, not cut short with an ellipsis.
+        text(branch).assertWholeText()
         text("Ln 1, Col 1").assertWholeText()
         text("Rust").assertWholeText()
-        compose.onNodeWithContentDescription("Notifications").assertIsDisplayed()
-        capture("ui_status_long_branch_font150", dark)
+        compose.onNodeWithContentDescription("Notifications, Output").assertIsDisplayed()
+        capture("ui_status_long_branch_font150", dark, wholeScreen = true)
     }
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
@@ -260,19 +268,18 @@ class UiAuditScreenshotTest {
     fun statusLongBranchLight() = statusLongBranch(dark = false)
 
     /**
-     * Several cursors with a larger font: the position and the number of cursors are both whole, and the
-     * branch name has the room it had with one cursor.
+     * Several cursors with a larger font: the caret is the tile's title and the cursor count its subtitle, both whole.
      */
     private fun statusSeveralCursors(dark: Boolean) {
         val state = show(dark, fontScale = 1.5f)
-        val branchWithOneCursor = text("main").fetchSemanticsNode().size.width
         compose.runOnIdle { (state.editor as CodeEditorView).insertCursor(above = false) }
         compose.waitForIdle()
-        text("Ln 2, Col 1\n2 cursors").assertWholeText()
+        openStatusPanel()
+        text("Ln 2, Col 1").assertWholeText()
+        text("2 cursors").assertWholeText()
         text("Rust").assertWholeText()
-        compose.onNodeWithContentDescription("Notifications").assertIsDisplayed()
-        assertEquals("the second line takes nothing from the branch", branchWithOneCursor, text("main").fetchSemanticsNode().size.width)
-        capture("ui_status_multi_cursor_font150", dark)
+        compose.onNodeWithContentDescription("Notifications, Output").assertIsDisplayed()
+        capture("ui_status_multi_cursor_font150", dark, wholeScreen = true)
     }
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
