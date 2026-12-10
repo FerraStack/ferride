@@ -38,28 +38,36 @@ class Scratch(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.res = os.path.join(self.dir, "res")
         shutil.copytree(RES, self.res)
-        self.fg = os.path.join(self.res, "drawable", "ic_launcher_foreground.xml")
+        # The vector layer the injection cases edit: the flat background drawable.
+        self.layer = os.path.join(self.res, "drawable", "ic_launcher_background.xml")
+        self.shipped_png = os.path.join(self.res, "drawable-nodpi", "ic_launcher_foreground.png")
         # verify.sh finds the reference as <its dir>/../icon-512.png, so run a scratch
         # copy of the tools next to a scratch copy of the reference to corrupt it safely.
         self.tools = os.path.join(self.dir, "icon", "tools")
         os.makedirs(self.tools)
-        for name in ("verify.sh", "vd2svg.py"):
+        for name in ("verify.sh", "vd2svg.py", "make_foreground.sh", "store_icon.sh"):
             shutil.copy(os.path.join(TOOLS, name), self.tools)
         self.reference = os.path.join(self.dir, "icon", "icon-512.png")
         shutil.copy(os.path.join(TOOLS, "..", "icon-512.png"), self.reference)
+        # the foreground master and the source it is made from, for the raster checks
+        self.master_png = os.path.join(self.dir, "icon", "ic_launcher_foreground.png")
+        shutil.copy(os.path.join(TOOLS, "..", "ic_launcher_foreground.png"), self.master_png)
+        os.makedirs(os.path.join(self.dir, "icon", "source"))
+        shutil.copy(os.path.join(TOOLS, "..", "source", "ferride-logo-2048.png"),
+                    os.path.join(self.dir, "icon", "source"))
 
     def edit_fg(self, old, new):
-        with open(self.fg, encoding="utf-8") as fh:
+        with open(self.layer, encoding="utf-8") as fh:
             text = fh.read()
         self.assertEqual(text.count(old), 1, old)
-        with open(self.fg, "w", encoding="utf-8") as fh:
+        with open(self.layer, "w", encoding="utf-8") as fh:
             fh.write(text.replace(old, new))
 
     def write_layer(self, body=""):
         # A scratch foreground built from HEADER, which declares xmlns:aapt. The approved
         # flat layer has no gradients, so it declares no aapt namespace, and an aapt:attr
         # element added to it would fail to parse before the verifier could judge it.
-        with open(self.fg, "w", encoding="utf-8") as fh:
+        with open(self.layer, "w", encoding="utf-8") as fh:
             fh.write(HEADER.format(extra="") + body + "</vector>")
 
     def verify(self, *args, path=None):
@@ -88,13 +96,52 @@ class VerifyScript(Scratch):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("OK", proc.stdout)
 
+    def edit_raster(self, *args):
+        # Edit the scratch master, then copy it over the shipped raster, as build.sh does: the
+        # one check under test is then what decides the result.
+        proc = run("magick", self.master_png, *args, self.master_png)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        shutil.copy(self.master_png, self.shipped_png)
+
+    def test_foreground_raster_must_be_432_px(self):
+        self.edit_raster("-resize", "431x431!")
+        self.assert_rejected(self.verify(), "foreground must be 432 x 432 px")
+
+    def test_shipped_foreground_must_be_identical_to_the_master(self):
+        # a shipped copy that differs from the master, at the right size
+        proc = run("magick", self.shipped_png, "-fill", "white", "-draw", "point 200,200", self.shipped_png)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assert_rejected(self.verify(), "differs from branding/icon/ic_launcher_foreground.png")
+
+    def test_a_missing_foreground_raster_is_a_failure(self):
+        os.remove(self.shipped_png)
+        self.assert_rejected(self.verify(), "foreground missing or unreadable")
+
+    def test_mark_beyond_the_66_dp_safe_circle_is_rejected(self):
+        # a dot 51 dp from the centre, on the master and the shipped raster
+        self.edit_raster("-fill", "white", "-draw", "circle 420,216 424,216")
+        self.assert_rejected(self.verify(), "beyond the 66 dp safe circle")
+
+    def test_foreground_that_is_not_the_source_resized_is_rejected(self):
+        # a dot inside the safe circle: only the comparison with the source can see it
+        self.edit_raster("-fill", "white", "-draw", "circle 120,216 126,216")
+        self.assert_rejected(self.verify(), "foreground differs from the source")
+
+    def test_monochrome_silhouette_must_follow_the_mark(self):
+        # the left half of the tile instead of the mark
+        mono = os.path.join(self.res, "drawable", "ic_launcher_monochrome.xml")
+        with open(mono, "w", encoding="utf-8") as fh:
+            fh.write(HEADER.format(extra="") +
+                     '<path android:pathData="M0,0 H54 V108 H0 Z" android:fillColor="#FF000000"/></vector>')
+        self.assert_rejected(self.verify(), "monochrome silhouette differs")
+
     def test_root_attributes_that_change_rendering_are_rejected(self):
         for attr in ("android:alpha=\"0\"", "android:tint=\"#FF0000\"",
                      "android:tintMode=\"src_in\"", "android:autoMirrored=\"true\"",
                      "android:opacity=\"transparent\"", "android:name=\"x\"",
                      "android:alpha=\"1\"", "alpha=\"0\""):
             with self.subTest(attr=attr):
-                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_foreground.xml"), self.fg)
+                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_background.xml"), self.layer)
                 self.edit_fg('android:viewportHeight="108"',
                              'android:viewportHeight="108"\n    ' + attr)
                 proc = self.verify()
@@ -104,7 +151,7 @@ class VerifyScript(Scratch):
     def test_opaque_overlay_is_rejected_in_every_colour_form(self):
         for literal in ("#00F", "#F00F", "#0000FF", "#FF0000FF"):
             with self.subTest(literal=literal):
-                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_foreground.xml"), self.fg)
+                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_background.xml"), self.layer)
                 self.edit_fg("</vector>", f'<path android:pathData="{FULL_TILE}" '
                                           f'android:fillColor="{literal}" /></vector>')
                 proc = self.verify()
@@ -123,7 +170,7 @@ class VerifyScript(Scratch):
         }
         for name, (old, new) in cases.items():
             with self.subTest(case=name):
-                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_foreground.xml"), self.fg)
+                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_background.xml"), self.layer)
                 self.edit_fg(old, new)
                 self.assert_rejected(self.verify())
 
@@ -132,7 +179,7 @@ class VerifyScript(Scratch):
         segments = " ".join(f"L{i},{i % 2}" for i in range(71))
         for name, attrs in {"zero": 'android:strokeWidth="0"', "omitted": ""}.items():
             with self.subTest(width=name):
-                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_foreground.xml"), self.fg)
+                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_background.xml"), self.layer)
                 self.edit_fg("</vector>", f'<path android:pathData="M0,0 {segments}" '
                                           f'android:strokeColor="#FF0000FF" {attrs} /></vector>')
                 self.assert_rejected(self.verify(), "painted stroke needs a strokeWidth above 0")
@@ -141,7 +188,7 @@ class VerifyScript(Scratch):
         for attrs in ('android:strokeColor="#00000000"',
                       'android:strokeColor="#FF0000FF" android:strokeAlpha="0" android:strokeWidth="0"'):
             with self.subTest(attrs=attrs):
-                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_foreground.xml"), self.fg)
+                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_background.xml"), self.layer)
                 self.edit_fg("</vector>", f'<path android:pathData="M0,0 L108,108" {attrs} /></vector>')
                 proc = self.verify()
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -180,7 +227,7 @@ class VerifyScript(Scratch):
         for arg in ("garbage", "", "1", "0.5", "nan", "-1", "1e9"):
             with self.subTest(arg=arg):
                 self.assert_rejected(self.verify(arg), "takes no arguments")
-        shutil.copy(os.path.join(RES, "drawable", "ic_launcher_foreground.xml"), self.fg)
+        shutil.copy(os.path.join(RES, "drawable", "ic_launcher_background.xml"), self.layer)
         self.assert_rejected(self.verify("garbage"), "takes no arguments")  # approved files too
 
     def test_unusable_reference_png_is_a_failure(self):
@@ -271,8 +318,12 @@ class VerifyScript(Scratch):
         root = os.path.join(self.dir, "hostile (.)\n(0)")
         tools = os.path.join(root, "icon", "tools")
         os.makedirs(tools)
-        for name in ("verify.sh", "vd2svg.py"):
+        for name in ("verify.sh", "vd2svg.py", "make_foreground.sh", "store_icon.sh"):
             shutil.copy(os.path.join(TOOLS, name), tools)
+        os.makedirs(os.path.join(root, "icon", "source"))
+        shutil.copy(os.path.join(TOOLS, "..", "ic_launcher_foreground.png"), os.path.join(root, "icon"))
+        shutil.copy(os.path.join(TOOLS, "..", "source", "ferride-logo-2048.png"),
+                    os.path.join(root, "icon", "source"))
         with open(self.reference, "rb") as fh:
             png = fh.read()
         # a tEXt chunk with a wrong CRC: libpng warns, and compare's warning quotes the path
@@ -530,12 +581,16 @@ class Svg2Vd(Scratch):
         proc = subprocess.run(["sh", os.path.join(TOOLS, "build.sh")], capture_output=True, text=True,
                               env=dict(os.environ, RES=out, PYTHONDONTWRITEBYTECODE="1"))
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        for layer in ("background", "foreground", "monochrome"):
+        for layer in ("background", "monochrome"):
             with self.subTest(layer=layer):
                 name = f"ic_launcher_{layer}.xml"
                 with open(os.path.join(out, "drawable", name), "rb") as new, \
                         open(os.path.join(RES, "drawable", name), "rb") as old:
                     self.assertEqual(new.read(), old.read())
+        with self.subTest(layer="foreground"):
+            with open(os.path.join(out, "drawable-nodpi", "ic_launcher_foreground.png"), "rb") as new, \
+                    open(self.master_png, "rb") as master:
+                self.assertEqual(new.read(), master.read())
 
     def test_plain_rect_and_path_convert(self):
         proc, dst = self.convert(self.svg('<rect x="0" y="0" width="108" height="108" fill="#112233"/>'
@@ -587,8 +642,8 @@ class Svg2Vd(Scratch):
 
     def test_a_root_size_that_differs_from_the_viewbox_is_rejected(self):
         # width 108 -> 216 scales the picture in SVG but the XML would be identical
-        text = self.master("foreground")
-        self.assertEqual(text.count('width="108"'), 1)
+        text = self.master("background")
+        self.assertIn('width="108" height="108" viewBox="0 0 108 108">', text)  # the root tag
         for attr, value in (("width", "216"), ("height", "54"), ("width", "100%"),
                             ("width", "108px"), ("height", "abc"), ("width", "")):
             with self.subTest(attr=attr, value=value):
@@ -600,13 +655,13 @@ class Svg2Vd(Scratch):
                 self.assertIn("viewBox", proc.stderr)
                 self.assertFalse(os.path.exists(dst))
         # a matching size (or none) is fine; so is a non-integer spelling of the same number
-        for layer in ("background", "foreground", "monochrome"):
+        for layer in ("background", "monochrome"):
             with self.subTest(layer=layer):
                 proc, _ = self.convert(self.master(layer))
                 self.assertEqual(proc.returncode, 0, proc.stderr)
-        proc, _ = self.convert(self.master("foreground").replace('width="108"', 'width="108.0"'))
+        proc, _ = self.convert(self.master("background").replace('width="108"', 'width="108.0"'))
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        proc, _ = self.convert(self.master("foreground").replace(' width="108" height="108"', ""))
+        proc, _ = self.convert(self.master("background").replace(' width="108" height="108"', "", 1))
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_drawable_content_outside_the_root_is_rejected(self):
