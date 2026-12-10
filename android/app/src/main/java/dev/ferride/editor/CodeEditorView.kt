@@ -2295,19 +2295,29 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         val m = liveModel ?: return
         val removed = mergeTouching(taken(m).map { it.removed })
         val parts = removed.map { m.textRange(it.start, it.end) }
-        val text = StringBuilder()
-        val pieces = ArrayList<Pair<Int, Int>>(parts.size)
         val separator = m.normalizeEol("\n")
-        parts.forEachIndexed { i, part ->
+        // Whole lines cut with no line break after the last one (the end of the document) get one on the clipboard,
+        // as every other line has. Paste takes it off again where that line was (CutClipboard.Pieces.textsFor).
+        val last = parts.last()
+        val unterminated = m.selections.all { it.isEmpty } && removed.last().end == m.length &&
+            last.isNotEmpty() && !last.endsWith('\n') && !last.endsWith('\r')
+        val tailBreak = if (unterminated) separator.length else 0
+        val pieceTexts = parts.mapIndexed { i, part -> if (tailBreak > 0 && i == parts.lastIndex) part + separator else part }
+        val text = StringBuilder()
+        val pieces = ArrayList<Pair<Int, Int>>(pieceTexts.size)
+        pieceTexts.forEachIndexed { i, piece ->
             // A piece that ends a line is already set off from the next one; any other is set off by a line break.
-            if (i > 0 && !parts[i - 1].endsWith('\n') && !parts[i - 1].endsWith('\r')) text.append(separator)
-            pieces += (text.length to (text.length + part.length))
-            text.append(part)
+            if (i > 0 && !pieceTexts[i - 1].endsWith('\n') && !pieceTexts[i - 1].endsWith('\r')) text.append(separator)
+            pieces += (text.length to (text.length + piece.length))
+            text.append(piece)
         }
         val cutText = text.toString()
-        clipboard?.setPrimaryClip(
-            ClipData.newPlainText("code", cutText).also { CutClipboard.attach(it, cutText, pieces) },
-        )
+        // Nothing removed: the clipboard keeps what it had.
+        if (cutText.isNotEmpty()) {
+            clipboard?.setPrimaryClip(
+                ClipData.newPlainText("code", cutText).also { CutClipboard.attach(it, cutText, pieces, tailBreak) },
+            )
+        }
         // Each piece's cursor sits where the piece was, once the pieces before it are gone.
         var gone = 0
         val cursors = removed.map { r -> Sel.caret(r.start - gone).also { gone += r.end - r.start } }
@@ -2331,7 +2341,8 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         val text = clip.getItemAt(0).coerceToText(context).toString()
         if (text.isEmpty()) return
         // A clip that Cut made puts each piece at its own cursor; any other text is spread over the cursors by its lines.
-        val spread = CutClipboard.pieces(clip, text, m.selections.size) ?: linesForCursors(text, m.selections.size)
+        val cut = CutClipboard.pieces(clip, text, m.selections.size)
+        val spread = cut?.textsFor(m.selections.last().end == m.length) ?: linesForCursors(text, m.selections.size)
         if (spread == null) {
             insertText(text)
             return

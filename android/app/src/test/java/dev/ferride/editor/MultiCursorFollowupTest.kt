@@ -361,7 +361,7 @@ class MultiCursorFollowupTest {
         native("a\nb")
         carets(2)
         view.cut()
-        assertEquals("b", clip)
+        assertEquals("b\n", clip)
         assertEquals("a\n", model.text())
         view.paste()
         assertEquals("a\nb", model.text())
@@ -420,10 +420,93 @@ class MultiCursorFollowupTest {
         native("a\r\nb")
         carets(3)
         view.cut()
-        assertEquals("b", clip)
+        assertEquals("b\r\n", clip)
         assertEquals("a\r\n", model.text())
         view.paste()
         assertEquals("a\r\nb", model.text())
+    }
+
+    // A last line with no line break after it: the clip ends a line, and Paste puts it back unterminated only at the end.
+
+    @Test
+    fun aLastLineCutFromTheEndGoesElsewhereOnItsOwnLine() {
+        native("a\nb\nc")
+        carets(4)
+        view.cut()
+        assertEquals("c\n", clip)
+        assertEquals("a\nb\n", model.text())
+        carets(0)
+        view.paste()
+        assertEquals("c\na\nb\n", model.text())
+    }
+
+    @Test
+    fun severalBareCursorsIncludingTheLastLineComeBackInPlace() {
+        native("a\nb\nc")
+        carets(0, 4)
+        view.cut()
+        assertEquals("a\nc\n", clip)
+        assertEquals("b\n", model.text())
+        assertEquals(listOf(0, 2), heads)
+        view.paste()
+        assertEquals("a\nb\nc", model.text())
+    }
+
+    @Test
+    fun severalBareCursorsIncludingTheLastLineGoElsewhereWithTheirLineBreaks() {
+        native("a\nb\nc")
+        carets(0, 4)
+        view.cut()
+        assertEquals("a\nc\n", clip)
+        model.replace(0, model.length, "x\ny", false) // another text; the clip of the cut is still there
+        carets(0, 2) // the last cursor is not at the end of this text
+        view.paste()
+        assertEquals("a\nx\nc\ny", model.text())
+    }
+
+    @Test
+    fun crlfLastLineCutFromTheEndGoesElsewhereOnItsOwnLine() {
+        native("a\r\nb\r\nc")
+        carets(6)
+        view.cut()
+        assertEquals("c\r\n", clip)
+        assertEquals("a\r\nb\r\n", model.text())
+        carets(0)
+        view.paste()
+        assertEquals("c\r\na\r\nb\r\n", model.text())
+    }
+
+    @Test
+    fun crlfSeveralBareCursorsIncludingTheLastLineComeBackInPlace() {
+        native("a\r\nb\r\nc")
+        carets(0, 6)
+        view.cut()
+        assertEquals("a\r\nc\r\n", clip)
+        assertEquals("b\r\n", model.text())
+        view.paste()
+        assertEquals("a\r\nb\r\nc", model.text())
+    }
+
+    // An empty cut takes nothing: the clipboard keeps what it had.
+
+    @Test
+    fun cuttingAnEmptyLastLineLeavesTheClipboardAlone() {
+        native("a\n")
+        clip = "kept"
+        carets(2)
+        view.cut()
+        assertEquals("kept", clip)
+        assertEquals("a\n", model.text())
+    }
+
+    @Test
+    fun cuttingAnEmptyDocumentLeavesTheClipboardAlone() {
+        native("")
+        clip = "kept"
+        carets(0)
+        view.cut()
+        assertEquals("kept", clip)
+        assertEquals("", model.text())
     }
 
     // ----- Paste of text that is not a Cut's record -----------------------------------------------
