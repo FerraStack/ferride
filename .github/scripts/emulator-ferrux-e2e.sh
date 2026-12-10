@@ -59,6 +59,21 @@ dismiss_system_dialogs() {
   fi
 }
 
+# On a compact window the status bar is replaced by the status panel button: its description starts with "Status panel"
+# and then the diagnostic counts. The open file's language is a tile in the panel's sheet, so open the sheet, check the
+# text, and close it again with Back.
+expect_language_in_panel() {
+  local want="$1" desc="$2" xy x y
+  xy="$(ui_dump | center_of_desc 'Status panel[^"]*')" || true
+  [ -n "$xy" ] || fail "no status panel button on screen ($desc)"
+  read -r x y <<< "$xy"
+  adb shell input tap "$x" "$y"
+  sleep 2
+  expect_text "$want" "$desc"
+  adb shell input keyevent 4
+  sleep 1
+}
+
 expect_text() {
   local want="$1" desc="$2" i found=0
   for i in $(seq 1 15); do
@@ -159,7 +174,7 @@ adb logcat -c || true
 adb shell am start -W -n "$FERRIDE/dev.ferride.MainActivity" >/dev/null
 sleep 8
 alive "launch"
-expect_text "Rust" "status bar language of main.rs"
+expect_language_in_panel "Rust" "language of main.rs, in the status panel"
 
 # 1. Verify LSP server connected through Ferrux pipes and published diagnostics.
 run_palette_command "Show%sLanguages"
