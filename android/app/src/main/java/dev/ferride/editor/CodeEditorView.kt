@@ -2234,8 +2234,9 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     private class Taken(val text: Sel, val removed: Sel)
 
     /**
-     * The one rule for Copy and Cut, VS Code's: the selections in document order, and a cursor without one adds
-     * nothing. Only when no cursor has a selection, each cursor takes its whole line (once, however many share it).
+     * The rule for Copy and Cut, decided in pr_6a5412f1 (not VS Code's): the selections in document order, and a cursor
+     * without one adds nothing. Only when no cursor has a selection, each cursor takes its whole line (once, however
+     * many share it).
      */
     private fun taken(m: EditorModel): List<Taken> {
         val selected = m.selections.filterNot { it.isEmpty }
@@ -2256,21 +2257,78 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         return if (m.selections.all { it.isEmpty }) text + eol else text
     }
 
+    /** Ranges that touch or overlap are one: deleted together they leave one insertion point, so one cursor. */
+    private fun mergeTouching(ranges: List<Sel>): List<Sel> {
+        val merged = ArrayList<Sel>(ranges.size)
+        for (r in ranges) {
+            val last = merged.lastOrNull()
+            if (last != null && r.start <= last.end) {
+                merged[merged.lastIndex] = Sel(last.start, maxOf(last.end, r.end))
+            } else {
+                merged += Sel(r.start, r.end)
+            }
+        }
+        return merged
+    }
+
+    /**
+     * The index in [removed] of the piece the primary cursor's text is in, 0 when the primary cursor takes nothing
+     * (a bare cursor beside selections). Read it before the cut changes the selections.
+     */
+    private fun primaryPiece(m: EditorModel, removed: List<Sel>): Int {
+        val at = when {
+            !m.selection.isEmpty -> m.selection.start
+            m.selections.all { it.isEmpty } -> m.selection.head
+            else -> return 0
+        }
+        return removed.indexOfFirst { at >= it.start && at <= it.end }.coerceAtLeast(0)
+    }
+
+    /**
+     * Cut takes what Copy takes, but exactly: each removed range with its line ending, joined into the clipboard text.
+     * [CutClipboard] records where each piece sits in that text, so Paste puts every piece back at its own cursor.
+     * The one undo step starts from every cursor the cut had, bare ones included; Redo and the cursors after the cut
+     * are the ones it leaves.
+     */
     override fun cut() {
         claimSelection()
         val m = liveModel ?: return
-        copy()
-        // A cursor that put nothing on the clipboard goes, so that a paste right after the cut restores the text.
-        val sels = m.selections
-        val selected = sels.filterNot { it.isEmpty }
-        if (selected.isNotEmpty() && selected.size < sels.size) {
-            m.setSelections(selected, selected.indexOf(sels[m.primaryIndex]).coerceAtLeast(0))
+        val removed = mergeTouching(taken(m).map { it.removed })
+        val parts = removed.map { m.textRange(it.start, it.end) }
+        val separator = m.normalizeEol("\n")
+        // Whole lines cut with no line break after the last one (the end of the document) get one on the clipboard,
+        // as every other line has. Paste takes it off again where that line was (CutClipboard.Pieces.textsFor).
+        val last = parts.last()
+        val unterminated = m.selections.all { it.isEmpty } && removed.last().end == m.length &&
+            last.isNotEmpty() && !last.endsWith('\n') && !last.endsWith('\r')
+        val tailBreak = if (unterminated) separator.length else 0
+        val pieceTexts = parts.mapIndexed { i, part -> if (tailBreak > 0 && i == parts.lastIndex) part + separator else part }
+        val text = StringBuilder()
+        val pieces = ArrayList<Pair<Int, Int>>(pieceTexts.size)
+        pieceTexts.forEachIndexed { i, piece ->
+            // A piece that ends a line is already set off from the next one; any other is set off by a line break.
+            if (i > 0 && !pieceTexts[i - 1].endsWith('\n') && !pieceTexts[i - 1].endsWith('\r')) text.append(separator)
+            pieces += (text.length to (text.length + piece.length))
+            text.append(piece)
         }
-        val ranges = taken(m).map { it.removed }
-        if (m.selections.size == 1) {
-            m.replace(ranges.single().start, ranges.single().end, "", false)
+        val cutText = text.toString()
+        // Nothing removed: the clipboard keeps what it had.
+        if (cutText.isNotEmpty()) {
+            clipboard?.setPrimaryClip(
+                ClipData.newPlainText("code", cutText).also { CutClipboard.attach(it, cutText, pieces, tailBreak) },
+            )
+        }
+        // Each piece's cursor sits where the piece was, once the pieces before it are gone.
+        var gone = 0
+        val cursors = removed.map { r -> Sel.caret(r.start - gone).also { gone += r.end - r.start } }
+        val primary = primaryPiece(m, removed)
+        val spans = removed.filterNot { it.isEmpty }
+        val single = m.selections.size == 1
+        if (spans.isEmpty()) {
+            m.setSelections(cursors, primary)
         } else {
-            m.deleteRanges(ranges)
+            if (single) m.replace(spans.single().start, spans.single().end, "", false) else m.deleteRanges(spans)
+            m.setSelectionsAfterEdit(cursors, primary)
         }
         afterExternalEdit()
     }
@@ -2282,7 +2340,9 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         if (clip.itemCount == 0) return
         val text = clip.getItemAt(0).coerceToText(context).toString()
         if (text.isEmpty()) return
-        val spread = linesForCursors(text, m.selections.size)
+        // A clip that Cut made puts each piece at its own cursor; any other text is spread over the cursors by its lines.
+        val cut = CutClipboard.pieces(clip, text, m.selections.size)
+        val spread = cut?.textsFor(m.selections.last().end == m.length) ?: linesForCursors(text, m.selections.size)
         if (spread == null) {
             insertText(text)
             return

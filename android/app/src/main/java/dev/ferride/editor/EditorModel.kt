@@ -72,6 +72,11 @@ interface EditorModel {
     val primaryIndex: Int
     /** Replaces all selections; overlapping ones merge. [primary] indexes into [sels]. */
     fun setSelections(sels: List<Sel>, primary: Int)
+    /**
+     * Sets the cursors the edit just made leaves, for Redo to restore; [setSelections] alone leaves Redo the
+     * cursors that edit started with. Call it only right after an edit that recorded a step.
+     */
+    fun setSelectionsAfterEdit(sels: List<Sel>, primary: Int) = setSelections(sels, primary)
     val canUndo: Boolean
     val canRedo: Boolean
 
@@ -201,6 +206,9 @@ class RustEditorModel(private val doc: Document, override val fileName: String) 
     override val primaryIndex: Int get() = doc.primarySelectionIndex()
     override fun setSelections(sels: List<Sel>, primary: Int) =
         doc.setSelections(sels.map { SelectionRange(it.anchor, it.head) }, primary)
+
+    override fun setSelectionsAfterEdit(sels: List<Sel>, primary: Int) =
+        doc.setSelectionsAfterEdit(sels.map { SelectionRange(it.anchor, it.head) }, primary)
 
     override fun text(): String = doc.text()
     override fun viewport(firstLine: Int, count: Int): List<ViewLine> = doc.viewport(firstLine, count)

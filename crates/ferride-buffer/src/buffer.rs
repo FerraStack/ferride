@@ -345,7 +345,14 @@ impl Buffer {
     /// can land on the other side of text typed at the same offset; the editor puts it where the
     /// user sees it, and Redo must put it back there. Typing is not sealed.
     pub fn set_selection_after_edit(&mut self, sel: Selection) {
-        let mut sels = Selections::single(sel);
+        self.set_selections_after_edit(Selections::single(sel));
+    }
+
+    /// The several-cursor form of [`set_selection_after_edit`](Self::set_selection_after_edit): a cut
+    /// that leaves some cursors out (a bare cursor beside selections) records the cursors it leaves,
+    /// not the ones it started with. Only right after an edit that recorded a step, or it overwrites
+    /// the step before.
+    pub fn set_selections_after_edit(&mut self, mut sels: Selections) {
         sels.clamp(self.len_chars());
         self.selections = sels.clone();
         self.history.set_last_selections_after(sels);

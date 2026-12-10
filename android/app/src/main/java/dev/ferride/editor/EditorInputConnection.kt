@@ -51,8 +51,9 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
         // The core may normalize line endings, so use the end it reports.
         val newEnd = m.replace(start, end, s, true)
         if (composing && s.isNotEmpty()) view.setComposing(start, newEnd) else view.clearComposing()
-        val cursor = if (newCursorPosition > 0) newEnd + newCursorPosition - 1 else start + newCursorPosition
-        m.selection = Sel.caret(cursor.coerceIn(0, m.length))
+        // Widened before the clamp: an Int sum with a huge newCursorPosition wraps negative and sends the caret to 0.
+        val cursor = if (newCursorPosition > 0) newEnd.toLong() + newCursorPosition - 1 else start.toLong() + newCursorPosition
+        m.selection = Sel.caret(cursor.coerceIn(0L, m.length.toLong()).toInt())
         view.afterEdit(fromIme = true)
         return true
     }
@@ -191,8 +192,9 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
             m.selection = primary
         }
         val newEnd = m.replace(a, b, text.toString(), true)
-        val cursor = if (newCursorPosition > 0) newEnd + newCursorPosition - 1 else a + newCursorPosition
-        m.selection = Sel.caret(cursor.coerceIn(0, m.length))
+        // Widened before the clamp, as in replaceForIme.
+        val cursor = if (newCursorPosition > 0) newEnd.toLong() + newCursorPosition - 1 else a.toLong() + newCursorPosition
+        m.selection = Sel.caret(cursor.coerceIn(0L, m.length.toLong()).toInt())
         view.afterEdit(fromIme = true)
         return true
     }
@@ -315,7 +317,8 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
         val m = view.liveModel ?: return ""
         view.claimSelection()
         val s = m.selection.start
-        return m.textRange(maxOf(0, s - n), s)
+        // Widened before the clamp: s - n wraps for an extreme n.
+        return m.textRange((s.toLong() - n).coerceIn(0L, s.toLong()).toInt(), s)
     }
 
     override fun getTextAfterCursor(n: Int, flags: Int): CharSequence {
@@ -323,7 +326,8 @@ class EditorInputConnection(private val view: CodeEditorView) : BaseInputConnect
         val m = view.liveModel ?: return ""
         view.claimSelection()
         val e = m.selection.end
-        return m.textRange(e, minOf(m.length, e + n))
+        // Widened before the clamp: e + n wraps negative for a large n, and then the text comes back empty.
+        return m.textRange(e, (e.toLong() + n).coerceIn(e.toLong(), m.length.toLong()).toInt())
     }
 
     override fun getSelectedText(flags: Int): CharSequence? {

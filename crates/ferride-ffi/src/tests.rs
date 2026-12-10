@@ -1151,6 +1151,28 @@ fn redo_after_a_joined_replace_restores_the_caret_the_editor_chose() {
 }
 
 #[test]
+fn several_cursors_set_after_an_edit_are_what_redo_restores_and_undo_brings_back_all() {
+    // A cut of the first two lines: the cursor on the third line is the only one that stays.
+    let doc = with_selections("aa\nbb\ncc", &[(1, 1), (4, 4), (7, 7)]);
+    doc.delete_ranges(vec![SelectionRange { anchor: 0, head: 6 }])
+        .unwrap();
+    assert_eq!(doc.text(), "cc");
+    doc.set_selections_after_edit(vec![SelectionRange { anchor: 0, head: 0 }], 0);
+    assert_eq!(selections_of(&doc), vec![(0, 0)]);
+    doc.undo();
+    assert_eq!(doc.text(), "aa\nbb\ncc");
+    assert_eq!(selections_of(&doc), vec![(1, 1), (4, 4), (7, 7)]);
+    assert!(!doc.can_undo(), "one step");
+    doc.redo();
+    assert_eq!(doc.text(), "cc");
+    assert_eq!(
+        selections_of(&doc),
+        vec![(0, 0)],
+        "redo restores what the edit left, not the cursors it started with"
+    );
+}
+
+#[test]
 fn a_joined_replace_is_one_undo_step_with_the_edit_before_it() {
     let doc = Document::new("name = name".into(), None);
     doc.replace(0, 4, "value".into(), false).unwrap();

@@ -733,6 +733,20 @@ impl Document {
         }
     }
 
+    /// Replaces all selections (multi-cursor) as the end result of the edit just made, with the edits
+    /// joined to it: Redo restores these, not the cursors that edit started with. Call it only right
+    /// after an edit that recorded a step. See `Buffer::set_selections_after_edit`.
+    pub fn set_selections_after_edit(&self, ranges: Vec<SelectionRange>, primary: i32) {
+        let mut inner = self.lock();
+        let sels: Vec<Selection> = ranges
+            .iter()
+            .map(|r| Selection::new(inner.snap(r.anchor), inner.snap(r.head)))
+            .collect();
+        if let Some(sels) = Selections::new(sels, ix(primary)) {
+            inner.buffer.set_selections_after_edit(sels);
+        }
+    }
+
     /// Index of the primary selection in [`selections`](Self::selections).
     pub fn primary_selection_index(&self) -> i32 {
         self.lock().buffer.selections().primary_index() as i32
