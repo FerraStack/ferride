@@ -526,7 +526,7 @@ class MultiCursorFollowupTest {
         native("x\ny")
         carets(0, 2)
         clipboard.setPrimaryClip(ClipData.newPlainText("test", "a\nb").also {
-            CutClipboard.attach(it, "other text", listOf(0 to 2, 2 to 3))
+            CutClipboard.attach(it, "other text", listOf(0 to 2, 2 to 3), tailBreak = 0)
         })
         view.paste()
         assertEquals("ax\nby", model.text())
@@ -537,7 +537,7 @@ class MultiCursorFollowupTest {
         native("x\ny")
         carets(0, 2)
         clipboard.setPrimaryClip(ClipData.newPlainText("test", "a\nb").also {
-            CutClipboard.attach(it, "a\nb", listOf(0 to 2, 2 to 3))
+            CutClipboard.attach(it, "a\nb", listOf(0 to 2, 2 to 3), tailBreak = 0)
         })
         view.paste()
         assertEquals("a\nx\nby", model.text())
