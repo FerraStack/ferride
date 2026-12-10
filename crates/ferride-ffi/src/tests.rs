@@ -1258,13 +1258,13 @@ fn model_write_cost_sequential_vs_batch() {
         .collect();
     let (mut seq_ms, mut batch_ms) = (Vec::new(), Vec::new());
     for _ in 0..5 {
-        let seq = Document::new(body.clone(), None);
+        let seq = Document::new(body.clone(), Some("probe.rs".into()));
         let t = Instant::now();
         for r in ranges.iter().rev() {
             seq.replace_joined(r.anchor, r.head, "yy".into()).unwrap();
         }
         seq_ms.push(t.elapsed().as_secs_f64() * 1e3);
-        let batch = Document::new(body.clone(), None);
+        let batch = Document::new(body.clone(), Some("probe.rs".into()));
         let t = Instant::now();
         batch.replace_each_joined(ranges.clone(), "yy".into()).unwrap();
         batch_ms.push(t.elapsed().as_secs_f64() * 1e3);
