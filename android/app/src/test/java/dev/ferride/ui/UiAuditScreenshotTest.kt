@@ -247,6 +247,7 @@ class UiAuditScreenshotTest {
     private fun openStatusPanel() {
         compose.onNodeWithTag(PHONE_STATUS_BUTTON_TAG).performClick()
         compose.waitForIdle()
+        compose.waitForSheetAtRest()
     }
 
     private fun statusLongBranch(dark: Boolean) {

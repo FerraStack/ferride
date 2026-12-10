@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -37,6 +39,20 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
+
+/**
+ * Waits until the open status sheet has stopped sliding. The sheet animates up into place, so a geometry read or a frame
+ * taken while it still moves measures a position it does not keep. Returns when two checks in a row see the same bounds.
+ */
+internal fun ComposeTestRule.waitForSheetAtRest() {
+    var previous: Rect? = null
+    repeat(120) {
+        waitForIdle()
+        val now = onNodeWithTag(PHONE_STATUS_CONTENT_TAG).fetchSemanticsNode().boundsInRoot
+        if (now == previous) return
+        previous = now
+    }
+}
 
 /**
  * Frames of the status panel (variant C «Пульт») at the phone widths the design names, in the shipped dark and light
@@ -124,6 +140,7 @@ abstract class PhoneStatusFrames {
         // 4: the open panel. Every text is whole, the last tiles reachable by scrolling the sheet.
         compose.onNodeWithTag(PHONE_STATUS_BUTTON_TAG).performClick()
         compose.waitForIdle()
+        compose.waitForSheetAtRest()
         compose.onNodeWithTag(PHONE_STATUS_SHEET_TAG).assertIsDisplayed()
         frame(prefix, "4-open")
         assertSheetTextWhole()

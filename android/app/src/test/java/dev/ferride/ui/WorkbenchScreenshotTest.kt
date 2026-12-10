@@ -306,6 +306,7 @@ class WorkbenchScreenshotTest {
     private fun assertPanelStatus(caret: String, cursors: String) {
         compose.onNodeWithTag(PHONE_STATUS_BUTTON_TAG).performClick()
         compose.waitForIdle()
+        compose.waitForSheetAtRest()
         compose.onNodeWithText(caret, useUnmergedTree = true).performScrollTo().assertWholeText()
         compose.onNodeWithText(cursors, useUnmergedTree = true).performScrollTo().assertWholeText()
         compose.onNodeWithContentDescription("Notifications, Output").assertIsDisplayed()
