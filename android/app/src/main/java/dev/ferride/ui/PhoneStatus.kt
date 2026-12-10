@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -208,11 +209,15 @@ fun PhoneStatusSheet(state: WorkbenchState, onDismiss: () -> Unit) {
         containerColor = c.quickInputBackground,
         contentColor = c.inputForeground,
     ) {
+        // Capped at nine tenths of the window: a taller sheet runs off the bottom edge, and its last tiles cannot be
+        // scrolled into view. The bottom space is inside the scroll region, so it counts against the cap.
+        val maxSheetHeight = LocalConfiguration.current.screenHeightDp.dp * 0.9f
         Column(
             Modifier
                 .fillMaxWidth()
+                .heightIn(max = maxSheetHeight)
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                .padding(horizontal = 16.dp),
         ) {
             SectionHeader("PROJECT")
             TileGrid(projectTiles(state, onDismiss), columns)
@@ -220,6 +225,7 @@ fun PhoneStatusSheet(state: WorkbenchState, onDismiss: () -> Unit) {
                 SectionHeader(tab.name.uppercase())
                 TileGrid(fileTiles(state, tab, model, onDismiss), columns)
             }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

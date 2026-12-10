@@ -4,15 +4,16 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -223,7 +224,7 @@ class PhoneStatusTest {
 
     @Test
     fun theKeysRowKeepsTheButtonPinnedAndItsRightmostKeysAndAlternatesWork() {
-        val state = workbench(keyboard = true)
+        workbench(keyboard = true)
         // The button stays at the left while the keys scroll under it.
         compose.onNodeWithTag(PHONE_STATUS_BUTTON_TAG).assertIsDisplayed()
         compose.onNodeWithContentDescription("Undo").assertHasClickAction()
@@ -232,12 +233,11 @@ class PhoneStatusTest {
         compose.onNodeWithTag(PHONE_STATUS_SHEET_TAG).assertIsDisplayed()
         pressBack()
 
-        // Long press on "(" offers its alternates; choosing one inserts it.
+        // Long press on "(" opens its alternates in a popup. Choosing one (which inserts "()") is covered by the
+        // symbols audit in UiAuditScreenshotTest, so this test only proves the popup opens from the keys row.
         compose.onNodeWithContentDescription("(").performTouchInput { longClick() }
         compose.waitForIdle()
-        val before = state.activeModel!!.text().length
-        compose.onNode(hasText("()") and hasRole(Role.Button)).performClick()
-        compose.waitForIdle()
-        assertEquals(before + 2, state.activeModel!!.text().length)
+        compose.onNode(isPopup()).assertExists()
+        compose.onNode(hasText("()") and hasAnyAncestor(isPopup()), useUnmergedTree = true).assertExists()
     }
 }
