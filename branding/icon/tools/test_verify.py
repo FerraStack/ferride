@@ -55,6 +55,13 @@ class Scratch(unittest.TestCase):
         with open(self.fg, "w", encoding="utf-8") as fh:
             fh.write(text.replace(old, new))
 
+    def write_layer(self, body=""):
+        # A scratch foreground built from HEADER, which declares xmlns:aapt. The approved
+        # flat layer has no gradients, so it declares no aapt namespace, and an aapt:attr
+        # element added to it would fail to parse before the verifier could judge it.
+        with open(self.fg, "w", encoding="utf-8") as fh:
+            fh.write(HEADER.format(extra="") + body + "</vector>")
+
     def verify(self, *args, path=None):
         env = dict(os.environ, RES=self.res)
         if path:
@@ -159,7 +166,7 @@ class VerifyScript(Scratch):
         }
         for name, (gradient, needle) in cases.items():
             with self.subTest(case=name):
-                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_foreground.xml"), self.fg)
+                self.write_layer()
                 self.edit_fg("</vector>", f'<path android:pathData="{FULL_TILE}" '
                                           'android:fillAlpha="0"><aapt:attr name="android:fillColor">'
                                           f'{gradient}</aapt:attr></path></vector>')
@@ -620,8 +627,9 @@ class Svg2Vd(Scratch):
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertIn("is not rendered by SVG", proc.stderr)
                 self.assertFalse(os.path.exists(dst))
-        # the real foreground with its paths moved into <defs> renders nothing: refuse it
-        text = self.master("foreground")
+        # a layer whose paths are moved into <defs> renders nothing: refuse it
+        text = self.svg(f'<defs><linearGradient id="g" gradientUnits="userSpaceOnUse">{stops}'
+                        '</linearGradient></defs><path d="M0,0 L10,10" fill="url(#g)"/>')
         body = text[text.index("</defs>") + len("</defs>"):text.rindex("</svg>")]
         self.assertIn("<path", body)
         moved = text.replace(body, "").replace("</defs>", body + "</defs>")
