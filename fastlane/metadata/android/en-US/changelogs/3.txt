@@ -1,0 +1,6 @@
+• Phone status panel: on narrow screens, status and the bottom bar become one row; a button opens a sheet with all status items
+• Multi-cursor editing: Ctrl+D, Ctrl+Shift+L, Ctrl+Alt+Up/Down, Alt+click
+• Cut and paste with several cursors return the same text; undo restores every cursor
+• Flat snippets with several cursors insert faster
+• New logo as the app icon
+• Fixes: huge keyboard deletions, multi-cursor delete and undo, snippet picker touch scrolling, Markdown tables
