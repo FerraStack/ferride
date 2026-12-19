@@ -1,6 +1,7 @@
 """Two real debug apps with one throwaway CI signer. Run only on the job's disposable device."""
 from pathlib import Path
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -168,6 +169,75 @@ def first_exchange():
     raise RuntimeError("Could not read the complete exchange")
 
 
+def verify_continuation():
+    # Continue in the other app's UI, then bring the new turn back. The
+    # original conversation in the editor must stay intact across refresh.
+    launch(lo)
+    tap("^Open menu$")
+    tap("^Ferride · Once upon a time$")
+    wait("^Message$")
+    frame("linked-in-lomio")
+    tap("^android.widget.EditText$")
+    shell("input", "text", "A%sblue%sbird")
+    wait("^A blue bird$")
+    tap("^Send$")
+    wait("^Send$", 240)
+    frame("linked-continued")
+    launch(fe)
+    if match(dump(), "^Open Local Chat$") is not None:
+        tap("^Open Local Chat$")
+    wait("Local Chat · linked")
+    tap("^Chat options$")
+    tap("^Refresh linked chat$")
+    for _ in range(10):
+        root = dump()
+        texts = [n.get("text", "") for n in root.iter("node") if n.get("package") == fe and n.get("text")]
+        if "A blue bird" in texts:
+            answer = texts[texts.index("A blue bird") + 1:]
+            if len(answer) >= 2 and answer[0] == "Lomio" and answer[1].strip():
+                frame("linked-refreshed")
+                print("Linked chat: reply in Lomio and refresh in Ferride OK", flush=True)
+                return
+        if match(root, "^Latest reply$") is not None:
+            tap("^Latest reply$")
+        elif match(root, r"Generating|Saving|Refreshing|Connecting") is None:
+            shell("input", "swipe", width // 2, int(height * .20), width // 2, int(height * .76), 410)
+        time.sleep(1)
+    raise RuntimeError("The new turn from Lomio did not appear")
+
+
+def verify_pal_lookup():
+    # Synthetic Pal with the upstream export fields. No private app paths
+    # or messages, and no second model download.
+    repo = "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF"
+    gguf = "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"
+    pal = out / "test-pal.json"
+    pal.write_text(json.dumps({"version": "2.0", "defaultModel": {
+        "id": repo + "/" + gguf, "hfUrl": "https://huggingface.co/" + repo,
+        "hfModelFile": {"rfilename": gguf}
+    }}))
+    path = "/sdcard/Download/" + pal.name
+    adb("push", str(pal), path)
+    shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + path)
+    launch(lo)
+    if "mInputShown=true" in shell("dumpsys", "input_method"):
+        shell("input", "keyevent", 4)
+    tap("^Open menu$")
+    tap("^Models$")
+    wait("^On this device$")
+    tap("^Add model$")
+    tap("^From PocketPal AI$")
+    tap("^Choose Pal JSON$")
+    tap(r"^test-pal\.json$")
+    wait("^" + re.escape(repo + "/" + gguf) + "$")
+    frame("pal-references")
+    tap("^" + re.escape(repo + "/" + gguf) + "$")
+    wait("PocketPal · matching file name", 75)
+    wait("^" + re.escape(gguf) + "$")
+    frame("pal-match")
+    print("PocketPal: Pal JSON through the picker matched the exact file on Hugging Face", flush=True)
+
+
 def verify():
     # The real transfer test has left an edited, unsent draft on the screen in Lomio.
     adb("push", str(model), "/sdcard/Download/" + filename, timeout=240)
@@ -250,7 +320,9 @@ def verify():
     texts = first_exchange()
     assert answer == texts[texts.index("Lomio") + 1], "The resumed model reply differs"
     frame("local-resumed")
-    print("Ferride: select model, real inference, link to Lomio and resume after process death OK")
+    print("Ferride: select model, real inference, link to Lomio and resume after process death OK", flush=True)
+    verify_continuation()
+    verify_pal_lookup()
 
 
 try:

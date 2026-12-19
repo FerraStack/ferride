@@ -47,7 +47,9 @@ Android 11 or newer · arm64-v8a or x86_64 · free and open source (Apache-2.0)
 3. Tap **Install**, then **Open**.
 
 For the terminal and language servers, also install
-[Ferrux](https://github.com/FerraStack/ferrux/releases/latest). The editor works without it.
+[Ferrux](https://github.com/FerraStack/ferrux/releases/latest). To chat with a model
+on your phone, enable **Settings → Ferride** in [Lomio](https://github.com/FerraStack/lomio/releases/latest).
+Both companions are optional. See [local chat, extensions and language server setup](docs/LOCAL-CODING.md).
 
 ### Update
 
@@ -75,6 +77,8 @@ build tools). The certificate SHA-256 digest of the current release is:
 - **Phone layout** keeps the filename, Undo and Redo visible while you type. Tap the filename or the files icon for open editors and **Back to Last Edit**. Choose `auto`, `focus`, `tabs` or `classic` in Settings → Phone Layout.
 - **Quick fix** opens from a problem or the lightbulb at the cursor. Review a suggested local spelling correction or a single text edit from the active language server, then tap **Apply fix**. One Undo reverses it. Server commands, multi-file changes and compound edits are excluded.
 - **Source Control** shows a modified text file's diff. Use **Stage change** or **Unstage change** to move one hunk at a time. Save any pending edits to that file first.
+- **Local Chat** uses a model in Lomio. Ask about selected code, review a highlighted replacement or insert a block at the cursor. Apply and undo in the editor. You can link a single conversation to continue in either app.
+- **Extensions** (Ctrl+Shift+X) searches Open VSX and imports local VSIX packages. Preview a theme or snippet pack, check its license, then install, disable or remove it.
 - **Explain** previews the selected code before opening an editable draft in [Lomio](https://github.com/FerraStack/lomio). Confirm the handoff, then send the draft from Lomio when ready.
 - **Editor & syntax highlighting**: `ropey` buffer with coalesced undo/redo, UTF-16/char/byte offset conversions, custom Android editor view with gutter, sticky scroll, indent guides, bracket pair colors, selection handles/toolbar, composing-text IME support, and a touch symbols row. Incremental tree-sitter highlighting across 17 languages (Rust, Python, JavaScript/JSX, TypeScript/TSX, JSON, Markdown, C, C++, Go, Java, Kotlin, HTML, CSS, YAML, TOML, Shell Script, SQL) with automatic language detection.
 - **LSP via Ferrux**: Live language server integration over Ferrux pipes (`ferride-lsp`) supporting diagnostics (inline squiggles + Problems panel), quick fixes, completions, hover cards, document formatting, go-to-definition, document/workspace symbols, server restart, and per-language status in the Languages sidebar.
@@ -88,7 +92,7 @@ build tools). The certificate SHA-256 digest of the current release is:
 
 ## Why not just VS Code?
 
-Running real VS Code on Android works (see [VSCodroid](https://github.com/rmyndharis/VSCodroid)), but it means a ~200 MB APK, 400–700 MB of RAM, a WebView workbench that wasn't designed for touch, and rebasing dozens of patches every few weeks. Ferride takes the opposite trade: a small native app (tens of MB) designed for thumbs and soft keyboards, that *looks* like VS Code so it's instantly familiar. VS Code extensions don't run; language features come from LSP servers. The full reasoning is in [docs/RESEARCH.md](docs/RESEARCH.md) ("Decision update").
+Running real VS Code on Android works (see [VSCodroid](https://github.com/rmyndharis/VSCodroid)), but it means a ~200 MB APK, 400–700 MB of RAM, a WebView workbench that wasn't designed for touch, and rebasing dozens of patches every few weeks. Ferride takes the opposite trade: a small native app (tens of MB) designed for thumbs and soft keyboards, that *looks* like VS Code so it's instantly familiar. Ferride imports static VS Code themes and snippets. Executable extensions require an extension host that Ferride does not include. Language features come from LSP servers. The full reasoning is in [docs/RESEARCH.md](docs/RESEARCH.md) ("Decision update").
 
 ## About
 

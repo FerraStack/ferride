@@ -1,0 +1,129 @@
+# Local coding on Android
+
+The editor, highlighting and user snippets work on their own. Install the companion
+apps from the same distribution on the same Android profile for the features below.
+
+## A first local edit
+
+1. Open [Lomio](https://github.com/FerraStack/lomio/releases/latest) and add a GGUF model.
+   A small **Models → For coding** download is enough for a short test. To reuse
+   a model from PocketPal, see [moving models](https://github.com/FerraStack/lomio#moving-models-from-pocketpal-ai).
+2. Turn on **Settings → Ferride** in Lomio. You can leave the HTTP API off.
+3. Open a source file in Ferride. Select a function, then tap the chat bubble or run
+   **Open Local Chat**. Pick a model in the header. Loading another model also
+   changes the active model in Lomio.
+4. Use **Ask** for an explanation. For a change, choose **Edit** and describe the result.
+   For example, select a short function and ask “Handle an empty list by returning zero.”
+5. Read **Review changes** and tap **Apply change** to insert at the cursor or replace
+   the selection. Undo reverses it in one step. Save the file when satisfied.
+
+### What the model sees
+
+Check the attachment label above the composer. Tap it to inspect or remove selected
+text, attach a different selection or choose **Attach current file**. A cursor by
+itself supplies the insertion point and edit language. A file or selection can contain
+up to 12,000 UTF-16 units. Ferride sends the prompt and conversation to the verified
+Lomio app when you tap **Send locally**. It does not index the project, run commands,
+apply patches or save files in the background. Model context length can be smaller
+than the transfer limit.
+
+For review, the answer must contain one complete fenced code block. If the reply
+was cut short, try a smaller change. If the tab or document changed, attach the
+text again. Always review generated code before running it.
+
+### Continuing in Lomio
+
+An unlinked chat lives in memory for the current workspace. A process restart or
+workspace switch can clear it. To keep a conversation, use **Chat options → Link to
+Lomio…** and confirm. This saves the messages, including attached source text, in
+Lomio and adds future completed turns to that conversation. Use **Refresh linked
+chat** to bring back a continuation from Lomio, or **Resume linked chat** after a
+restart. Conflicting edits require a decision, so a local branch cannot overwrite
+another one silently.
+
+Only the latest linked chat can be resumed. The bridge accepts up to 48 text
+messages and 64,000 UTF-16 units in total, reserving space for a reply. It excludes
+photos, other attachments and hidden reasoning. Turning access off in Lomio
+removes the association and leaves the saved chat in Lomio. **Explain** also
+works as a separate one-way handoff to an unsent draft.
+
+## Extensions
+
+Choose **Browse Extensions** on Welcome, **Show Extensions** in the command palette
+or **Ctrl+Shift+X**. Start with a featured theme or switch to **Snippets**. The
+featured list is bundled metadata. Searching contacts [Open VSX](https://open-vsx.org/)
+with your query. **Preview** fetches the selected version, checks its published
+SHA-256 and shows its contents before installation. A digest checks file integrity
+and does not establish who wrote the extension.
+
+- Use **Install**, then **Installed → Use** for a theme. For snippets, type a prefix
+  in a matching file or run **Insert Snippet**.
+- **Import VSIX** opens the Android file picker. Check the source of a local package.
+  The publisher is unverified. A replacement requires confirmation.
+- From **Installed** you can disable or uninstall a pack, inspect its license
+  and return to your own themes and snippets.
+
+Ferride reads compatible JSON color themes and snippets, including theme files
+that reference other files inside the same archive. Packages with JavaScript
+entry points, extension hosts, debuggers and executable language features are
+unsupported. The download limit is 8 MiB. Other limits apply to expanded JSON.
+An Open VSX search result can require features unavailable on Android. Extension
+snippets have no access to the clipboard.
+
+## Language servers
+
+1. Install [Ferrux](https://github.com/FerraStack/ferrux/releases/latest), open it and
+   complete setup. Install a trusted server in its terminal. For a tested starting
+   point, run the following commands in Ferrux.
+
+   ```sh
+   pkg update
+   pkg install python python-pip
+   python -m pip install --only-binary=:all: jedi-language-server==0.47.0
+   ```
+
+2. In Ferride run **Open Ferrux Home**. Open a Python file from this directory.
+   Keeping the project in Ferrux lets the server read sibling files. Android
+   can restrict project-wide analysis for files outside Ferrux.
+3. Select **Show Languages**. The current language is listed first. Wait for
+   **ready**, place the cursor on a symbol and run **Show Hover**. Check the
+   Problems panel for diagnostics.
+4. Use **Configure** for the launch error, available commands and runtime notes.
+   **Try defaults in order** tries the next candidate if startup fails. **Use**
+   pins a particular executable. Enter one literal argument per line. Saving can
+   start the program for open files. Use **Restart** after installing a missing tool.
+
+The equivalent setting for a custom command is
+
+```json
+{
+  "ferride.lsp.enabled": true,
+  "ferride.lsp.servers": {
+    "python": ["jedi-language-server"]
+  }
+}
+```
+
+### Which tools are needed?
+
+| Files | Server command in Ferrux |
+| --- | --- |
+| Python | `basedpyright-langserver --stdio`, `pyright-langserver --stdio`, `pylsp` or `jedi-language-server` |
+| JavaScript, TypeScript, TSX | `typescript-language-server --stdio` or `vtsls --stdio`, with TypeScript |
+| HTML, CSS, JSON | `vscode-html-language-server --stdio`, `vscode-css-language-server --stdio`, `vscode-json-language-server --stdio` |
+| YAML, Shell Script | `yaml-language-server --stdio`, `bash-language-server start` |
+| C, C++ | `clangd` |
+| Go, Rust | `gopls`, `rust-analyzer` |
+| Java, Kotlin | `jdtls`, `kotlin-language-server` and compatible JDKs |
+| Markdown, SQL, TOML | `marksman server`, `sqls`, `taplo lsp stdio` |
+
+Servers must run on the device and speak LSP over standard input and output.
+Install them separately. A desktop Linux binary can need a different CPU or C
+library. The Node-based commands require a working Node.js runtime. Package
+availability varies with the Ferrux repository. Check **Toggle Output** if a
+server exits. Features such as formatting and code actions vary by server.
+
+The [compatibility suite](../crates/ferride-lsp/tests/servers.json) covers each
+built-in language and alternative command with a real process on Linux. Optional
+Android checks exercise the Ferrux package, permissions, pipes and interface
+separately. A passing host check does not imply an Android package exists.

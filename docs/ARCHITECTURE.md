@@ -1,10 +1,10 @@
 # Ferride architecture
 
 **Status:** living document, describes what's built and what's planned.
-**Date:** 2026-11-07
+**Updated** 2026-12-20
 **Decision context:** [`RESEARCH.md`](RESEARCH.md) → "Decision update (2026-11-07): own editor".
 
-Ferride is a phone-first code editor for Android: a **Rust core** for everything about text, syntax, search, language servers and (later) git, and a **Kotlin + Jetpack Compose** app for everything Android. Programs (terminals, language servers, build tools) never run inside Ferride; they run in **Ferrux**, FerraStack's Linux environment, reached over a signature-protected AIDL service.
+Ferride is a phone-first Android editor. A Rust core handles text, syntax, search, Git and LSP. The Kotlin and Jetpack Compose app renders the workbench. Ferrux runs terminals, language servers and build tools through its protected AIDL service. Lomio hosts optional on-device inference.
 
 ```
 ┌──────────────────────────── Ferride app (Kotlin) ────────────────────────────┐
@@ -19,7 +19,7 @@ Ferride is a phone-first code editor for Android: a **Rust core** for everything
 │            ├── ferride-syntax  (tree-sitter, incremental parse, highlights)  │
 │            ├── ferride-workspace (folder, tree, fuzzy find, ripgrep search)  │
 │            ├── ferride-lsp     (JSON-RPC client over any byte stream)        │
-│            └── ferride-host    (ProcessHost trait; stub until Ferrux API)    │
+│            └── ferride-host    (ProcessHost and FerruxHost)                 │
 └──────────────────────────────────────────────────────────────────────────────┘
                   │ Binder (control) + ParcelFileDescriptor (bytes)
 ┌─────────────────▼──────────── Ferrux app ────────────────────────────────────┐
@@ -35,12 +35,12 @@ Ferride is a phone-first code editor for Android: a **Rust core** for everything
 | `ferride-syntax` | One `Syntax` per document: tree-sitter parser, incremental reparse from the rope (no copy), highlight queries → viewport-scoped style spans (bytes or per-line UTF-16 columns). Grammars: Rust, Python, JavaScript/JSX, TypeScript, TSX, JSON, Markdown (block), C, C++, Go, Java, Kotlin, HTML, CSS, YAML, TOML, Shell Script (Bash), SQL. Language detection by file name, extension and `#!` line. | `tree-sitter`, `tree-sitter-*` |
 | `ferride-lsp` | LSP client: `Content-Length` codec, request/response correlation with timeouts and `$/cancelRequest`, default answers to server→client requests, events for diagnostics/messages, typed helpers (initialize, didOpen/didChange/didSave/didClose, completion, hover, shutdown). Transport is any `Read` + `Write`. | `lsp-types`, `serde_json` |
 | `ferride-workspace` | Opened folder: path confinement, directory listing, atomic writes, create/rename/delete, gitignore-aware walk, fuzzy file finder, full-text search with ripgrep's engine, VS Code snippet files and body expansion. | `ignore`, `grep-searcher`, `grep-regex`, `serde_json` |
-| `ferride-host` | `ProcessHost` / `HostProcess` traits (spawn, take I/O streams, resize PTY, kill, wait). `UnavailableHost` stub (what the app uses today), `LocalHost` for desktop dev/tests. `FerruxHost` comes with the Ferrux Host API. | — |
+| `ferride-host` | `ProcessHost` and `HostProcess` traits for process streams and PTYs. Android uses `FerruxHost` with the Kotlin connector. `UnavailableHost` handles missing hosts and `LocalHost` supports desktop tests. | — |
 | `ferride-scm` | Source control on **gix** (pure Rust): discovery/`init`, status grouped like VS Code (Merge Changes / Staged Changes / Changes), file diffs with hunks and word highlights, gutter line changes, stage/unstage/discard per file and per hunk, commit/amend (identity from settings or repo config), paged log with ref decorations, branches (list, create, checkout that refuses to overwrite local changes), HTTPS clone/fetch/pull (fast-forward only)/push with progress, cancellation and app-supplied credentials. | `gix`, `gix-pack`, `reqwest` + `rustls` (`ring`) |
 | `ferride-theme` | VS Code theme `tokenColors` matching (port of vscode-textmate's theme engine): scope-stack → foreground + font style. | `serde_json` |
 | `ferride-ffi` | UniFFI surface: `Document`, `TokenTheme`, `WorkspaceHandle`, `LspSession` + `LspListener` callback, `ferruxStatus()`. All offsets crossing the FFI are **UTF-16 `Int`s**. Also builds the `uniffi-bindgen` binary (feature `bindgen`). | `uniffi` |
 
-Planned: `ferride-term` glue around Ferrux's `ferrux-term` crate (git dependency) for the terminal emulator state, a `ferride-cli` package shipped into Ferrux (`ferride .` opens a folder in the app).
+The Android terminal panel uses the Ferrux terminal view library.
 
 ## Kotlin app (`android/`)
 
@@ -136,15 +136,22 @@ Planned: sticky scroll, code folding.
 
 ## LSP
 
-- Language servers run **inside Ferrux** (rust-analyzer, pyright/basedpyright, typescript-language-server, …). Ferride spawns them through the process host and gets a socketpair fd; `LspSession.connectFds(fd, fd, listener)` wraps it.
+- `LspSession.spawn` launches servers inside Ferrux with distinct stdio streams. `LspManager` uses a queue per server, shares compatible default commands and isolates custom commands by language. Startup tries candidates in order. A callback from a failed candidate cannot close a later session.
 - Positions are UTF-16 (we advertise only `utf-16` in `general.positionEncodings`), matching both LSP's default and Android's strings.
 - Text sync: **incremental** when the server supports it. With `Document.enableLspSync(true)` the buffer records every applied change (edits, multi-cursor typing, undo/redo) as a UTF-16 range in the text before it plus the new text; `LspSession.didChangeDocument(path, version, document)` drains them into one `didChange`, or sends the full text to servers that only do full sync.
 - Cancellation: `completion`/`hover` take an `LspCancellation`; cancelling stops waiting at once (polled every 20 ms) and sends `$/cancelRequest`.
-- Features in this round: initialize/shutdown, open/change/save/close, completion, hover, diagnostics and messages as events. Next: signature help, go to definition, references, rename, formatting, code actions, semantic tokens (merged over tree-sitter spans).
+- Opening, changing, saving and closing files drive document synchronization. Available features include diagnostics, completion, hover, navigation, formatting, symbols and single-edit quick fixes. A stopped server releases pending requests. An unexpected exit with open documents permits one retry.
+- [Server commands and setup](LOCAL-CODING.md#language-servers) are covered by a shared host compatibility matrix. Android checks cover Ferrux startup, file access, the process bridge and UI separately.
+
+## Local Chat and extensions
+
+- `LomioConnection` binds to a specific signed package. Both apps check their peer. The versioned `LocalChat` messages carry text, model identifiers and progress. Inference stays in Lomio and needs no listening socket. The editor only requests storage after the user links a chat. History writes check the expected message count and existing prefix.
+- `ChatTarget` snapshots the active tab, document version, range and original text. `ChatEdit` validates it again after review and seals undo groups around one replacement. Truncated replies and ambiguous blocks cannot be applied. A new edit invalidates the quick Undo action.
+- `ExtensionManager` retrieves Open VSX metadata on request. `Vsix` accepts bounded, declarative JSON contributions. It resolves theme includes inside the archive, rejects executable entry points and never extracts untrusted paths into the filesystem. `ExtensionStore` persists installation records separately from user snippets. See [supported packages](LOCAL-CODING.md#extensions).
 
 ## Workspace, file tree and search
 
-- A workspace is a folder path. Today the app uses app-private storage (`filesDir/projects`, seeded with a sample project); folders in Ferrux's `$HOME` come through the host (and its `DocumentsProvider`) once the Host API exists. SAF trees would need a mirror (VSCodroid's approach, which breaks `.git`); not planned for the MVP.
+- A workspace uses app-private projects, a folder granted through the system picker, a local path accessible to the FOSS build or Ferrux Home. The backend determines which operations have real filesystem paths.
 - The tree is loaded lazily, one directory per expand (`listDir`), dirs first, `.git` hidden.
 - **Explorer actions** (VS Code ids): title actions New File… (`explorer.newFile`), New Folder… (`explorer.newFolder`), Refresh Explorer, Collapse Folders in Explorer (Codicons, always visible on touch); long press on a row opens VS Code's context menu (New File…, New Folder… for folders · Copy Path, Copy Relative Path · Rename…, Delete), drawn in the workbench window so it's in screenshots. Names are typed in an inline box in the tree with VS Code's validation messages (`inputValidation.*`); `a/b/c.txt` creates the folders. Delete asks "Are you sure you want to permanently delete …? This action is irreversible!" (no trash on Android) and closes editors under the path; rename moves open editors. File: Reveal Active File in Explorer View, Copy Path of Active File (Shift+Alt+C), Copy Relative Path of Active File.
 - **Welcome page** (Help: Welcome, `workbench.action.showWelcomePage`), an editor tab like VS Code's Get Started: Start (New File…, Open Folder…, Clone Git Repository… once Source Control registers `git.clone`), Recent folders (local, system-picker and app projects; newest first, max 10; long press → Remove from Recently Opened; entries that can't be reopened are dropped with a message) and Help shortcuts with keycaps; two columns on wide screens. It opens at launch and after Open Folder per `workbench.startupEditor` (`welcomePage` default, `none`), toggled by "Show welcome page on startup".
@@ -161,7 +168,7 @@ Decision (2026-11-08). Google Play's All files access policy (`MANAGE_EXTERNAL_S
 |---|---|---|---|
 | `LocalVfs` | App-private `files/projects/` (default home of new, copied and cloned projects); in the **foss** build also any device folder once the user grants all-files access (the picked tree URI on `com.android.externalstorage.documents` is mapped to `/storage/...`) | yes | yes (ripgrep, gix) |
 | `SafVfs` | A folder from the system picker (`ACTION_OPEN_DOCUMENT_TREE`, persisted grant), served by the Kotlin `SafDocumentTree` (`DocumentsContract`) through the UniFFI callback `SafTree` | no | no: Search and Source Control show "Copy into Ferride Projects", which copies the tree into `files/projects/<name>` and opens the copy |
-| `FerruxVfs` | Ferrux's home, the intended "real" dev workspace | via Ferrux | yes, once Ferrux ships its file API (stub today: every call says it isn't available) |
+| `FerruxVfs` | Ferrux Home via `FerruxConnection.files` | via Ferrux | file operations through Ferrux, no direct local Git path |
 
 - SAF is slow (each query is a Binder round trip), so a directory is listed with **one** `query()` and the core caches listings per directory; lookups walk the cache, mutations drop the affected entries, Explorer refresh drops a subtree. Quick Open on SAF walks the cached tree (capped at 20k files, skipping `node_modules`/`target`).
 - Moves across folders aren't offered on SAF (providers differ); rename in place is.
@@ -185,10 +192,10 @@ Decision (2026-11-08). Google Play's All files access policy (`MANAGE_EXTERNAL_S
 
 ## Terminal and the Ferrux host
 
-- **Rust side:** `ferride_host::ProcessHost` (`status`, `spawn(SpawnSpec { argv, env, cwd, pty })` → `HostProcess { take_io, resize, kill, wait }`). The app currently uses `UnavailableHost`, so `ferruxStatus()` reports `NotInstalled` and the terminal panel says **"Requires Ferrux"**.
-- **Kotlin side:** `FerruxConnector` will bind Ferrux's host service (`<queries>` + `bindService`, permission `signature|knownSigner`, caller-UID checks on the Ferrux side), call `spawn`, receive `ParcelFileDescriptor`s, and pass raw fds (`detachFd()`) into Rust. The PTY master stays in Ferrux; Ferride gets a socketpair plus `resize()` over Binder (RESEARCH.md §5, §10).
-- **Emulator:** reuse Ferrux's `ferrux-term` crate (git dependency) for VT parsing and the screen model, rendered by a Kotlin `TerminalView` like the editor view. Shared sessions (`ferrux attach`) let a shell started in Ferrux show up in Ferride and vice versa.
-- **Phantom-process budget:** language servers and shells count against Android's 32-process limit shared by both apps; Ferride starts servers lazily and stops idle ones.
+- `ferride_host::ProcessHost` handles status, spawn and process lifetime. The Kotlin `FerruxConnector` binds to Ferrux, checks host availability and transfers file descriptors into Rust.
+- The service permission is `signature|knownSigner`. Ferrux also checks the caller UID.
+- The terminal panel embeds the Ferrux terminal view, with process streams and resize requests sent through the host.
+- Language servers and shells consume Android process resources. Ferride starts servers on demand. Languages offers Stop and Restart actions.
 
 ## Build
 
@@ -215,4 +222,4 @@ Decision (2026-11-08). Google Play's All files access policy (`MANAGE_EXTERNAL_S
 
 ## Non-goals (for now)
 
-VS Code extension compatibility, a plugin system (revisit with WASM later), debugging (DAP is possible after M4), remote/SSH workspaces.
+A JavaScript extension host, a general plugin runtime, debugging and remote SSH workspaces.
