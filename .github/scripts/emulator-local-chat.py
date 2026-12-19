@@ -1,5 +1,6 @@
 """Two real debug apps with one throwaway CI signer. Run only on the job's disposable device."""
 from pathlib import Path
+import os
 import re
 import subprocess
 import sys
@@ -9,7 +10,9 @@ import xml.etree.ElementTree as ET
 out, model = map(Path, sys.argv[1:])
 fe = "dev.ferride.debug"
 lo = "dev.lomio.debug"
-filename = "ferride-tiny.gguf"
+coding = os.environ.get("TEST_EDIT") == "true"
+filename = "ferride-coder.gguf" if coding else "ferride-tiny.gguf"
+title = "ferride coder" if coding else "ferride tiny"
 
 
 def adb(*args, timeout=60):
@@ -71,13 +74,68 @@ def launch(package):
     time.sleep(2)
 
 
+def editor_text():
+    return wait("^android.widget.EditText$").get("text")
+
+
+def verify_edit(before):
+    wait("^Edit$", 150)
+    if match(dump(), "^Attach code$") is not None:
+        tap("^Attach code$")
+        tap("Selection or cursor")
+    wait("Cursor · main.rs")
+    tap("^Edit$")
+    tap("^android.widget.EditText$")
+    shell("input", "text", "Write%sa%sRust%sfunction%snamed%sdouble%sthat%sdoubles%sa%su32.%sReturn%sonly%sone%sfenced%sRust%scode%sblock.")
+    tap("^Send locally$")
+    wait("^Send locally$", 480)
+    frame("coding-answer")
+    tap("^Review changes$")
+    wait("^Insert$")
+    wait(r"fn\s+double\s*\(")
+    frame("coding-review")
+    tap("^Apply change$")
+    wait("^Open Local Chat$")
+    text = editor_text()
+    assert re.search(r"fn\s+double\s*\(", text), "The reviewed function was not inserted"
+    frame("coding-applied")
+    shell("input", "keycombination", 113, 54)  # Ctrl+Z
+    time.sleep(1)
+    assert editor_text() == before, "One undo should restore the original document"
+    frame("coding-undone")
+    print("Local Chat: Qwen generated a function, user review, insert and one-step undo OK", flush=True)
+
+
+def verify_extensions():
+    shell("input", "keycombination", 113, 59, 52)  # Ctrl+Shift+X
+    wait("^GitHub Theme$")
+    frame("extensions-catalog")
+    tap("^Preview$")
+    wait("Open VSX · SHA-256 checked", 90)
+    frame("extensions-review")
+    tap("^Install$")
+    wait(r"Installed \(1\)")
+    tap("^Use$")
+    wait("^Open Local Chat$")
+    frame("extensions-theme")
+    shell("am", "force-stop", fe)
+    launch(fe)
+    wait("^Open Local Chat$")
+    shell("input", "keycombination", 113, 59, 52)
+    tap(r"^Installed \(1\)$")
+    wait("^Active$")
+    frame("extensions-persisted")
+    print("Open VSX: real download, preview, install, apply theme and relaunch OK", flush=True)
+
+
 def verify():
     # The real transfer test has left an edited, unsent draft on the screen in Lomio.
-    adb("push", str(model), "/sdcard/Download/" + filename)
+    adb("push", str(model), "/sdcard/Download/" + filename, timeout=240)
     shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
           "-d", "file:///sdcard/Download/" + filename)
     shell("am", "force-stop", fe)
     launch(fe)
+    before = editor_text() if coding else None
     tap("^Open Local Chat$")
     wait("Allow Ferride to use local models")
     frame("local-off")
@@ -114,7 +172,7 @@ def verify():
         tap("Show roots")
         tap("^Downloads$")
         tap("^" + re.escape(filename) + "$", 60)
-    wait("ferride tiny", 120)
+    wait(title, 180)
     frame("local-model")
     print("Lomio: system picker and GGUF import OK", flush=True)
 
@@ -122,7 +180,11 @@ def verify():
     if match(dump(), "^Open Local Chat$") is not None:
         tap("^Open Local Chat$")
     tap("^Choose a model$")
-    tap("ferride tiny")
+    tap(title)
+    if coding:
+        verify_edit(before)
+        verify_extensions()
+        return
     tap(r"^android.widget.EditText$", 120)
     shell("input", "text", "Once%supon%sa%stime")
     tap("^Send locally$")

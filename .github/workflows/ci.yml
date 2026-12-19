@@ -10,6 +10,10 @@ on:
         description: "Debug CI run IDs. Use FERRIDE/LOMIO for chat or ferrux/FERRIDE/FERRUX for real LSP"
         type: string
         required: false
+      coding_probe:
+        description: "For a Lomio pair, exercise a local code edit with Qwen and install a real Open VSX theme"
+        type: boolean
+        default: false
       live_catalog:
         description: "Search Open VSX and validate each featured package during Android tests"
         type: boolean
@@ -25,7 +29,7 @@ on:
 
 concurrency:
   # A manual companion test must not cancel the regular checks for the same branch.
-  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.lomio_commit && '-lomio' || '' }}${{ inputs.live_servers && '-lsp' || '' }}${{ startsWith(inputs.replay_pair, 'ferrux/') && '-python' || inputs.replay_pair && '-replay' || '' }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.lomio_commit && '-lomio' || '' }}${{ inputs.live_servers && '-lsp' || '' }}${{ inputs.coding_probe && '-coding' || '' }}${{ startsWith(inputs.replay_pair, 'ferrux/') && '-python' || inputs.replay_pair && '-replay' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -371,7 +375,7 @@ jobs:
   # This optional check uses two debug packages on a clean emulator. Ordinary CI
   # does not need a Lomio checkout or a second native build. Only this job downloads a small GGUF.
   companion-check:
-    name: Emulator · ${{ startsWith(inputs.replay_pair, 'ferrux/') && 'Jedi LSP through Ferrux' || 'Lomio draft, GGUF import and Local Chat' }}
+    name: Emulator · ${{ startsWith(inputs.replay_pair, 'ferrux/') && 'Jedi LSP through Ferrux' || inputs.coding_probe && 'Local coding and Open VSX' || 'Lomio draft, GGUF import and Local Chat' }}
     needs: android
     if: >-
       !cancelled() && github.event_name == 'workflow_dispatch' &&
@@ -445,6 +449,7 @@ jobs:
       - name: Pair both debug apps on a disposable certificate
         env:
           TEST_FERRUX: ${{ startsWith(inputs.replay_pair, 'ferrux/') }}
+          CODING: ${{ inputs.coding_probe }}
         run: |
           bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           key="$RUNNER_TEMP/pair.jks"
@@ -460,6 +465,12 @@ jobs:
             exit 0
           fi
           sign apk/app-debug.apk apk/companion.apk dev.lomio.debug
+          if [[ "$CODING" == true ]]; then
+            curl -fsSL --retry 4 --max-time 420 'https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/ebb2015119c907b064c512bf053e945850b5875f/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf' -o model.gguf
+            echo "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32  model.gguf" | sha256sum -c -
+            echo "TEST_EDIT=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
           curl -fsSL --retry 4 'https://huggingface.co/mradermacher/llama2.c-stories15M-GGUF/resolve/main/llama2.c-stories15M.Q4_K_M.gguf' -o model.gguf
           echo "212ddc793f14a6f0c90e6c2a8a22dc8138bc6535f4c468fe94954aa4ac7de509  model.gguf" | sha256sum -c -
       - name: Enable KVM
@@ -475,6 +486,8 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          ram-size: 4096M
+          disk-size: 8192M
           script: ${{ startsWith(inputs.replay_pair, 'ferrux/') && 'bash .github/scripts/emulator-ferrux-e2e.sh apk/paired.apk apk/companion.apk share-screenshots --jedi' || 'bash .github/scripts/emulator-screenshots.sh apk/paired.apk share-screenshots --lomio-only apk/companion.apk' }}
       - uses: actions/upload-artifact@v7
         if: always()
