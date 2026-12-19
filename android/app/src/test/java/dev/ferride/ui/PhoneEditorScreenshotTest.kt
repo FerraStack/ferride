@@ -4,6 +4,8 @@ import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -17,6 +19,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -85,6 +89,41 @@ class PhoneEditorScreenshotTest {
         compose.runOnIdle { assertEquals(before.replace("word_count()", "word_counts()"), state.activeModel!!.text()) }
         compose.onNodeWithContentDescription("Undo").performClick()
         compose.runOnIdle { assertEquals(before, state.activeModel!!.text()) }
+    }
+
+    @Test
+    fun lateResponseKeepsTheReviewOnScreenWithActionsOutsideTheScrollingText() {
+        val ready = mutableStateOf(false)
+        var applied = false
+        compose.setContent {
+            ReviewSheet(
+                tag = "async-review",
+                dismiss = {},
+                reservedHeight = 330.dp,
+                actions = {
+                    if (ready.value) Button(onClick = { applied = true }) { Text("Apply") }
+                },
+            ) {
+                Text("Review")
+                if (ready.value) {
+                    repeat(36) { Text("Line $it") }
+                } else {
+                    Text("Waiting")
+                }
+            }
+        }
+        compose.onNodeWithText("Waiting").assertIsDisplayed()
+        val title = compose.onNodeWithText("Review").fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { ready.value = true }
+        compose.onNodeWithText("Line 0").assertIsDisplayed()
+        assertEquals(title.top, compose.onNodeWithText("Review").fetchSemanticsNode().boundsInRoot.top, 1f)
+        val button = compose.onNodeWithText("Apply").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("Line 35").performScrollTo().assertIsDisplayed()
+        val lastLine = compose.onNodeWithText("Line 35").fetchSemanticsNode().boundsInRoot
+        assertTrue(lastLine.bottom <= button.top)
+        assertEquals(button, compose.onNodeWithText("Apply").fetchSemanticsNode().boundsInRoot)
+        compose.onNodeWithText("Apply").performClick()
+        assertTrue(applied)
     }
 
     @Test

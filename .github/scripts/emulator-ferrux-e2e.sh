@@ -18,6 +18,7 @@ log() { echo "== e2e: $*"; }
 fail() {
   echo "::error::Ferrux E2E: $1" >&2
   adb exec-out screencap -p > "$OUT/e2e_failure.png" || true
+  ui_dump > "$OUT/e2e_failure.xml" || true
   adb logcat -d -t 600 > "$OUT/e2e_logcat.txt" || true
   exit 1
 }
@@ -78,10 +79,11 @@ expect_language_in_panel() {
 }
 
 expect_text() {
-  local want="$1" desc="$2" i found=0
+  local want="$1" desc="$2" i found=0 dump
   for i in $(seq 1 15); do
     dismiss_system_dialogs
-    if ui_dump | grep -Fq "$want"; then
+    dump="$(ui_dump || true)"
+    if grep -Fq -- "$want" <<< "$dump"; then
       found=1
       break
     fi
@@ -93,9 +95,10 @@ expect_text() {
 }
 
 expect_no_text() {
-  local unwanted="$1" desc="$2" i found=1
+  local unwanted="$1" desc="$2" i found=1 dump
   for i in $(seq 1 15); do
-    if ! ui_dump | grep -Fq "$unwanted"; then
+    dump="$(ui_dump || true)"
+    if [[ "$dump" == *'<hierarchy'* ]] && ! grep -Fq -- "$unwanted" <<< "$dump"; then
       found=0
       break
     fi
@@ -232,13 +235,14 @@ read -r px py < <(ui_dump | center_of 'Missing crate documentation[^"]*') || fai
 recorder=""
 if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
   adb shell 'echo $$ > /data/local/tmp/ferride-demo.pid
-    exec screenrecord --size 720x1600 --time-limit 45 --bit-rate 3000000 /sdcard/ferride-quick-fix.mp4' </dev/null &
+    exec screenrecord --size 720x1600 --time-limit 70 --bit-rate 3000000 /sdcard/ferride-quick-fix.mp4' </dev/null &
   recorder=$!
   sleep 1
 fi
 adb shell input tap "$px" "$py"
 expect_text "Document this module" "the quick fix title came back from the server"
 expect_text "//! Counts words." "the preview shows the proposed insertion"
+expect_text "Apply fix" "the action is visible when the server answers"
 adb exec-out screencap -p > "$OUT/e2e_lsp_quick_fix.png"
 read -r px py < <(ui_dump | center_of "Apply fix") || fail "no Apply fix button"
 adb shell input tap "$px" "$py"
@@ -248,6 +252,7 @@ adb exec-out screencap -p > "$OUT/e2e_lsp_applied.png"
 adb shell input keycombination 113 54 # Ctrl+Z
 expect_no_text "//! Counts words." "one Undo reverts the change"
 expect_text "collections::HashMap;" "the original import is still present"
+adb exec-out screencap -p > "$OUT/e2e_lsp_undone.png"
 log "ok: reviewed an LSP edit, applied it and undid it"
 if [ -n "$recorder" ]; then
   adb shell 'pid=$(cat /data/local/tmp/ferride-demo.pid)

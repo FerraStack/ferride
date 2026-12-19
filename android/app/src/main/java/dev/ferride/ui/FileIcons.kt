@@ -74,9 +74,9 @@ internal object FileIcons {
     private val Rust by lazy {
         icon("Rust") {
             stroke(2f) {
-                moveTo(22f, 12f)
-                arcTo(10f, 10f, 0f, true, true, 2f, 12f)
-                arcTo(10f, 10f, 0f, true, true, 22f, 12f)
+                // A hex nut keeps the R distinct from a registered-mark symbol.
+                moveTo(12f, 1.5f); lineTo(21.5f, 6.5f); lineTo(21.5f, 17.5f)
+                lineTo(12f, 22.5f); lineTo(2.5f, 17.5f); lineTo(2.5f, 6.5f)
                 close()
             }
             stroke(2.4f) {
