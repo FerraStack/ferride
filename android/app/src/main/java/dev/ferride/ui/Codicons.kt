@@ -35,6 +35,7 @@ object Codicon {
     const val EDIT = '\uEA73'
     const val ELLIPSIS = '\uEA7C'
     const val FILES = '\uEAF0'
+    const val EXTENSIONS = '\uEAE6'
     const val FOLDER = '\uEA83'
     const val FOLDER_OPENED = '\uEAF7'
     const val GO_TO_FILE = '\uEA94'

@@ -200,6 +200,8 @@ object CommandIds {
     const val VIEW_EXPLORER = "workbench.view.explorer"
     const val VIEW_SEARCH = "workbench.view.search"
     const val VIEW_SCM = "workbench.view.scm"
+    const val VIEW_EXTENSIONS = "workbench.view.extensions"
+    const val INSTALL_VSIX = "workbench.extensions.action.installVSIX"
     const val VIEW_LANGUAGES = "ferride.view.languages"
     const val VIEW_PROBLEMS = "workbench.actions.view.problems"
     const val VIEW_OUTPUT = "workbench.action.output.toggleOutput"

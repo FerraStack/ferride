@@ -247,13 +247,18 @@ class WorkbenchState(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
     private val settingsStore: SettingsStore = InMemorySettingsStore(),
-    val extraThemes: List<WorkbenchColors> = emptyList(),
+    extraThemes: List<WorkbenchColors> = emptyList(),
     var host: WorkspaceHost? = null,
     scmProvider: ScmProvider = NoScmProvider,
     credentialStore: CredentialStore = InMemoryCredentialStore(),
     var terminalLauncher: TerminalLauncher? = null,
     lspLauncher: LspLauncher? = null,
+    extensionRoot: java.io.File? = null,
 ) {
+    private val personalThemes = extraThemes
+    internal val extensions = dev.ferride.extensions.ExtensionManager(this, scope, io, extensionRoot)
+    val extraThemes: List<WorkbenchColors> get() = personalThemes + extensions.themes
+
     val commands = CommandRegistry()
 
     /** Language Server Protocol manager (diagnostics, completion, hover, formatting). */
@@ -2069,7 +2074,14 @@ class WorkbenchState(
         cmd(CommandIds.VIEW_SCM, "Show Source Control", "View", KeyChord.ctrl(KeyEvent.KEYCODE_G, shift = true)) {
             showView(SideView.SourceControl)
         }
-        cmd(CommandIds.VIEW_LANGUAGES, "Show Languages", "View", KeyChord.ctrl(KeyEvent.KEYCODE_X, shift = true)) {
+        cmd(CommandIds.VIEW_EXTENSIONS, "Show Extensions", "View", KeyChord.ctrl(KeyEvent.KEYCODE_X, shift = true)) {
+            extensions.open()
+        }
+        cmd(CommandIds.INSTALL_VSIX, "Install from VSIX…", "Extensions", enabled = { extensions.picker != null }) {
+            extensions.open()
+            extensions.picker?.invoke()
+        }
+        cmd(CommandIds.VIEW_LANGUAGES, "Show Languages", "View") {
             showView(SideView.Languages)
         }
         cmd(CommandIds.VIEW_PROBLEMS, "Focus Problems", "View", KeyChord.ctrl(KeyEvent.KEYCODE_M, shift = true)) {
@@ -2296,7 +2308,9 @@ class WorkbenchState(
     /** The snippets that apply to [tab]'s language, offered by prefix as the user types. */
     fun snippetsFor(tab: EditorTab?): List<Snippet> {
         val model = tab?.model?.takeIf { !it.isClosed && tab.kind == TabKind.File } ?: return emptyList()
-        return runCatching { snippetLoader(model.language ?: Languages.PLAIN_TEXT_ID) }.getOrDefault(emptyList())
+        val language = model.language ?: Languages.PLAIN_TEXT_ID
+        val own = runCatching { snippetLoader(language) }.getOrDefault(emptyList())
+        return own + extensions.snippets(language)
     }
 
     /** Snippets: Insert Snippet — the active language's snippets by prefix and name. */

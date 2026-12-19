@@ -378,6 +378,7 @@ fun FerrideWorkbench(
                 }
 
                 // The status panel (phones): a modal bottom sheet, a dialog window of its own that takes Back and a tap outside.
+                if (state.extensions.visible) ExtensionsWindow(state)
                 if (state.assistant.visible) LocalChatWindow(state)
                 state.explanationDraft?.let { LomioDraftSheet(state, it) }
                 state.scm.reviews.current?.let { GitChangeSheet(state, it) }

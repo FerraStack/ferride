@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Open VSX is contacted only for an explicit search or download. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <queries>
         <package android:name="dev.lomio" />
         <package android:name="dev.lomio.debug" />
@@ -11,6 +14,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="${appLabel}"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="false"
         android:theme="@style/Theme.Ferride">
         <activity
             android:name=".MainActivity"

@@ -361,9 +361,9 @@ private fun projectTiles(state: WorkbenchState, dismiss: () -> Unit): List<Phone
         PhoneTile(
             tag = "extensions",
             title = "Extensions",
-            subtitle = "Languages",
+            subtitle = "Themes & snippets",
             icon = Icons.Outlined.Extension,
-            onClick = { dismiss(); state.showView(SideView.Languages) },
+            onClick = { dismiss(); state.extensions.open() },
         ),
     )
     add(

@@ -1292,9 +1292,12 @@ class UiAuditScreenshotTest {
         // badge label but sits outside any box), sample the padding between the box edge and the icon, and check the
         // badge's own ink against what is really painted there.
         val rootBounds = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        // LazyColumn can retain a precomposed row outside the viewport. Compose
+        // reports Rect.Zero for that unplaced node, which has no pixels to sample.
         val rows = compose.onAllNodesWithTag("language-badge", useUnmergedTree = true).fetchSemanticsNodes()
+            .filter { it.boundsInRoot != androidx.compose.ui.geometry.Rect.Zero }
             .filter { it.boundsInRoot.top >= rootBounds.top && it.boundsInRoot.bottom <= rootBounds.bottom }
-        assertTrue("the Languages list shows badge boxes", rows.size >= 3)
+        assertTrue("the Languages list shows badge boxes", rows.size >= 5)
         rows.forEach { box ->
             val b = box.boundsInRoot
             assertTrue("a Languages badge box is 36 dp wide: $b", kotlin.math.abs(b.width - 36 * density) <= 1f)

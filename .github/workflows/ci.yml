@@ -10,6 +10,10 @@ on:
         description: "Optional Ferride/Lomio CI run IDs (e.g. 123/456) to replay only the debug integration test"
         type: string
         required: false
+      live_catalog:
+        description: "Search Open VSX and validate each featured package during Android tests"
+        type: boolean
+        default: false
       live_servers:
         description: "Run Rust checks and all LSP commands on real host servers (standalone)"
         type: boolean
@@ -142,6 +146,8 @@ jobs:
       # Screenshots and unit tests run on the play flavor; both flavors must build.
       - name: Build Rust core, unit + screenshot tests, debug APKs (play + foss)
         working-directory: android
+        env:
+          FERRIDE_LIVE_CATALOG: ${{ github.event_name == 'workflow_dispatch' && inputs.live_catalog }}
         run: ./gradlew --max-workers=4 testPlayDebugUnitTest -Proborazzi.test.record=true assemblePlayDebug assembleFossDebug
       # Release variant (R8) to measure what users download, signed with the debug
       # key so the emulator job can smoke-test it. Separate Gradle runs:

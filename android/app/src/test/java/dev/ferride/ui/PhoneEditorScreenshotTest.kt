@@ -78,6 +78,41 @@ class PhoneEditorScreenshotTest {
     }
 
     @Test
+    fun reviewStaticExtensionAndUseItsThemeWithoutReplacingUserSnippets() {
+        val dir = java.nio.file.Files.createTempDirectory("extension-test").toFile()
+        try {
+            val state = WorkbenchState(
+                FakeWorkspaceBackend(modelFactory = RustEditorModel::create),
+                CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, extensionRoot = dir,
+            )
+            state.start("src/main.rs")
+            state.commands.execute(CommandIds.VIEW_EXTENSIONS)
+            compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+            compose.onNodeWithText("GitHub Theme").assertIsDisplayed()
+            captureScreenRoboImage("build/outputs/roborazzi/phone_extensions_catalog_dark.png")
+            compose.runOnIdle { state.extensions.importLocal { dev.ferride.extensions.sampleVsix().inputStream() } }
+            compose.onNodeWithText("Skyline").assertIsDisplayed()
+            compose.onNodeWithText("Install").performClick()
+            compose.onNodeWithText("Use").performClick()
+            compose.runOnIdle {
+                assertEquals("Sky Light · test.test-pack", state.colors.name)
+                assertFalse(state.extensions.visible)
+                assertEquals("starter", state.snippetsFor(state.activeTab).single().name)
+                state.extensions.open()
+            }
+            compose.onNodeWithText("Active").assertIsDisplayed()
+            captureScreenRoboImage("build/outputs/roborazzi/phone_extensions_installed_light.png")
+            compose.onNodeWithTag("enabled-test.test-pack").performClick()
+            compose.runOnIdle {
+                assertFalse(state.extensions.installed.single().enabled)
+                assertTrue(state.snippetsFor(state.activeTab).isEmpty())
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun fixPreviewAndOneUndoInTheSameEditor() {
         val state = setup()
         val keyboard = mutableStateOf(false)

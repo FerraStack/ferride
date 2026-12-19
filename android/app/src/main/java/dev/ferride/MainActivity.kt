@@ -170,6 +170,7 @@ class FerrideViewModel(app: Application) : AndroidViewModel(app) {
         io = Dispatchers.IO,
         settingsStore = settingsStore,
         extraThemes = userThemes,
+        extensionRoot = File(app.noBackupFilesDir, "extensions"),
         host = host,
         scmProvider = RustScmProvider,
         credentialStore = KeystoreCredentialStore(app),
@@ -182,6 +183,7 @@ class FerrideViewModel(app: Application) : AndroidViewModel(app) {
         it.scm.projectsDir = projectsDir.absolutePath
         it.snippetLoader = snippets::forLanguage
         it.snippetInstaller = snippets::install
+        it.extensions.restore()
         it.start(openFirst = if (restoredLocal == null) "src/main.rs" else null, showWelcome = true)
     }
 
@@ -256,6 +258,13 @@ class MainActivity : ComponentActivity() {
         if (uri != null) vm.importSnippetsFile(uri)
     }
 
+    private val vsixPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri?.scheme == "content") {
+            val resolver = applicationContext.contentResolver
+            vm.state.extensions.importLocal { resolver.openInputStream(uri) }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -275,6 +284,7 @@ class MainActivity : ComponentActivity() {
         )
         vm.pickFolderRequest = { folderPicker.launch(null) }
         vm.state.pickSnippetsFile = { snippetsPicker.launch(arrayOf("*/*")) }
+        vm.state.extensions.picker = { vsixPicker.launch(arrayOf("*/*")) }
         if (BuildConfig.ALL_FILES_ACCESS) {
             vm.state.commands.register(
                 dev.ferride.workbench.Command(
@@ -299,6 +309,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         vm.pickFolderRequest = null
         vm.state.pickSnippetsFile = null
+        vm.state.extensions.picker = null
         super.onDestroy()
     }
 

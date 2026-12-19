@@ -531,6 +531,12 @@ private fun LanguagesView(state: WorkbenchState) {
         Languages.all.sortedBy { if (it.id == activeLang) 0 else 1 }
     }
     LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Text(
+                "Browse Extensions", color = c.textLinkForeground, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { state.extensions.open() }.padding(14.dp),
+            )
+        }
         items(languages, key = { it.id }) { lang ->
             val spec = state.lsp.serverSpecFor(lang.id)
             val status = state.lsp.statusForLanguage(lang.id)
