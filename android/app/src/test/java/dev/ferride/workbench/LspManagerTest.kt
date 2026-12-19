@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ferride.editor.CodeEditorView
 import dev.ferride.core.FerruxStatus
 import dev.ferride.core.LspCompletion
+import dev.ferride.core.LspQuickFix
 import dev.ferride.core.LspTextEdit
 import dev.ferride.core.WorkspaceKind
 import dev.ferride.editor.EditorModel
@@ -59,6 +60,7 @@ class LspManagerTest {
         var completionError: Throwable? = null
         var nextHover: String? = null
         var nextFormatting: List<LspTextEdit> = emptyList()
+        var nextFixes: List<LspQuickFix> = emptyList()
         var closed = false
         var shutdownCalled = false
         val openedLatch = CountDownLatch(1)
@@ -112,6 +114,11 @@ class LspManagerTest {
         override fun formatting(path: String, tabSize: Int, insertSpaces: Boolean, cancel: LspCancellationToken?): List<LspTextEdit> {
             events += "formatting:$path:$tabSize:$insertSpaces"
             return nextFormatting
+        }
+
+        override fun quickFixes(path: String, version: Int, context: String, cancel: LspCancellationToken): List<LspQuickFix> {
+            events += "fix:$path:$version:$context"
+            return nextFixes
         }
 
         override fun supportsFormatting(): Boolean = formattingSupported
@@ -919,6 +926,84 @@ class LspManagerTest {
         assertNull(state.lsp.completionPopup)
         io.runPending()
         assertNull("the stale answer opens nothing", state.lsp.completionPopup)
+        state.closeLspNow()
+    }
+
+    @Test
+    fun quickFixPreviewsTheFullLineAndUndoReturnsToThePreviousText() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ -> FakeLspSession() }
+        val state = rustStateWithServer(launcher, io)
+        val view = viewFor(state)
+        val tab = state.activeTab!!
+        val model = state.activeModel!!
+        val start = model.text()
+        val diagnostic = Diagnostic(0, 3, 0, 7, 1, "Missing visibility", lspContext = "ctx")
+        launcher.spawns.single().callbacks.onDiagnostics(tab.path, model.version.toInt(), listOf(diagnostic))
+        val problem = state.diagnostics.getValue(tab.path).single()
+        val session = launcher.spawns.single().session
+        session.nextFixes = listOf(
+            LspQuickFix("Public", LspTextEdit(0, 0, 0, 0, "pub ")),
+            LspQuickFix("Outside", LspTextEdit(0, 99, 0, 100, "x")),
+            LspQuickFix("Backwards", LspTextEdit(0, 7, 0, 3, "x")),
+            LspQuickFix("Invisible", LspTextEdit(0, 7, 0, 7, "\u202e")),
+        )
+        var proposals = emptyList<FixPreview>()
+        val dismiss = state.lsp.requestQuickFixes(tab, problem) { proposals = it }
+        io.runPending()
+        assertEquals("fix:${tab.path}:${model.version}:ctx", session.events.last())
+        val preview = proposals.single()
+        assertEquals("fn main() {}", preview.before)
+        assertEquals("pub fn main() {}", preview.after)
+        assertEquals(start, model.text())
+        assertTrue(state.applyFix(preview, problem))
+        dismiss!!.invoke()
+        assertEquals("pub $start", model.text())
+        assertFalse(state.applyFix(preview, problem))
+        view.undo()
+        assertEquals(start, model.text())
+        state.closeLspNow()
+    }
+
+    @Test
+    fun unversionedQuickFixExpiresWhenTheUserEditsBeforeOpeningTheSheet() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ -> FakeLspSession() }
+        val state = rustStateWithServer(launcher, io)
+        val tab = state.activeTab!!
+        val diagnostic = Diagnostic(0, 0, 0, 2, 1, "Example", lspContext = "ctx")
+        launcher.spawns.single().callbacks.onDiagnostics(tab.path, null, listOf(diagnostic))
+        val problem = state.diagnostics.getValue(tab.path).single()
+        assertTrue(problem.isCurrentFor(tab.model!!))
+        typeAtEnd(state, " ")
+        assertFalse(problem.isCurrentFor(tab.model!!))
+        assertNull(state.lsp.requestQuickFixes(tab, problem) { error("stale suggestion") })
+        state.closeLspNow()
+    }
+
+    @Test
+    fun dismissingQuickFixCancelsTheRequestAndStaleDiagnosticsAreIgnored() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ -> FakeLspSession() }
+        val state = rustStateWithServer(launcher, io)
+        val tab = state.activeTab!!
+        val version = state.activeModel!!.version.toInt()
+        val diagnostic = Diagnostic(0, 0, 0, 2, 1, "Example", lspContext = "ctx")
+        launcher.spawns.single().callbacks.onDiagnostics(tab.path, version, listOf(diagnostic))
+        val problem = state.diagnostics.getValue(tab.path).single()
+        var deliveries = 0
+        val dismiss = state.lsp.requestQuickFixes(tab, problem) { deliveries++ }
+        val cancel = launcher.cancellations.last()
+        dismiss!!.invoke()
+        io.runPending()
+        assertTrue(cancel.cancelled)
+        assertEquals(0, deliveries)
+        val old = problem.copy(documentVersion = version - 1)
+        state.diagnostics[tab.path] = listOf(old)
+        assertNull(state.lsp.requestQuickFixes(tab, old) { deliveries++ })
+        val foreign = problem.copy(serverGeneration = -1)
+        state.diagnostics[tab.path] = listOf(foreign)
+        assertNull(state.lsp.requestQuickFixes(tab, foreign) { deliveries++ })
         state.closeLspNow()
     }
 

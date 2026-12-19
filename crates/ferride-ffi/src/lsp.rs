@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use ferride_host::{FerruxHost, HostError, ProcessHost, SpawnSpec};
 use ferride_lsp::lsp_types::{
-    DiagnosticSeverity, MessageType, Position, Range, TextDocumentContentChangeEvent, TextDocumentSyncKind,
+    DiagnosticSeverity, MessageType, NumberOrString, Position, Range, TextDocumentContentChangeEvent,
+    TextDocumentSyncKind, TextEdit,
 };
 use ferride_lsp::{CancelToken, LspClient, LspEvent, file_uri};
 
@@ -20,6 +21,9 @@ pub struct LspDiagnostic {
     pub severity: i32,
     pub message: String,
     pub source: Option<String>,
+    pub code: Option<String>,
+    /// Opaque diagnostic to round-trip to the issuing language server.
+    pub context: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -38,6 +42,24 @@ pub struct LspTextEdit {
     pub end_line: i32,
     pub end_column: i32,
     pub new_text: String,
+}
+
+impl From<TextEdit> for LspTextEdit {
+    fn from(e: TextEdit) -> Self {
+        Self {
+            start_line: e.range.start.line as i32,
+            start_column: e.range.start.character as i32,
+            end_line: e.range.end.line as i32,
+            end_column: e.range.end.character as i32,
+            new_text: e.new_text,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LspQuickFix {
+    pub title: String,
+    pub edit: LspTextEdit,
 }
 
 /// Receives server-initiated events. Called on a background thread: post to
@@ -138,6 +160,11 @@ impl LspSession {
                                 Some(DiagnosticSeverity::INFORMATION) => 3,
                                 _ => 4,
                             },
+                            context: ferride_lsp::diagnostic_context(&d),
+                            code: d.code.map(|code| match code {
+                                NumberOrString::Number(n) => n.to_string(),
+                                NumberOrString::String(s) => s,
+                            }),
                             message: d.message,
                             source: d.source,
                         })
@@ -367,14 +394,28 @@ impl LspSession {
             insert_spaces,
             cancel.as_ref().map(|c| &c.token),
         )?;
-        Ok(edits
+        Ok(edits.into_iter().map(LspTextEdit::from).collect())
+    }
+
+    /// Only proposals that can be shown in full as one reversible change to this document.
+    pub fn quick_fixes(
+        &self,
+        path: String,
+        version: i32,
+        context: String,
+        cancel: Option<Arc<LspCancellation>>,
+    ) -> Result<Vec<LspQuickFix>, FerrideError> {
+        let fixes = self.client.quick_fixes_with(
+            uri(&path)?,
+            version,
+            &context,
+            cancel.as_ref().map(|c| &c.token),
+        )?;
+        Ok(fixes
             .into_iter()
-            .map(|e| LspTextEdit {
-                start_line: e.range.start.line as i32,
-                start_column: e.range.start.character as i32,
-                end_line: e.range.end.line as i32,
-                end_column: e.range.end.character as i32,
-                new_text: e.new_text,
+            .map(|(title, edit)| LspQuickFix {
+                title,
+                edit: edit.into(),
             })
             .collect())
     }

@@ -24,7 +24,9 @@ pub use document::{
 pub use host::{
     BridgeSpawnSpec, EnvEntry, HostBridge, HostBridgeError, SpawnedFds, TerminalSession, register_host_bridge,
 };
-pub use lsp::{LspCancellation, LspCompletion, LspDiagnostic, LspListener, LspSession, LspTextEdit};
+pub use lsp::{
+    LspCancellation, LspCompletion, LspDiagnostic, LspListener, LspQuickFix, LspSession, LspTextEdit,
+};
 pub use markdown::{MdAlign, MdBlock, MdKind, MdSpan, markdown_blocks};
 pub use scm::{
     GitError, ScmBranch, ScmCancel, ScmChange, ScmCommit, ScmCredential, ScmDiffLine, ScmFileDiff, ScmGroup,

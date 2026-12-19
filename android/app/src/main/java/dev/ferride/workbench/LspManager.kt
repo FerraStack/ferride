@@ -11,6 +11,7 @@ import dev.ferride.core.LspCancellation
 import dev.ferride.core.LspCompletion
 import dev.ferride.core.LspDiagnostic
 import dev.ferride.core.LspListener
+import dev.ferride.core.LspQuickFix
 import dev.ferride.core.LspSession
 import dev.ferride.core.LspTextEdit
 import dev.ferride.core.WorkspaceKind
@@ -18,6 +19,7 @@ import dev.ferride.editor.EditorModel
 import dev.ferride.editor.Sel
 import dev.ferride.editor.Snippet
 import java.io.Closeable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +28,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Server-initiated LSP callbacks dispatched from Rust's reader thread. */
 interface LspCallbacks {
@@ -50,6 +53,7 @@ interface LspSessionHandle : Closeable {
     fun completion(path: String, line: Int, column: Int, cancel: LspCancellationToken?): List<LspCompletion>
     fun hover(path: String, line: Int, column: Int, cancel: LspCancellationToken?): String?
     fun formatting(path: String, tabSize: Int, insertSpaces: Boolean, cancel: LspCancellationToken?): List<LspTextEdit>
+    fun quickFixes(path: String, version: Int, context: String, cancel: LspCancellationToken): List<LspQuickFix>
     fun supportsFormatting(): Boolean
     fun completionTriggerCharacters(): List<String>
     fun shutdown()
@@ -77,6 +81,9 @@ object RustLspLauncher : LspLauncher {
                         severity = d.severity,
                         message = d.message,
                         source = d.source,
+                        code = d.code,
+                        lspContext = d.context,
+                        documentVersion = version,
                     )
                 }
                 callbacks.onDiagnostics(path, version, mapped)
@@ -122,6 +129,9 @@ object RustLspLauncher : LspLauncher {
                 insertSpaces: Boolean,
                 cancel: LspCancellationToken?,
             ): List<LspTextEdit> = session.formatting(path, tabSize, insertSpaces, (cancel as? RustCancellationToken)?.token)
+
+            override fun quickFixes(path: String, version: Int, context: String, cancel: LspCancellationToken): List<LspQuickFix> =
+                session.quickFixes(path, version, context, (cancel as RustCancellationToken).token)
 
             override fun supportsFormatting(): Boolean = session.supportsFormatting()
             override fun completionTriggerCharacters(): List<String> = session.completionTriggerCharacters()
@@ -853,6 +863,45 @@ class LspManager(
         hoverPopup = null
     }
 
+    /** Only a running server may answer. Dismissing the sheet cancels queued and in-flight work. */
+    internal fun requestQuickFixes(
+        tab: EditorTab,
+        problem: Diagnostic,
+        deliver: (List<FixPreview>) -> Unit,
+    ): (() -> Unit)? {
+        val context = problem.lspContext ?: return null
+        val model = tab.model?.takeUnless { it.isClosed } ?: return null
+        val version = model.version
+        val path = tab.path
+        val doc = openDocs[path] ?: return null
+        val slot = slots[doc.serverKey] ?: return null
+        fun current(): Boolean = canRun() && state.activeTab === tab && tab.path == path && tab.model === model &&
+            !model.isClosed && model.version == version && problem.isCurrentFor(model) &&
+            openDocs[path] === doc && slots[doc.serverKey] === slot && problem in state.diagnostics[path].orEmpty()
+
+        if (!current() || slot.session == null || problem.serverGeneration != slot.generation) return null
+        val cancel = launcher?.newCancellation() ?: return null
+        val barrier = flushAndBarrier(tab, doc, slot)
+        val job = scope.launch {
+            val fixes = try {
+                val session = withTimeoutOrNull(3000) { barrier.await() }
+                if (session != null && current()) {
+                    withContext(io) { session.quickFixes(path, version.toInt(), context, cancel) }
+                } else emptyList()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                state.log("[LSP ${slot.spec.displayName}] Quick fix unavailable: ${e.message}")
+                emptyList()
+            }
+            deliver(if (current()) fixes.mapNotNull { it.previewIn(tab) } else emptyList())
+        }
+        return {
+            cancel.cancel()
+            job.cancel()
+        }
+    }
+
     fun formatDocument(tab: EditorTab? = state.activeTab) {
         val active = tab ?: return
         val model = active.model?.takeIf { !it.isClosed } ?: return
@@ -1099,7 +1148,19 @@ class LspManager(
             override fun onDiagnostics(path: String, version: Int?, diagnostics: List<Diagnostic>) {
                 scope.launch {
                     if (slots[spec.key] !== slot || slot.generation != gen) return@launch
-                    if (diagnostics.isEmpty()) state.diagnostics.remove(path) else state.diagnostics[path] = diagnostics
+                    if (diagnostics.isEmpty()) {
+                        state.diagnostics.remove(path)
+                    } else {
+                        // An unrelated server can also publish diagnostics for this path.
+                        // Keep the opaque code-action context tied to the issuing session.
+                        // Optional LSP versions still need a local revision guard. An edit after
+                        // publication must not resurrect a suggestion for an old range.
+                        val revision = version ?: state.allTabs.firstOrNull { it.path == path && it.kind == TabKind.File }
+                            ?.model?.takeUnless { it.isClosed }?.version?.toInt()
+                        state.diagnostics[path] = diagnostics.map { d ->
+                            if (d.lspContext == null) d else d.copy(documentVersion = revision, serverGeneration = gen)
+                        }
+                    }
                 }
             }
 

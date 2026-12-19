@@ -204,7 +204,7 @@ fun settingDefs(themeNames: List<String>): List<SettingDef> = listOf(
     ),
     SettingDef(
         Settings.FERRIDE_LSP_ENABLED, SettingGroup.Ferride, "Ferride › LSP", "Enabled",
-        "Enable Language Server Protocol diagnostics, completion, hover, and formatting via Ferrux.",
+        "Get diagnostics, quick fixes, completions, hover information and formatting from language servers via Ferrux.",
         SettingControl.Bool({ it.lspEnabled }, { s, v -> s.copy(lspEnabled = v) }),
     ),
 )

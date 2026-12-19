@@ -523,6 +523,7 @@ fn client_capabilities() -> ClientCapabilities {
                 did_save: Some(true),
                 ..Default::default()
             }),
+            code_action: Some(crate::actions::capabilities()),
             completion: Some(CompletionClientCapabilities::default()),
             hover: Some(HoverClientCapabilities {
                 content_format: Some(vec![MarkupKind::Markdown, MarkupKind::PlainText]),
@@ -531,6 +532,7 @@ fn client_capabilities() -> ClientCapabilities {
             formatting: Some(DocumentFormattingClientCapabilities::default()),
             publish_diagnostics: Some(PublishDiagnosticsClientCapabilities {
                 version_support: Some(true),
+                data_support: Some(true),
                 ..Default::default()
             }),
             ..Default::default()

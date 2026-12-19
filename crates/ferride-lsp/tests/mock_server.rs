@@ -32,6 +32,7 @@ fn spawn_mock(stream: UnixStream) -> thread::JoinHandle<Vec<Value>> {
                             "textDocumentSync": 2,
                             "completionProvider": {"triggerCharacters": ["."]},
                             "hoverProvider": true,
+                            "codeActionProvider": {"codeActionKinds": ["quickfix"]},
                             "documentFormattingProvider": true
                         },
                         "serverInfo": {"name": "mock", "version": "1"}
@@ -57,8 +58,21 @@ fn spawn_mock(stream: UnixStream) -> thread::JoinHandle<Vec<Value>> {
                             "range": {"start": {"line": 0, "character": 3},
                                       "end": {"line": 0, "character": 7}},
                             "severity": 1,
-                            "message": "unknown name"
+                            "message": "unknown name", "code": 2304, "data": {"key": 7}
                         }]}}),
+                    );
+                }
+                Some("textDocument/codeAction") => {
+                    let params = &msg["params"];
+                    let uri = params["textDocument"]["uri"].as_str().unwrap();
+                    let edit = json!({"range": params["range"], "newText": "main"});
+                    send(
+                        &mut writer,
+                        json!({"jsonrpc":"2.0","id":id,"result":[
+                            {"title":"Command only", "command":"ignored"},
+                            {"title":"Alternative","kind":"quickfix", "edit":{"changes":{(uri):[edit]}}},
+                            {"title":"Preferred","kind":"quickfix","isPreferred":true, "edit":{"changes":{(uri):[edit]}}},
+                        ]}),
                     );
                 }
                 Some("textDocument/completion") => {
@@ -134,6 +148,12 @@ fn full_session_against_mock_server() {
             assert_eq!(diagnostics.len(), 1);
             assert_eq!(diagnostics[0].severity, Some(DiagnosticSeverity::ERROR));
             assert_eq!(diagnostics[0].range.start, Position::new(0, 3));
+            let context = ferride_lsp::diagnostic_context(&diagnostics[0]).unwrap();
+            let fixes = client.quick_fixes_with(uri.clone(), 1, &context, None).unwrap();
+            assert_eq!(fixes.len(), 2);
+            assert_eq!(fixes[0].0, "Preferred");
+            assert_eq!(fixes[0].1.range, diagnostics[0].range);
+            assert_eq!(fixes[0].1.new_text, "main");
         }
         other => panic!("expected diagnostics, got {other:?}"),
     }
@@ -186,6 +206,7 @@ fn full_session_against_mock_server() {
             "initialize",
             "initialized",
             "textDocument/didOpen",
+            "textDocument/codeAction",
             "textDocument/didChange",
             "textDocument/completion",
             "textDocument/hover",
@@ -203,6 +224,14 @@ fn full_session_against_mock_server() {
         json!(["utf-16"])
     );
     assert_eq!(init_params["workspaceFolders"][0]["name"], json!("proj"));
+    let action = seen
+        .iter()
+        .find(|m| m["method"] == "textDocument/codeAction")
+        .unwrap();
+    let context = &action["params"]["context"];
+    assert_eq!(context["only"], json!(["quickfix"]));
+    assert_eq!(context["diagnostics"][0]["code"], 2304);
+    assert_eq!(context["diagnostics"][0]["data"]["key"], 7);
     let did_change = seen
         .iter()
         .find(|m| m["method"] == "textDocument/didChange")

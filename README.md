@@ -72,12 +72,16 @@ build tools). The certificate SHA-256 digest of the current release is:
 
 ## Features
 
+- **Phone layout** keeps the filename, Undo and Redo visible while you type. Tap the filename or the files icon for open editors and **Back to Last Edit**. Choose `auto`, `focus`, `tabs` or `classic` in Settings → Phone Layout.
+- **Quick fix** opens from a problem or the lightbulb at the cursor. Review a suggested local spelling correction or a single text edit from the active language server, then tap **Apply fix**. One Undo reverses it. Server commands, multi-file changes and compound edits are excluded.
+- **Source Control** shows a modified text file's diff. Use **Stage change** or **Unstage change** to move one hunk at a time. Save any pending edits to that file first.
+- **Explain** previews the selected code before opening an editable draft in [Lomio](https://github.com/FerraStack/lomio). Confirm the handoff, then send the draft from Lomio when ready.
 - **Editor & syntax highlighting**: `ropey` buffer with coalesced undo/redo, UTF-16/char/byte offset conversions, custom Android editor view with gutter, sticky scroll, indent guides, bracket pair colors, selection handles/toolbar, composing-text IME support, and a touch symbols row. Incremental tree-sitter highlighting across 17 languages (Rust, Python, JavaScript/JSX, TypeScript/TSX, JSON, Markdown, C, C++, Go, Java, Kotlin, HTML, CSS, YAML, TOML, Shell Script, SQL) with automatic language detection.
-- **LSP via Ferrux**: Live language server integration over Ferrux pipes (`ferride-lsp`) supporting diagnostics (inline squiggles + Problems panel), completions, hover cards, document formatting, go-to-definition, document/workspace symbols, server restart, and per-language status in the Languages sidebar.
+- **LSP via Ferrux**: Live language server integration over Ferrux pipes (`ferride-lsp`) supporting diagnostics (inline squiggles + Problems panel), quick fixes, completions, hover cards, document formatting, go-to-definition, document/workspace symbols, server restart, and per-language status in the Languages sidebar.
 - **Integrated Terminal PTY via Ferrux**: Live terminal sessions inside the bottom panel backed by Ferrux PTYs and `dev.ferrux:terminal-view`, plus direct browsing of Ferrux's `$HOME` workspace.
 - **Git / Source Control**: Native Git engine (`ferride-scm` on `gix`) with status, inline diffs, staging/unstaging, commits, branch switching/creation, and clone/pull/push with Android Keystore-backed credentials.
 - **Search & navigation**: Ripgrep-powered workspace text search, fuzzy Quick Open (`Ctrl+P`), Command Palette (`>`, `:`, `@`, `#`), in-editor Find & Replace widget, and symbol outline.
-- **Workspaces, encodings & themes**: App-private projects, SAF folder picker, optional all-files access (`foss`), Ferrux `$HOME`, configurable file encodings (UTF-8, UTF-16, Latin-1, Windows-125x, etc.) and line endings (LF/CRLF), `settings.json`, Dark/Light Modern themes, and VS Code color theme loading.
+- **Workspaces, encodings & themes**: App-private projects, SAF folder picker, optional all-files access (`foss`), Ferrux `$HOME`, configurable file encodings (UTF-8, UTF-16, Latin-1, Windows-125x, etc.) and line endings (LF/CRLF), `settings.json`, automatic Ember and Dawn themes, Dark/Light Modern, and VS Code color theme loading.
 - **Split editor**: two files side by side on wide screens (`Ctrl+\`), usable with TalkBack.
 - **Markdown preview**: in its own tab or to the side, rendered natively (no WebView, no scripts).
 - **Snippets**: VS Code snippet format with tab stops, and import of your own snippet file.

@@ -10,9 +10,11 @@
 //! Positions use UTF-16 code units (LSP's default encoding), which
 //! `ferride-buffer` converts to and from.
 
+mod actions;
 mod client;
 pub mod codec;
 
+pub use actions::diagnostic_context;
 pub use client::{CancelToken, LspClient, LspError, LspEvent};
 pub use lsp_types;
 

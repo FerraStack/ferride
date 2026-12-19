@@ -43,7 +43,7 @@ fun findMatches(
     return re.findAll(text).filter { !it.range.isEmpty() }.take(limit).map { it.range }.toList()
 }
 
-/** A problem reported for a file (LSP diagnostics later; fakes in tests). Columns are UTF-16, 0-based. */
+/** A problem reported for a file. Columns are UTF-16, 0-based. */
 data class Diagnostic(
     val line: Int,
     val startColumn: Int,
@@ -54,4 +54,8 @@ data class Diagnostic(
     val message: String,
     val source: String? = null,
     val code: String? = null,
+    /** The server's original diagnostic is handed only to its code-action request. */
+    val lspContext: String? = null,
+    val documentVersion: Int? = null,
+    internal val serverGeneration: Int? = null,
 )
