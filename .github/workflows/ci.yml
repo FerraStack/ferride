@@ -10,6 +10,10 @@ on:
         description: "Debug CI run IDs. Use FERRIDE/LOMIO for chat or ferrux/FERRIDE/FERRUX for real LSP"
         type: string
         required: false
+      web_runtime:
+        description: "For a Ferrux pair, exercise real web servers using stable or a ferrux-packages candidate RUN_ID@SHA256"
+        type: string
+        required: false
       coding_probe:
         description: "For a Lomio pair, exercise a local code edit with Qwen and install a real Open VSX theme"
         type: boolean
@@ -29,7 +33,7 @@ on:
 
 concurrency:
   # A manual companion test must not cancel the regular checks for the same branch.
-  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.lomio_commit && '-lomio' || '' }}${{ inputs.live_servers && '-lsp' || '' }}${{ inputs.coding_probe && '-coding' || '' }}${{ startsWith(inputs.replay_pair, 'ferrux/') && '-python' || inputs.replay_pair && '-replay' || '' }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.lomio_commit && '-lomio' || '' }}${{ inputs.live_servers && '-lsp' || '' }}${{ inputs.coding_probe && '-coding' || '' }}${{ inputs.web_runtime && '-web' || '' }}${{ startsWith(inputs.replay_pair, 'ferrux/') && '-python' || inputs.replay_pair && '-replay' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -375,7 +379,7 @@ jobs:
   # This optional check uses two debug packages on a clean emulator. Ordinary CI
   # does not need a Lomio checkout or a second native build. Only this job downloads a small GGUF.
   companion-check:
-    name: Emulator · ${{ startsWith(inputs.replay_pair, 'ferrux/') && 'Jedi LSP through Ferrux' || inputs.coding_probe && 'Local coding and Open VSX' || 'Lomio draft, GGUF import and Local Chat' }}
+    name: Emulator · ${{ inputs.web_runtime && 'Web language servers through Ferrux' || startsWith(inputs.replay_pair, 'ferrux/') && 'Jedi LSP through Ferrux' || inputs.coding_probe && 'Local coding and Open VSX' || 'Lomio draft, GGUF import and Local Chat' }}
     needs: android
     if: >-
       !cancelled() && github.event_name == 'workflow_dispatch' &&
@@ -446,6 +450,15 @@ jobs:
           fetch "$companion" "${RUN_IDS#*/}"
           mkdir apk
           cp artifacts/ferride/app-play-debug.apk "artifacts/$companion/app-debug.apk" apk/
+      - name: Select the optional Node runtime on the disposable emulator
+        if: inputs.web_runtime != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEB_RUNTIME: ${{ inputs.web_runtime }}
+          TEST_FERRUX: ${{ startsWith(inputs.replay_pair, 'ferrux/') }}
+        run: |
+          [[ "$TEST_FERRUX" == true && "$GITHUB_REF_NAME" != main ]]
+          bash .github/scripts/web-runtime.sh
       - name: Pair both debug apps on a disposable certificate
         env:
           TEST_FERRUX: ${{ startsWith(inputs.replay_pair, 'ferrux/') }}
@@ -488,7 +501,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           ram-size: 4096M
           disk-size: 8192M
-          script: ${{ startsWith(inputs.replay_pair, 'ferrux/') && 'bash .github/scripts/emulator-ferrux-e2e.sh apk/paired.apk apk/companion.apk share-screenshots --jedi' || 'bash .github/scripts/emulator-screenshots.sh apk/paired.apk share-screenshots --lomio-only apk/companion.apk' }}
+          script: ${{ startsWith(inputs.replay_pair, 'ferrux/') && 'bash .github/scripts/emulator-ferrux-e2e.sh apk/paired.apk apk/companion.apk share-screenshots --servers' || 'bash .github/scripts/emulator-screenshots.sh apk/paired.apk share-screenshots --lomio-only apk/companion.apk' }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:

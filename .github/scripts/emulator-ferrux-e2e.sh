@@ -168,9 +168,9 @@ grep -q "$FERRUX.permission.API: granted=true" <<< "$pkg_dump" \
   || fail "$FERRIDE was not granted $FERRUX.permission.API"
 log "ok: $FERRUX.permission.API granted to $FERRIDE"
 
-if [[ "${4:-}" == --jedi ]]; then
-  # shellcheck source=emulator-jedi.sh
-  source "$(dirname "$0")/emulator-jedi.sh"
+if [[ "${4:-}" == --servers ]]; then
+  # shellcheck source=emulator-servers.sh
+  source "$(dirname "$0")/emulator-servers.sh"
   exit 0
 fi
 
