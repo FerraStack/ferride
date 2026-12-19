@@ -126,7 +126,6 @@ def verify():
     tap(r"^android.widget.EditText$", 120)
     shell("input", "text", "Once%supon%sa%stime")
     tap("^Send locally$")
-    wait("^You$")
     wait("^Send locally$", 240)
     wait("^Lomio$")
     root = dump()
@@ -145,9 +144,15 @@ def verify():
     tap("^Open Local Chat$")
     tap("^Resume linked chat$")
     wait("Local Chat · linked")
-    wait("^Once upon a time$")
+    wait("^Lomio$")
     texts = [n.get("text") for n in dump().iter("node") if n.get("package") == fe]
     assert answer in texts, "The resumed model reply differs"
+    # A long response fills the viewport. Scroll back to the preceding turn
+    # before comparing its full text, just as a reader would.
+    if "Once upon a time" not in texts:
+        shell("input", "swipe", width // 2, int(height * .23), width // 2, int(height * .77), 500)
+    wait("^You$")
+    wait("^Once upon a time$")
     frame("local-resumed")
     print("Ferride: select model, real inference, link to Lomio and resume after process death OK")
 
