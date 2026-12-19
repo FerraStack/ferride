@@ -51,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [native, web, python, tools, jvm]
+        group: [native, web, python, tools, java, kotlin]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -59,10 +59,10 @@ jobs:
       - name: Install pinned Rust toolchain
         run: rustup toolchain install || rustup show
       - uses: actions/setup-java@v6
-        if: matrix.group == 'jvm'
+        if: matrix.group == 'java' || matrix.group == 'kotlin'
         with:
           distribution: temurin
-          java-version: "25"
+          java-version: ${{ matrix.group == 'java' && '25' || '21' }}
       - name: Check real language servers on stdio
         env:
           FERRIDE_LSP_GROUP: ${{ matrix.group }}

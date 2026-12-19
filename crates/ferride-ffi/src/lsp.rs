@@ -88,7 +88,10 @@ impl LspSession {
 
 fn path_of(uri: &ferride_lsp::lsp_types::Uri) -> String {
     let s = uri.as_str();
-    let raw = s.strip_prefix("file://").or_else(|| s.strip_prefix("file:")).unwrap_or(s);
+    let raw = s
+        .strip_prefix("file://")
+        .or_else(|| s.strip_prefix("file:"))
+        .unwrap_or(s);
     percent_decode(raw)
 }
 
@@ -292,7 +295,9 @@ impl LspSession {
         version: i32,
         text: String,
     ) -> Result<(), FerrideError> {
-        Ok(self.client.did_open(self.uri(&path)?, &language_id, version, text)?)
+        Ok(self
+            .client
+            .did_open(self.uri(&path)?, &language_id, version, text)?)
     }
 
     pub fn did_change_full(&self, path: String, version: i32, text: String) -> Result<(), FerrideError> {

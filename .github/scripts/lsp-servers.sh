@@ -22,13 +22,15 @@ case "$FERRIDE_LSP_GROUP" in
     npm install --prefix "$root" --no-fund --no-audit --ignore-scripts \
       basedpyright@1.40.2 pyright@1.1.414
     ;;
-  jvm)
+  kotlin)
     download 'https://github.com/fwcd/kotlin-language-server/releases/download/1.3.13/server.zip' kotlin.zip \
       4fe7d71d087b307c7869036171bd9d8c6a4284cd7c25b89098b0a24eb2d9b6d2
     unzip -q "$root/kotlin.zip" -d "$root/kotlin"
     kotlin="$(find "$root/kotlin" -type f -name kotlin-language-server -print -quit)"
     chmod +x "$kotlin"
     export PATH="$(dirname "$kotlin"):$PATH"
+    ;;
+  java)
     download 'https://download.eclipse.org/jdtls/milestones/1.64.0/jdt-language-server-1.64.0-202612071418.tar.gz' jdt.tar.gz \
       3621cbc4649c676873676bfde8bcf07bf3ed08da19e04bd98ab8aff5debdf6fd
     mkdir -p "$root/jdt"

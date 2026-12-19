@@ -334,7 +334,9 @@ impl LspClient {
 
     /// `shutdown` + `exit`.
     pub fn shutdown(&self) -> Result<(), LspError> {
-        self.request::<req::Shutdown>(())?;
+        // Eclipse JDT LS acknowledges shutdown with {} instead of null.
+        // No payload is needed, but wait for the reply before sending exit.
+        self.request_raw("shutdown", Value::Null)?;
         self.notify::<notif::Exit>(())
     }
 
