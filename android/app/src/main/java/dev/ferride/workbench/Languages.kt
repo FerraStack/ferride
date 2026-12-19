@@ -50,6 +50,7 @@ object Languages {
                 listOf("basedpyright-langserver", "--stdio"),
                 listOf("pyright-langserver", "--stdio"),
                 listOf("pylsp"),
+                listOf("jedi-language-server"),
             ),
         ),
         LanguageInfo("rust", "Rust", "x.rs", "rust-analyzer", listOf(listOf("rust-analyzer"))),

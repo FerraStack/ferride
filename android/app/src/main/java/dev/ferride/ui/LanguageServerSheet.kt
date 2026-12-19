@@ -107,7 +107,7 @@ internal fun LanguageServerSheet(state: WorkbenchState, language: LanguageInfo, 
         SelectionContainer {
             Text(
                 when (id) {
-                    "python" -> "For pylsp, install Python and pip, then the Python language server.\n\npkg install python python-pip\npython -m pip install python-lsp-server"
+                    "python" -> "Jedi uses pure Python wheels. To install in Ferrux:\n\npkg update\npkg install python python-pip\npython -m pip install jedi-language-server\n\nSelect Jedi above to prefer it. Other servers may need Node.js or native build tools."
                     "typescript", "typescriptreact", "javascript" -> "Requires a working Node.js installation with TypeScript and typescript-language-server or @vtsls/language-server."
                     "html", "css", "json" -> "These servers come from vscode-langservers-extracted and require Node.js."
                     "yaml", "shellscript" -> "Requires Node.js and the ${language.server} package."

@@ -21,5 +21,6 @@
   ["web","typescript","vtsls --stdio","main.ts","const answer: number = 42;\n",0,8],
   ["web","typescriptreact","vtsls --stdio","main.tsx","const View = () => <div>Hello</div>;\n",0,8],
   ["python","python","pyright-langserver --stdio","main.py","def hello():\n    print(42)\nhello()\n",2,1],
+  ["python","python","jedi-language-server","main.py","def double(n):\n    return n * 2\n\ndouble(21)\n",3,2],
   ["python","python","pylsp","main.py","def hello():\n    print(42)\nhello()\n",2,1]
 ]

@@ -18,7 +18,7 @@ case "$FERRIDE_LSP_GROUP" in
     ;;
   python)
     python3 -m venv "$root/venv"
-    "$root/venv/bin/python" -m pip install --only-binary=:all: python-lsp-server==1.15.0
+    "$root/venv/bin/python" -m pip install --only-binary=:all: python-lsp-server==1.15.0 jedi-language-server==0.47.0
     npm install --prefix "$root" --no-fund --no-audit --ignore-scripts \
       basedpyright@1.40.2 pyright@1.1.414
     ;;

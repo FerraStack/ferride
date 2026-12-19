@@ -168,6 +168,12 @@ grep -q "$FERRUX.permission.API: granted=true" <<< "$pkg_dump" \
   || fail "$FERRIDE was not granted $FERRUX.permission.API"
 log "ok: $FERRUX.permission.API granted to $FERRIDE"
 
+if [[ "${4:-}" == --jedi ]]; then
+  # shellcheck source=emulator-jedi.sh
+  source "$(dirname "$0")/emulator-jedi.sh"
+  exit 0
+fi
+
 # Seed settings.json with a lightweight /system/bin/sh mock LSP server for Rust
 # so Ferride exercises real LspSession.spawn -> FerruxApiService.spawn -> pipes.
 mock_lsp_sh="$(cat <<'LSP'
