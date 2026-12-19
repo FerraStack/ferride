@@ -60,6 +60,8 @@ internal fun PhoneTabHeader(state: WorkbenchState, onEditors: () -> Unit) {
     val c = LocalWorkbenchColors.current
     BoxWithConstraints(Modifier.fillMaxWidth().background(c.activityBarBackground).testTag("phone-tab-header")) {
         val actionWidth = if (maxWidth >= 336.dp) 48.dp else 40.dp
+        val previewWidth = if (state.activeTab.hasMarkdownPreview()) 38.dp else 0.dp
+        val maxTabWidth = (maxWidth - actionWidth * 2 - previewWidth).coerceIn(96.dp, 240.dp)
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.width(actionWidth).fillMaxHeight().testTag("phone-open-editors")
@@ -68,11 +70,7 @@ internal fun PhoneTabHeader(state: WorkbenchState, onEditors: () -> Unit) {
             ) {
                 CodiconIcon(Codicon.FILES, c.activityBarForeground, size = 20.dp, description = "Open editors in ${state.backend.name}")
             }
-            val previewWidth = if (state.activeTab.hasMarkdownPreview()) 38.dp else 0.dp
-            TabStrip(
-                state, state.activeGroup, Modifier.weight(1f).fillMaxHeight(),
-                maxTabWidth = (maxWidth - actionWidth * 2 - previewWidth).coerceIn(96.dp, 240.dp),
-            )
+            TabStrip(state, state.activeGroup, Modifier.weight(1f).fillMaxHeight(), maxTabWidth)
             BarIcon(Icons.Default.MoreHoriz, "Show All Commands", c.activityBarForeground, size = actionWidth) {
                 state.commands.execute(CommandIds.SHOW_COMMANDS)
             }
