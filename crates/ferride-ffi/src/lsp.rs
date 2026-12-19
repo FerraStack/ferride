@@ -333,8 +333,8 @@ impl LspSession {
         }
     }
 
-    pub fn did_save(&self, path: String) -> Result<(), FerrideError> {
-        Ok(self.client.did_save(uri(&path)?, None)?)
+    pub fn did_save(&self, path: String, text: String) -> Result<(), FerrideError> {
+        Ok(self.client.did_save(uri(&path)?, Some(text))?)
     }
 
     pub fn did_close(&self, path: String) -> Result<(), FerrideError> {

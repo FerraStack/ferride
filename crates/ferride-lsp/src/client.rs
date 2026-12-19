@@ -109,6 +109,7 @@ pub struct LspClient {
     closed: Arc<AtomicBool>,
     timeout: Mutex<Duration>,
     capabilities: Mutex<Option<ServerCapabilities>>,
+    folders: Arc<Mutex<Option<Vec<WorkspaceFolder>>>>,
     closer: Mutex<Option<Closer>>,
 }
 
@@ -143,7 +144,9 @@ impl LspClient {
         let writer: SharedWriter = Arc::new(Mutex::new(Box::new(writer)));
         let pending: Pending = Arc::default();
         let closed = Arc::new(AtomicBool::new(false));
+        let folders = Arc::default();
         let ctx = ReaderCtx {
+            folders: Arc::clone(&folders),
             writer: writer.clone(),
             pending: pending.clone(),
             closed: closed.clone(),
@@ -160,6 +163,7 @@ impl LspClient {
             closed,
             timeout: Mutex::new(Duration::from_secs(30)),
             capabilities: Mutex::new(None),
+            folders,
             closer: Mutex::new(Some(Box::new(closer))),
         }
     }
@@ -293,7 +297,9 @@ impl LspClient {
     pub fn initialize(&self, root: Option<Uri>, client_name: &str) -> Result<InitializeResult, LspError> {
         #[allow(deprecated)] // root_uri is still what many servers read.
         let params = InitializeParams {
-            process_id: Some(std::process::id()),
+            // Ferrux owns and reaps the child. Ferride's PID belongs to another
+            // Android UID and is not a parent the server can monitor.
+            process_id: None,
             root_uri: root.clone(),
             workspace_folders: root.map(|uri| {
                 let name = uri
@@ -312,7 +318,15 @@ impl LspClient {
             }),
             ..Default::default()
         };
+        *lock(&self.folders) = params.workspace_folders.clone();
         let result = self.request::<req::Initialize>(params)?;
+        if let Some(encoding) = &result.capabilities.position_encoding
+            && *encoding != PositionEncodingKind::UTF16
+        {
+            return Err(LspError::Protocol(format!(
+                "server chose unsupported position encoding {encoding:?}"
+            )));
+        }
         *lock(&self.capabilities) = Some(result.capabilities.clone());
         self.notify::<notif::Initialized>(InitializedParams {})?;
         Ok(result)
@@ -364,6 +378,21 @@ impl LspClient {
     }
 
     pub fn did_save(&self, uri: Uri, text: Option<String>) -> Result<(), LspError> {
+        use lsp_types::TextDocumentSyncSaveOptions::{SaveOptions, Supported};
+
+        // Only send the saved snapshot if the negotiated option requires it.
+        let text = match lock(&self.capabilities)
+            .as_ref()
+            .and_then(|c| c.text_document_sync.clone())
+        {
+            Some(TextDocumentSyncCapability::Options(options)) => match options.save {
+                Some(SaveOptions(opt)) if opt.include_text == Some(true) => text,
+                Some(SaveOptions(_) | Supported(true)) => None,
+                Some(Supported(false)) | None => return Ok(()),
+            },
+            Some(TextDocumentSyncCapability::Kind(TextDocumentSyncKind::NONE)) => return Ok(()),
+            _ => None,
+        };
         self.notify::<notif::DidSaveTextDocument>(DidSaveTextDocumentParams {
             text_document: TextDocumentIdentifier { uri },
             text,
@@ -514,6 +543,11 @@ fn hover_to_text(contents: HoverContents) -> String {
 
 fn client_capabilities() -> ClientCapabilities {
     ClientCapabilities {
+        workspace: Some(lsp_types::WorkspaceClientCapabilities {
+            workspace_folders: Some(true),
+            configuration: Some(true),
+            ..Default::default()
+        }),
         general: Some(GeneralClientCapabilities {
             position_encodings: Some(vec![PositionEncodingKind::UTF16]),
             ..Default::default()
@@ -573,6 +607,7 @@ impl Drop for CloseGuard {
 }
 
 struct ReaderCtx {
+    folders: Arc<Mutex<Option<Vec<WorkspaceFolder>>>>,
     writer: SharedWriter,
     pending: Pending,
     closed: Arc<AtomicBool>,
@@ -642,7 +677,7 @@ impl ReaderCtx {
             // Request from the server.
             (Some(method), Some(id)) => {
                 let params = msg.get_mut("params").map(Value::take).unwrap_or(Value::Null);
-                let reply = match server_request_result(&method, &params) {
+                let reply = match server_request_result(&method, &params, &self.folders) {
                     Some(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
                     None => json!({
                         "jsonrpc": "2.0",
@@ -665,7 +700,11 @@ impl ReaderCtx {
 }
 
 /// Default answers for requests servers commonly send to clients.
-fn server_request_result(method: &str, params: &Value) -> Option<Value> {
+fn server_request_result(
+    method: &str,
+    params: &Value,
+    folders: &Mutex<Option<Vec<WorkspaceFolder>>>,
+) -> Option<Value> {
     match method {
         "workspace/configuration" => {
             let n = params.get("items").and_then(Value::as_array).map_or(0, Vec::len);
@@ -674,7 +713,8 @@ fn server_request_result(method: &str, params: &Value) -> Option<Value> {
         "window/workDoneProgress/create" | "client/registerCapability" | "client/unregisterCapability" => {
             Some(Value::Null)
         }
-        "workspace/workspaceFolders" => Some(Value::Null),
+        "workspace/workspaceFolders" => Some(json!(*lock(folders))),
+        "window/showMessageRequest" => Some(Value::Null),
         "workspace/applyEdit" => Some(json!({"applied": false, "failureReason": "not supported yet"})),
         _ => None,
     }

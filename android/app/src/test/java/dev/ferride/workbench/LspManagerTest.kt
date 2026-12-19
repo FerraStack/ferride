@@ -90,7 +90,7 @@ class LspManagerTest {
             return true
         }
 
-        override fun didSave(path: String) {
+        override fun didSave(path: String, text: String) {
             events += "didSave:$path"
             saveLatch.countDown()
         }

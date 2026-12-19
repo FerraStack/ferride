@@ -48,7 +48,7 @@ interface LspSessionHandle : Closeable {
     fun didOpen(path: String, languageId: String, version: Int, text: String)
     fun didChangeFull(path: String, version: Int, text: String)
     fun didChangeDocument(path: String, version: Int, model: EditorModel): Boolean
-    fun didSave(path: String)
+    fun didSave(path: String, text: String)
     fun didClose(path: String)
     fun completion(path: String, line: Int, column: Int, cancel: LspCancellationToken?): List<LspCompletion>
     fun hover(path: String, line: Int, column: Int, cancel: LspCancellationToken?): String?
@@ -114,7 +114,7 @@ object RustLspLauncher : LspLauncher {
                 return session.didChangeDocument(path, version, doc)
             }
 
-            override fun didSave(path: String) = session.didSave(path)
+            override fun didSave(path: String, text: String) = session.didSave(path, text)
             override fun didClose(path: String) = session.didClose(path)
 
             override fun completion(path: String, line: Int, column: Int, cancel: LspCancellationToken?): List<LspCompletion> =
@@ -537,13 +537,13 @@ class LspManager(
         if (next.hasPrefixMatch()) completionPopup = next
     }
 
-    fun onSaved(tab: EditorTab) {
+    fun onSaved(tab: EditorTab, savedText: String) {
         if (!canRun() || !isEligibleTab(tab)) return
         val doc = openDocs[tab.path] ?: return
         val slot = slots[doc.serverKey] ?: return
         flushDidChange(tab, doc, slot)
         enqueue(slot) { session ->
-            runCatching { session.didSave(tab.path) }
+            runCatching { session.didSave(tab.path, savedText) }
         }
     }
 

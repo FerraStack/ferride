@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      live_servers:
+        description: "Also exercise each default LSP command against real servers in isolated host jobs"
+        type: boolean
+        default: false
       lomio_commit:
         description: "Optional full FerraStack/lomio commit SHA to test Explain and Local Chat on Android"
         type: string
@@ -13,7 +17,7 @@ on:
 
 concurrency:
   # A manual companion test must not cancel the regular checks for the same branch.
-  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.lomio_commit && '-lomio' || '' }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.lomio_commit && '-lomio' || '' }}${{ inputs.live_servers && '-lsp' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -38,6 +42,31 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+
+  live-servers:
+    name: LSP · ${{ matrix.group }}
+    if: github.event_name == 'workflow_dispatch' && inputs.live_servers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [native, web, python, tools, jvm]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install || rustup show
+      - uses: actions/setup-java@v6
+        if: matrix.group == 'jvm'
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Check real language servers on stdio
+        env:
+          FERRIDE_LSP_GROUP: ${{ matrix.group }}
+        run: bash .github/scripts/lsp-servers.sh
 
   icon:
     name: Icon verifier (tests + render check)

@@ -29,7 +29,7 @@ fn spawn_mock(stream: UnixStream) -> thread::JoinHandle<Vec<Value>> {
                     &mut writer,
                     json!({"jsonrpc": "2.0", "id": id, "result": {
                         "capabilities": {
-                            "textDocumentSync": 2,
+                            "textDocumentSync": {"openClose": true, "change": 2, "save":{"includeText":true}},
                             "completionProvider": {"triggerCharacters": ["."]},
                             "hoverProvider": true,
                             "codeActionProvider": {"codeActionKinds": ["quickfix"]},
@@ -40,6 +40,10 @@ fn spawn_mock(stream: UnixStream) -> thread::JoinHandle<Vec<Value>> {
                 ),
                 Some("textDocument/didOpen") => {
                     let uri = msg["params"]["textDocument"]["uri"].clone();
+                    send(
+                        &mut writer,
+                        json!({"jsonrpc":"2.0", "id":"ws", "method":"workspace/workspaceFolders"}),
+                    );
                     // A server→client request the client must answer.
                     send(
                         &mut writer,
@@ -162,6 +166,7 @@ fn full_session_against_mock_server() {
         .did_change_full(uri.clone(), 2, "fn main() { x }".into())
         .unwrap();
 
+    client.did_save(uri.clone(), Some("saved version".into())).unwrap();
     let items = client.completion(uri.clone(), Position::new(4, 2)).unwrap();
     let labels: Vec<_> = items.iter().map(|i| i.label.as_str()).collect();
     assert_eq!(labels, ["item4", "println!"]);
@@ -208,6 +213,7 @@ fn full_session_against_mock_server() {
             "textDocument/didOpen",
             "textDocument/codeAction",
             "textDocument/didChange",
+            "textDocument/didSave",
             "textDocument/completion",
             "textDocument/hover",
             "textDocument/formatting",
@@ -224,6 +230,11 @@ fn full_session_against_mock_server() {
         json!(["utf-16"])
     );
     assert_eq!(init_params["workspaceFolders"][0]["name"], json!("proj"));
+    assert_eq!(init_params.get("processId"), Some(&Value::Null));
+    let ws = seen.iter().find(|m| m["id"] == "ws").unwrap();
+    assert_eq!(ws["result"], init_params["workspaceFolders"]);
+    let saved = seen.iter().find(|m| m["method"] == "textDocument/didSave").unwrap();
+    assert_eq!(saved["params"]["text"], "saved version");
     let action = seen
         .iter()
         .find(|m| m["method"] == "textDocument/codeAction")

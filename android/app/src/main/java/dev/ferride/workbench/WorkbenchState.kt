@@ -1564,7 +1564,7 @@ class WorkbenchState(
                     allTabs.filter { it.model === model }.forEach { it.dirty = model.isDirty }
                 }
                 log("Saved ${tab.name}")
-                lsp.onSaved(tab)
+                lsp.onSaved(tab, text)
                 scm.refresh()
                 then()
             }.onFailure { message = "Couldn't save ${tab.name}: ${it.message}" }
