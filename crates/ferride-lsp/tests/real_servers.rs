@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use ferride_lsp::lsp_types::{OneOf, Position, TextDocumentSyncKind};
+use ferride_lsp::lsp_types::{OneOf, Position, Range, TextDocumentContentChangeEvent, TextDocumentSyncKind};
 use ferride_lsp::{LspClient, LspEvent, server_file_uri};
 use serde_json::json;
 
@@ -86,13 +86,24 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
     let caps = client.initialize(Some(workspace), "Ferride")?.capabilities;
     client.did_open(uri.clone(), language, 1, text.clone())?;
     let edited = format!("{text}\n");
-    if client.sync_kind() != TextDocumentSyncKind::NONE {
+    if client.sync_kind() == TextDocumentSyncKind::INCREMENTAL {
+        assert!(text.ends_with('\n'));
+        let end = Position::new(text.lines().count() as u32, 0);
+        let change = TextDocumentContentChangeEvent {
+            range: Some(Range::new(end, end)),
+            range_length: None,
+            text: "\n".into(),
+        };
+        client.did_change(uri.clone(), 2, vec![change])?;
+    } else if client.sync_kind() != TextDocumentSyncKind::NONE {
         client.did_change_full(uri.clone(), 2, edited.clone())?;
     }
     fs::write(&path, &edited)?;
     client.did_save(uri.clone(), Some(edited))?;
 
-    let mut replies = 0;
+    // Servers legitimately return null or [] for individual requests.
+    // At least one request must produce a useful answer for this fixture.
+    let mut useful = false;
     let pos = Position::new(*line, *column);
     if !matches!(
         caps.hover_provider,
@@ -100,28 +111,28 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
     ) {
         let hover = client.hover(uri.clone(), pos)?;
         println!("Hover text: {}", hover.is_some());
-        replies += 1;
+        useful |= hover.is_some_and(|value| !value.trim().is_empty());
     }
     if caps.completion_provider.is_some() {
         let results = client.completion(uri.clone(), pos)?;
         println!("Completion items: {}", results.len());
-        replies += 1;
+        useful |= !results.is_empty();
     }
     if client.supports_formatting() {
         let edits = client.formatting(uri.clone(), 4, true)?;
         println!("Formatting edits: {}", edits.len());
-        replies += 1;
+        useful |= !edits.is_empty();
     }
     if !matches!(caps.document_symbol_provider, None | Some(OneOf::Left(false))) {
         let args = json!({"textDocument":{"uri":uri}});
         let result = client.request_raw("textDocument/documentSymbol", args)?;
         println!("Document symbols: {}", result.as_array().map_or(0, Vec::len));
-        replies += 1;
-    }
-    if replies == 0 {
-        return Err("no supported capability".into());
+        useful |= result.as_array().is_some_and(|items| !items.is_empty());
     }
     client.did_close(uri)?;
     client.shutdown()?;
+    if !useful {
+        return Err("no hover text, suggestions, edits or symbols returned".into());
+    }
     Ok(())
 }
