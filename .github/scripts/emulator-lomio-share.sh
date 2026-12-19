@@ -38,26 +38,30 @@ from pathlib import Path
 
 out = Path(sys.argv[1])
 def nodes(file, package):
-    return [n.attrib for n in ET.parse(out / file).iter("node") if n.get("package") == package]
+    return [n for n in ET.parse(out / file).iter("node") if n.get("package") == package]
 
-previews = [n["text"] for n in nodes("preview.xml", "dev.ferride.debug")
+previews = [n.get("text") for n in nodes("preview.xml", "dev.ferride.debug")
             if n.get("text", "").startswith("Explain this code:")]
 assert len(previews) == 1 and "collections::HashMap;" in previews[0] and "println!" in previews[0], previews
 assert "hello-ferride" not in previews[0] and "main.rs" not in previews[0]
 draft = nodes("draft.xml", "dev.lomio.debug")
-editors = [n for n in draft if n.get("class") == "android.widget.EditText"]
+editors = [n.attrib for n in draft if n.get("class") == "android.widget.EditText"]
 assert len(editors) == 1 and editors[0]["text"].strip() == previews[0].strip(), editors
-assert any(n.get("content-desc") == "Send" and n.get("enabled") == "false" for n in draft), "Send must be disabled"
+# An unmerged Compose semantics tree puts the label on the icon and the
+# enabled state on its clickable parent. A merged tree may use one node.
+send = [n for n in draft if n.get("clickable") == "true"
+        and any(child.get("content-desc") == "Send" for child in n.iter("node"))]
+assert len(send) == 1 and send[0].get("enabled") == "false", "Send must be disabled"
 l, t, r, b = map(int, re.findall(r"\d+", editors[0]["bounds"]))
 assert l < r and t < b
 print((l + r) // 2, (t + b) // 2)
 PY
-  ) || { echo "::error::The pending Lomio draft did not match the Ferride preview"; return 1; }
+  ) || { echo "::error::Lomio draft or Send state was incorrect"; return 1; }
   adb shell input tap "$x" "$y"
   sleep 1
   adb shell input keycombination 113 123 # Ctrl+End
-  adb shell input text "DemoEdit"
-  expect_text "DemoEdit" "the shared draft accepts changes before sending"
+  adb shell input text "%s//%sExplain%sthe%ssort"
+  expect_text "Explain the sort" "the shared draft accepts changes before sending"
   adb exec-out screencap -p > "$out/share_edited.png"
   echo "Lomio: selection preview, cold start, unsent draft and editing OK"
 }
