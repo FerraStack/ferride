@@ -163,6 +163,21 @@ class WorkbenchScreenshotTest {
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
     fun phoneExplorerLight() = shoot("phone_explorer", dark = false) { it.showView(SideView.Explorer) }
 
+    private fun phoneMixedSources(dark: Boolean) {
+        val sources = listOf(
+            "Answer.java", "Main.kt", "api.ts", "client.js", "index.html", "io.go", "module.cpp",
+            "module.h", "read.c", "stats.py", "style.css", "test.sh",
+        ).associate { "src/$it" to "" }
+        val backend = FakeWorkspaceBackend(initialFiles = SampleProject.files + sources)
+        shoot("phone_file_types", dark = dark, backend = backend) { it.showView(SideView.Explorer) }
+    }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun mixedSourcesLight() = phoneMixedSources(dark = false)
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun mixedSourcesDark() = phoneMixedSources(dark = true)
+
     private fun palette(s: WorkbenchState) {
         s.recentCommands += listOf(CommandIds.TOGGLE_TERMINAL, CommandIds.SAVE)
         s.openPalette(PaletteMode.Commands)

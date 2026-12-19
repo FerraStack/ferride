@@ -110,6 +110,15 @@ class UiPolishTest {
     }
 
     @Test
+    fun commonSourceTypesCanBeToldApartWithoutColour() {
+        val types = listOf("rs", "kt", "tsx", "js", "py", "java", "go", "c", "cpp", "h", "md", "txt")
+        assertEquals(types.size, types.map { FileIcons.forName("a.$it").name }.toSet().size)
+        for ((a, b) in listOf("ts" to "MTS", "js" to "jsx", "kt" to "kts", "cc" to "hpp", "md" to "markdown")) {
+            assertEquals(FileIcons.forName("a.$a"), FileIcons.forName("file.b.$b"))
+        }
+    }
+
+    @Test
     fun fontFamilyAndLineHeightSettingsRoundTripAndClamp() {
         val custom = Settings(fontFamily = Settings.FONT_SYSTEM_MONOSPACE, lineHeight = 1.6f)
         val parsed = Settings.parse(custom.toJson())

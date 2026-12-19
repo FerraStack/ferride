@@ -20,14 +20,24 @@ internal object FileIcons {
             ".gitignore", ".gitattributes", ".gitmodules" -> return Git
         }
         return when (name.substringAfterLast('.', "").lowercase()) {
-            "rs", "go", "c", "h", "cpp", "cc", "cxx", "hpp", "hh", "hxx", "java", "kt", "kts",
-            "ts", "mts", "cts", "tsx", "js", "mjs", "cjs", "jsx", "py", "rb", "zig", "swift" -> Code
+            "rs" -> Rust
+            "kt", "kts" -> Kotlin
+            "java" -> Java
+            "ts", "mts", "cts", "tsx" -> TypeScript
+            "js", "mjs", "cjs", "jsx" -> JavaScript
+            "py" -> Python
+            "go" -> Go
+            "c" -> C
+            "h" -> Header
+            "cpp", "cc", "cxx", "hpp", "hh", "hxx" -> Cpp
+            "rb", "zig", "swift" -> Code
             "html", "htm", "xml", "svg", "vue" -> Markup
             "css", "scss", "sass", "less" -> Style
             "json", "jsonc", "yaml", "yml" -> Braces
             "toml", "ini", "conf", "properties", "env", "gradle" -> Config
             "lock" -> Lock
-            "md", "markdown", "txt", "rst" -> Document
+            "md", "markdown" -> Markdown
+            "txt", "rst" -> Document
             "sh", "bash", "zsh", "fish" -> Terminal
             "sql", "db", "sqlite" -> Database
             "png", "jpg", "jpeg", "webp", "gif", "ico", "bmp" -> Image
@@ -58,6 +68,135 @@ internal object FileIcons {
             arcTo(r, r, 0f, true, true, cx + r, cy)
             close()
         }
+
+    // Keep the silhouettes legible at 16 dp even when a custom theme maps two tints to
+    // the same colour. The letters are paths so changing the editor font cannot shift them.
+    private val Rust by lazy {
+        icon("Rust") {
+            stroke(2f) {
+                moveTo(22f, 12f)
+                arcTo(10f, 10f, 0f, true, true, 2f, 12f)
+                arcTo(10f, 10f, 0f, true, true, 22f, 12f)
+                close()
+            }
+            stroke(2.4f) {
+                moveTo(9f, 17f); lineTo(9f, 7f); lineTo(13f, 7f)
+                curveTo(17f, 7f, 17f, 12.5f, 13f, 12.5f)
+                lineTo(9f, 12.5f)
+                moveTo(12.5f, 12.5f); lineTo(16f, 17f)
+            }
+        }
+    }
+
+    private val Kotlin by lazy {
+        icon("Kotlin") {
+            stroke(3f) {
+                moveTo(5f, 4f); lineTo(5f, 20f)
+                moveTo(18.5f, 4f); lineTo(6f, 15f)
+                moveTo(11.5f, 10.5f); lineTo(19f, 20f)
+            }
+        }
+    }
+
+    private fun scriptIcon(typed: Boolean) = icon(if (typed) "TypeScript" else "JavaScript") {
+        stroke(2.5f) {
+            if (typed) {
+                moveTo(2f, 5.5f); lineTo(10f, 5.5f)
+                moveTo(6f, 5.5f); lineTo(6f, 18.5f)
+            } else {
+                moveTo(9f, 5.5f); lineTo(9f, 15f)
+                curveTo(9f, 19.5f, 4f, 20f, 2f, 16.5f)
+            }
+            moveTo(20.5f, 7f)
+            curveTo(17f, 2.8f, 10.5f, 7.4f, 15.5f, 11f)
+            lineTo(19.5f, 13f)
+            curveTo(24.5f, 16.5f, 17.5f, 22f, 13.5f, 16.5f)
+        }
+    }
+
+    private val TypeScript by lazy { scriptIcon(typed = true) }
+    private val JavaScript by lazy { scriptIcon(typed = false) }
+
+    private val Python by lazy {
+        icon("Python") {
+            stroke(2.2f) {
+                moveTo(3f, 14f); lineTo(3f, 11f)
+                quadTo(3f, 8f, 6f, 8f); lineTo(10f, 8f)
+                moveTo(8f, 8f); lineTo(8f, 5.5f)
+                quadTo(8f, 3f, 11f, 3f); lineTo(14f, 3f)
+                quadTo(17f, 3f, 17f, 6f); lineTo(17f, 9f)
+                quadTo(17f, 12f, 14f, 12f); lineTo(10f, 12f)
+                quadTo(7f, 12f, 7f, 15f); lineTo(7f, 18f)
+                quadTo(7f, 21f, 10f, 21f); lineTo(13f, 21f)
+                quadTo(16f, 21f, 16f, 18.5f); lineTo(16f, 16f)
+                moveTo(14f, 16f); lineTo(18f, 16f)
+                quadTo(21f, 16f, 21f, 13f); lineTo(21f, 10f)
+            }
+        }
+    }
+
+    private val Java by lazy {
+        icon("Java") {
+            stroke(2f) {
+                moveTo(12f, 2f); curveTo(13f, 4f, 8f, 5f, 10.5f, 7.5f)
+                moveTo(4f, 10.5f); lineTo(16f, 10.5f)
+                curveTo(16f, 21.5f, 4f, 21.5f, 4f, 10.5f)
+                moveTo(16f, 10.5f); curveTo(23f, 9f, 22f, 16f, 16f, 16f)
+                moveTo(3f, 21f); lineTo(18f, 21f)
+            }
+        }
+    }
+
+    private val Go by lazy {
+        icon("Go") {
+            stroke(2.5f) {
+                moveTo(3f, 8f); lineTo(8f, 8f)
+                moveTo(2f, 12f); lineTo(6f, 12f)
+                moveTo(4f, 16f); lineTo(7f, 16f)
+                moveTo(21.5f, 12f)
+                arcTo(6f, 6f, 0f, true, true, 9.5f, 12f)
+                arcTo(6f, 6f, 0f, true, true, 21.5f, 12f)
+                close()
+            }
+        }
+    }
+
+    private fun cIcon(plus: Boolean) = icon(if (plus) "C++" else "C") {
+        stroke(2.7f) {
+            moveTo(16.5f, 5.5f); curveTo(0.5f, -2f, 0.5f, 26f, 16.5f, 18.5f)
+        }
+        if (plus) {
+            stroke(1.9f) {
+                moveTo(10.5f, 12f); lineTo(15f, 12f)
+                moveTo(12.75f, 9.5f); lineTo(12.75f, 14.5f)
+                moveTo(18f, 12f); lineTo(22.5f, 12f)
+                moveTo(20.25f, 9.5f); lineTo(20.25f, 14.5f)
+            }
+        }
+    }
+
+    private val C by lazy { cIcon(plus = false) }
+    private val Cpp by lazy { cIcon(plus = true) }
+    private val Header by lazy {
+        icon("Header") {
+            stroke(2.7f) {
+                moveTo(5.5f, 4.5f); lineTo(5.5f, 19.5f)
+                moveTo(5.5f, 12f); lineTo(18.5f, 12f)
+                moveTo(18.5f, 4.5f); lineTo(18.5f, 19.5f)
+            }
+        }
+    }
+
+    private val Markdown by lazy {
+        icon("Markdown") {
+            stroke(2.3f) {
+                moveTo(2.5f, 18f); lineTo(2.5f, 6f); lineTo(7f, 12f)
+                lineTo(11.5f, 6f); lineTo(11.5f, 18f)
+                moveTo(18.5f, 6f); lineTo(18.5f, 18f)
+                moveTo(15f, 14f); lineTo(18.5f, 18f); lineTo(22f, 14f)
+            }
+        }
+    }
 
     /** `< / >` code glyph */
     val Code: ImageVector by lazy {
