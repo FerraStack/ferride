@@ -213,6 +213,7 @@ private fun HelpSection(state: WorkbenchState) {
         Triple(Codicon.EDIT, "Local Chat with Lomio", CommandIds.LOCAL_CHAT),
         Triple(Codicon.EXTENSIONS, "Browse Extensions", CommandIds.VIEW_EXTENSIONS),
         Triple(Codicon.SETTINGS_GEAR, "Open Settings", CommandIds.OPEN_SETTINGS),
+        Triple(Codicon.OPEN_PREVIEW, "Credits and Licenses", CommandIds.CREDITS),
     ).forEach { (glyph, label, id) ->
         LinkRow(glyph, label, keybinding = state.commands.get(id)?.keybinding) { state.commands.execute(id) }
     }

@@ -181,6 +181,7 @@ object CommandIds {
     const val FOCUS_SECOND_GROUP = "workbench.action.focusSecondEditorGroup"
     /** VS Code's Help: Welcome. */
     const val WELCOME = "workbench.action.showWelcomePage"
+    const val CREDITS = "ferride.help.credits"
     /** Registered by Source Control (lane 2); the Welcome page shows Clone only when it exists. */
     const val GIT_CLONE = "git.clone"
     const val EXPLORER_NEW_FILE = "explorer.newFile"

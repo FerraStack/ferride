@@ -146,4 +146,7 @@ The Gradle task `cargoNdkBuild` builds `libferride_ffi.so` for `arm64-v8a` and `
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). License: [Apache-2.0](LICENSE).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Apache-2.0 license](LICENSE).
+**Welcome → Credits and Licenses** includes the [attributions](NOTICE), font terms
+and a searchable list of Rust packages with versioned source links. Licenses for
+downloaded themes and snippets are in **Extensions → Installed**.

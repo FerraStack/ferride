@@ -261,6 +261,7 @@ class WorkbenchState(
     internal val extensions = dev.ferride.extensions.ExtensionManager(this, scope, io, extensionRoot)
     val extraThemes: List<WorkbenchColors> get() = personalThemes + extensions.themes
 
+    internal var creditsVisible by mutableStateOf(false)
     val commands = CommandRegistry()
 
     /** Language Server Protocol manager (diagnostics, completion, hover, formatting). */
@@ -1998,6 +1999,7 @@ class WorkbenchState(
         cmd(CommandIds.OPEN_FOLDER, "Open Folder…", "File", enabled = { host != null }) { host?.pickFolder() }
         cmd(CommandIds.EXPLORER_NEW_FILE, "New File…", "File") { startNewFile() }
         cmd(CommandIds.WELCOME, "Welcome", "Help") { openWelcome() }
+        cmd(CommandIds.CREDITS, "Credits and Licenses", "Help") { creditsVisible = true }
         cmd(CommandIds.SPLIT_EDITOR, "Split Editor", "View", KeyChord.ctrl(KeyEvent.KEYCODE_BACKSLASH), { canSplit && activeTab != null }) {
             splitEditor()
         }

@@ -1,0 +1,30 @@
+Ferride
+Copyright 2026 FerraStack contributors
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes third-party material:
+
+Codicons (android/app/src/main/res/font/codicon.ttf,
+          android/app/src/main/java/dev/ferride/ui/CodiconVectors.kt)
+  The icon font of Visual Studio Code, @vscode/codicons 0.0.36, and SVG path data
+  copied from the same release (src/icons/<name>.svg), rendered as Compose vectors.
+  Copyright (c) Microsoft Corporation.
+  Licensed under the Creative Commons Attribution 4.0 International license
+  (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+  Source: https://github.com/microsoft/vscode-codicons
+  The original paths and glyphs are preserved. SVG paths are drawn in Compose.
+
+JetBrains Mono (android/app/src/main/res/font/jetbrains_mono_*.ttf)
+  Copyright 2020 The JetBrains Mono Project Authors.
+  Licensed under the SIL Open Font License, Version 1.1.
+  Source: https://github.com/JetBrains/JetBrainsMono
+  Used unmodified.
+
+Ferrux terminal crates, terminal-view and ferrux-client
+  Copyright 2026 FerraStack contributors. Apache License 2.0.
+  https://github.com/FerraStack/ferrux
+
+Rust component licenses and links to exact crate sources are included
+in Ferride-Rust.txt. UniFFI is used under the Mozilla Public License 2.0.
+The original UniFFI 0.32.2 sources are available at
+https://github.com/mozilla/uniffi-rs/tree/7bc621ee9d0d15371d792612707ba5ed4111f950

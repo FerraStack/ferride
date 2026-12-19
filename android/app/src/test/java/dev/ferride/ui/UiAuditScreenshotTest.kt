@@ -236,6 +236,16 @@ class UiAuditScreenshotTest {
         return state
     }
 
+    @Test
+    fun offlineCreditsCanBeOpenedFromHelp() {
+        show(dark = true) { it.commands.execute(dev.ferride.workbench.CommandIds.CREDITS) }
+        text("Rust components and sources").assertExists()
+        capture("credits_phone", dark = true, wholeScreen = true)
+        text("App, icons and contributors").performClick()
+        compose.waitForIdle()
+        capture("credits_acknowledgments_phone", dark = true, wholeScreen = true)
+    }
+
     private fun capture(name: String, dark: Boolean, wholeScreen: Boolean = false) {
         val path = "build/outputs/roborazzi/${name}_${if (dark) "dark" else "light"}.png"
         if (wholeScreen) captureScreenRoboImage(path) else compose.onRoot().captureRoboImage(path)

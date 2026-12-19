@@ -686,6 +686,19 @@ class UiAuditTest {
     }
 
     @Test
+    fun offlineCreditsIncludeFontAndLibrarySources() {
+        val assets = compose.activity.assets
+        fun asset(name: String) = assets.open("licenses/$name.txt").bufferedReader().use { it.readText() }
+        assertTrue("CC BY 4.0" in asset("Ferride"))
+        assertTrue("JetBrains Mono" in asset("JetBrainsMono-OFL"))
+        val index = rustNotices(asset("Ferride-Rust"))
+        val ffi = index.single { it.name.startsWith("uniffi-") }
+        assertEquals("MPL-2.0", ffi.license)
+        assertTrue(ffi.texts.any { "Mozilla Public License" in it })
+        assertTrue(index.all { it.url.endsWith("/${it.name}.crate") && it.texts.all(String::isNotBlank) })
+    }
+
+    @Test
     fun serverSetupOnlyCopiesReviewedCommands() {
         val command = checkNotNull(serverInstallCommand("python"))
         assertTrue(command.endsWith("jedi-language-server==0.47.0"))
