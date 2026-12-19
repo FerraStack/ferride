@@ -2,6 +2,8 @@ package dev.ferride.ui
 
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
@@ -24,6 +27,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +49,7 @@ import dev.ferride.workbench.LocalAssistant
 import dev.ferride.workbench.WorkbenchState
 import dev.ferride.workbench.applyChatEdit
 import dev.ferride.workbench.captureCode
+import dev.ferride.workbench.replySections
 
 @Composable
 internal fun ToolWindow(dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
@@ -216,56 +222,83 @@ private fun ColumnScope.ChatTimeline(state: WorkbenchState, openLomio: () -> Uni
     val list = rememberLazyListState()
     val hasDraft = chat.pending != null
     val count = chat.turns.size + if (hasDraft) 2 else 0
-    LaunchedEffect(count, chat.partial.length / 100) {
-        if (count > 0 && !list.isScrollInProgress && (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= count - 3) {
-            list.scrollToItem(count - 1)
+    val dragging by list.interactionSource.collectIsDraggedAsState()
+    var follow by remember { mutableStateOf(true) }
+    LaunchedEffect(dragging) {
+        if (dragging) follow = false
+    }
+    LaunchedEffect(hasDraft) {
+        if (hasDraft) follow = true
+    }
+    LaunchedEffect(list) {
+        snapshotFlow { !list.isScrollInProgress && !list.canScrollForward }.collect { atBottom ->
+            if (atBottom) follow = true
         }
     }
-    LazyColumn(
-        state = list, modifier = Modifier.weight(1f).fillMaxWidth().testTag("assistant-history"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        if (count == 0) item {
-            Text(if (chat.model == null) "Local models" else "What are we building?",
-                color = c.editorForeground, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, lineHeight = 27.sp)
-            Spacer(Modifier.height(8.dp))
-            val hint = when {
-                !chat.online -> "Install Lomio, add a model and enable Ferride in Lomio’s settings. No HTTP server needed."
-                chat.model == null -> "Tap Choose a model above to load a downloaded GGUF. Add new models in Lomio."
-                else -> "Your chat stays in memory unless you link it. Only attached text and your conversation go to the model."
-            }
-            Text(hint, color = readableOn(c.descriptionForeground, c.editorBackground), fontSize = 14.sp, lineHeight = 20.sp)
-            if (chat.online && chat.resumable) {
-                TextButton(onClick = chat::resume, enabled = !chat.busy) { Text("Resume linked chat", color = c.textLinkForeground) }
-            }
-            if (chat.model == null) {
-                Row {
-                    TextButton(onClick = openLomio) { Text("Open Lomio", color = c.textLinkForeground) }
-                    TextButton(onClick = reconnect, enabled = !chat.busy) { Text("Reconnect", color = c.textLinkForeground) }
+    LaunchedEffect(count, chat.partial.length / 80, hasDraft, follow) {
+        if (count == 0 || !follow || dragging) return@LaunchedEffect
+        withFrameNanos { }
+        if (list.isScrollInProgress) return@LaunchedEffect
+        if (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index != count - 1) list.scrollToItem(count - 1)
+        val layout = list.layoutInfo
+        val last = layout.visibleItemsInfo.lastOrNull() ?: return@LaunchedEffect
+        val overflow = last.offset + last.size + layout.afterContentPadding - layout.viewportEndOffset
+        if (overflow > 0) list.scrollBy(overflow.toFloat())
+    }
+    Box(Modifier.weight(1f).fillMaxWidth()) {
+        LazyColumn(
+            state = list, modifier = Modifier.fillMaxSize().testTag("assistant-history"),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (count == 0) item {
+                Text(if (chat.model == null) "Local models" else "What are we building?",
+                    color = c.editorForeground, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, lineHeight = 27.sp)
+                Spacer(Modifier.height(8.dp))
+                val hint = when {
+                    !chat.online -> "Install Lomio, add a model and enable Ferride in Lomio’s settings. No HTTP server needed."
+                    chat.model == null -> "Tap Choose a model above to load a downloaded GGUF. Add new models in Lomio."
+                    else -> "Your chat stays in memory unless you link it. Only attached text and your conversation go to the model."
                 }
-            } else {
-                Spacer(Modifier.height(14.dp))
-                val withCode = chat.source?.original?.isNotEmpty() == true
-                val suggestions = if (withCode) listOf(
-                    "Explain" to "Explain this code step by step.",
-                    "Find a bug" to "Look for a bug and suggest a small fix.",
-                    "Refactor" to "Refactor this code for readability. Keep its behavior.",
-                ) else listOf(
-                    "Plan a change" to "Help me plan a small change to ",
-                    "Write a function" to "Write a function that ",
-                )
-                suggestions.forEachIndexed { i, (name, prompt) ->
-                    TextButton(onClick = { chat.draft = prompt; chat.editing = withCode && i == 2 }) {
-                        Text(name, color = c.textLinkForeground)
+                Text(hint, color = readableOn(c.descriptionForeground, c.editorBackground), fontSize = 14.sp, lineHeight = 20.sp)
+                if (chat.online && chat.resumable) {
+                    TextButton(onClick = chat::resume, enabled = !chat.busy) { Text("Resume linked chat", color = c.textLinkForeground) }
+                }
+                if (chat.model == null) {
+                    Row {
+                        TextButton(onClick = openLomio) { Text("Open Lomio", color = c.textLinkForeground) }
+                        TextButton(onClick = reconnect, enabled = !chat.busy) { Text("Reconnect", color = c.textLinkForeground) }
+                    }
+                } else {
+                    Spacer(Modifier.height(14.dp))
+                    val withCode = chat.source?.original?.isNotEmpty() == true
+                    val suggestions = if (withCode) listOf(
+                        "Explain" to "Explain this code step by step.",
+                        "Find a bug" to "Look for a bug and suggest a small fix.",
+                        "Refactor" to "Refactor this code for readability. Keep its behavior.",
+                    ) else listOf(
+                        "Plan a change" to "Help me plan a small change to ",
+                        "Write a function" to "Write a function that ",
+                    )
+                    suggestions.forEachIndexed { i, (name, prompt) ->
+                        TextButton(onClick = { chat.draft = prompt; chat.editing = withCode && i == 2 }) {
+                            Text(name, color = c.textLinkForeground)
+                        }
                     }
                 }
             }
+            itemsIndexed(chat.turns) { i, turn -> ChatTurn(i % 2 == 0, turn, state) }
+            if (hasDraft) {
+                item { ChatTurn(true, chat.pending.orEmpty(), state) }
+                item { ChatTurn(false, chat.partial.ifBlank { "Generating…" }, state) }
+            }
         }
-        itemsIndexed(chat.turns) { i, turn -> ChatTurn(i % 2 == 0, turn, state) }
-        if (hasDraft) {
-            item { ChatTurn(true, chat.pending.orEmpty(), state) }
-            item { ChatTurn(false, chat.partial.ifBlank { "Generating…" }, state) }
+        if (!follow && !dragging && list.canScrollForward) {
+            SmallFloatingActionButton(
+                onClick = { follow = true },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 12.dp),
+                containerColor = c.buttonBackground, contentColor = c.buttonForeground,
+            ) { Icon(Icons.Filled.ArrowDownward, "Latest reply") }
         }
     }
 }
@@ -291,13 +324,12 @@ private fun ChatTurn(user: Boolean, text: String, state: WorkbenchState) {
             if (long) TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Collapse" else "Show full prompt", color = c.textLinkForeground) }
         } else {
             // Render fenced code as selectable, wrapping text. No WebView or external link resolution.
-            val parts = remember(text) { text.split("```", limit = 33) }
-            parts.forEachIndexed { i, value ->
-                if (i % 2 == 1) {
-                    val code = value.substringAfter('\n', value).trimEnd('\n')
-                    ChatCode(code, value.substringBefore('\n', "").take(24).ifBlank { "Code" }) { state.setClipboard(code) }
-                } else if (value.isNotBlank()) {
-                    SelectionContainer { Text(value.trim(), color = c.editorForeground, fontSize = 15.sp, lineHeight = 23.sp) }
+            val parts = remember(text) { replySections(text) }
+            parts.forEach { part ->
+                if (part.language != null) {
+                    ChatCode(part.text, part.language.take(24).ifBlank { "Code" }) { state.setClipboard(part.text) }
+                } else {
+                    SelectionContainer { Text(part.text.trim(), color = c.editorForeground, fontSize = 15.sp, lineHeight = 23.sp) }
                 }
             }
         }
@@ -305,15 +337,24 @@ private fun ChatTurn(user: Boolean, text: String, state: WorkbenchState) {
 }
 
 @Composable
-private fun ChatCode(text: String, label: String, copy: (() -> Unit)? = null) {
+private fun ChatCode(
+    text: String, label: String, language: String = label, change: IntRange? = null,
+    removed: Boolean = false, copy: (() -> Unit)? = null,
+) {
     val c = LocalWorkbenchColors.current
+    val accent = when {
+        change == null -> c.descriptionForeground
+        removed -> c.color("gitDecoration.deletedResourceForeground", Color(0xFFE06958))
+        else -> c.color("gitDecoration.addedResourceForeground", Color(0xFF62BA81))
+    }
     Column(Modifier.fillMaxWidth().background(c.panelBackground, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, color = c.descriptionForeground, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text(label, color = readableOn(accent, c.panelBackground), fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
             if (copy != null) TextButton(onClick = copy) { Text("Copy", color = c.textLinkForeground) }
         }
         SelectionContainer {
-            Text(text, color = c.editorForeground, fontFamily = JetBrainsMonoFontFamily, fontSize = 13.sp, lineHeight = 20.sp)
+            AssistantCode(text, language, change, accent)
         }
     }
 }
@@ -326,6 +367,7 @@ private fun ChatComposer(state: WorkbenchState) {
     var picker by remember { mutableStateOf(false) }
     var inspecting by remember { mutableStateOf(false) }
     val generating = chat.operation == Wire.ASK
+    val keyboard = LocalSoftwareKeyboardController.current
     Column(Modifier.fillMaxWidth().background(c.sideBarBackground).padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             listOf("Ask", "Edit").forEachIndexed { index, label ->
@@ -402,7 +444,13 @@ private fun ChatComposer(state: WorkbenchState) {
             Spacer(Modifier.width(8.dp))
             val enabled = generating || (!chat.busy && chat.draft.isNotBlank())
             FilledIconButton(
-                onClick = { if (generating) chat.stop() else chat.send(state) }, enabled = enabled,
+                onClick = {
+                    if (generating) chat.stop()
+                    else {
+                        chat.send(state)
+                        if (chat.busy) keyboard?.hide()
+                    }
+                }, enabled = enabled,
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = c.buttonBackground, contentColor = c.buttonForeground),
             ) {
                 Icon(if (generating) Icons.Filled.Stop else Icons.AutoMirrored.Filled.Send, if (generating) "Stop response" else "Send locally")
@@ -440,8 +488,12 @@ private fun ColumnScope.ReviewCodeChange(state: WorkbenchState, change: ChatEdit
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(change.target.label, color = c.textLinkForeground, fontSize = 14.sp)
-        if (!change.target.range.isEmpty) ChatCode(change.target.original, "Before")
-        ChatCode(change.replacement, if (change.target.range.isEmpty) "Insert" else "After")
+        val original = change.target.original
+        if (!change.target.range.isEmpty) {
+            ChatCode(original, "Before", change.target.language, changedRange(original, change.replacement), removed = true)
+        }
+        ChatCode(change.replacement, if (change.target.range.isEmpty) "Insert" else "After",
+            change.target.language, changedRange(change.replacement, original))
     }
     Text(
         if (stale) "The editor changed. Ask again with a fresh selection." else "Applies one undoable edit. Save the file when ready.",

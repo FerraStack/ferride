@@ -2358,7 +2358,9 @@ class WorkbenchState(
         val variables = snippetVariables(
             tab.name, tab.path, backend.root, backend.name, selected, lineText, line, snippetClock(),
             currentWord = lineText.substring(wordStart, wordEnd),
-            clipboard = runCatching { getClipboard() }.getOrNull().orEmpty(),
+            clipboard = if (!snippet.fromExtension && "CLIPBOARD" in snippet.body) {
+                runCatching { getClipboard() }.getOrNull().orEmpty()
+            } else "",
             workspaceFolder = backend.root.takeIf { it.startsWith('/') }.orEmpty(),
         )
         // A body past the expansion limits is refused before anything is written: the document stays as it is.

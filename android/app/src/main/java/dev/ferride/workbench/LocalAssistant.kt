@@ -111,7 +111,11 @@ internal class LocalAssistant {
             notice = "Select code or a cursor position before requesting an edit."
             return
         }
-        val prompt = target?.prompt(draft.trim()) ?: draft.trim()
+        val prompt = when {
+            target == null -> draft.trim()
+            editing && target.original.isEmpty() -> "${draft.trim()}\n\nInsert ${target.language} code at the cursor."
+            else -> target.prompt(draft.trim())
+        }
         val input = turns + prompt
         if (!Wire.valid(input, completed = false) || input.sumOf { it.length } > Wire.MAX_TEXT - Wire.MAX_REPLY) {
             notice = "Start a new chat or shorten the message. The current conversation is full."
@@ -188,7 +192,8 @@ internal class LocalAssistant {
                 editing = false
                 if (linked) save()
                 notice = when {
-                    limited -> "The model reached its limit. Partial code cannot be applied."
+                    limited && target != null -> "The model reached its limit. Partial code cannot be applied."
+                    limited -> "The reply reached the model’s length limit."
                     target != null && proposal == null -> "No single complete replacement to review. The file is unchanged."
                     else -> null
                 }

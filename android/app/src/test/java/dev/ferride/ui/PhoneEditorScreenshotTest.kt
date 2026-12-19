@@ -379,8 +379,28 @@ class PhoneEditorScreenshotTest {
     }
 
     @Test
+    fun chatCodeHighlightsTheSameTextTheUserCanCopy() {
+        val code = "fn main() {\n    let label = \"🌱\";\n}\n"
+        val lines = chatSyntax(code, "rs")
+        assertTrue(lines.any { it.spans.isNotEmpty() })
+        for (line in lines) assertTrue(code.startsWith(line.text, line.startOffset))
+        assertTrue(chatSyntax("unchanged", "unrecognized").isEmpty())
+        assertTrue(chatSyntax("x\n".repeat(700), "rust").isEmpty())
+        assertEquals(3..6, changedRange("fn main() {}", "fn a() {}"))
+        assertEquals("🌱", "x🌱y".substring(changedRange("x🌱y", "x🌲y")))
+        assertTrue(changedRange("ax", "abx").isEmpty())
+    }
+
+    @Test
     fun assistantRejectsAmbiguousAnswersAndExpiredEditorSnapshots() {
         assertNull(codeProposal("no code block", ""))
+        val doc = "/// ```rust\n/// let value = 1;\n/// ```\nfn example() {}"
+        assertEquals(doc, codeProposal("Here is an example.\n```rust\n$doc\n```\nReview it.", ""))
+        assertNull(codeProposal("```rust\n$doc", ""))
+        assertNull(codeProposal("```rust\n$doc\n```\n```sh\nunfinished", ""))
+        val sections = dev.ferride.workbench.replySections("Use inline ``` here.\n```rust\n$doc\n```")
+        assertEquals(listOf(null, "rust"), sections.map { it.language })
+        assertEquals(doc, sections.last().text)
         assertNull(codeProposal("```\na\n```\n```\nb\n```", ""))
         assertNull(codeProposal("```\nbad\u202etext\n```", ""))
         assertNull(codeProposal("```diff\n+ x\n```", ""))

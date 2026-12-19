@@ -171,14 +171,49 @@ internal object Vsix {
         val themeRows = contributes.optJSONArray("themes") ?: JSONArray()
         require(themeRows.length() <= 24) { "At most 24 themes per extension" }
         var themeBytes = 0
-        for (index in 0 until themeRows.length()) {
-            val row = themeRows.getJSONObject(index)
-            val source = row.getString("path").removePrefix("./")
+
+        // Resolve JSON theme inheritance only in the in-memory archive. Never open a URL,
+        // a filesystem file or an external TextMate bundle from an extension.
+        fun themeFile(source: String, chain: Set<String>): JSONObject {
+            require(source !in chain && chain.size < 8) { "Circular or deeply nested theme includes" }
             val text = file(source)
             themeBytes += text.length
             require(themeBytes <= 2 * 1024 * 1024) { "Theme data is too large" }
-            val json = checkedJson(text)
-            require(!json.has("include") && json.opt("tokenColors") !is String) { "External theme includes are unsupported" }
+            val child = checkedJson(text)
+            require(child.opt("tokenColors") !is String) { "This theme requires an external TextMate file" }
+            if (!child.has("include")) return child
+            val include = child.remove("include") as? String ?: error("Invalid theme include")
+            require(include.length in 1..512 && (include.endsWith(".json", true) || include.endsWith(".jsonc", true))) {
+                "Expected an included JSON theme"
+            }
+            val dir = source.split('/').dropLast(1).toMutableList()
+            for (part in include.split('/')) {
+                when (part) {
+                    "." -> Unit
+                    ".." -> {
+                        require(dir.isNotEmpty()) { "Theme include escapes the extension" }
+                        dir.removeAt(dir.lastIndex)
+                    }
+                    else -> dir.add(path(part))
+                }
+            }
+            val parent = themeFile(path(dir.joinToString("/")), chain + source)
+            val colors = parent.optJSONObject("colors") ?: JSONObject()
+            child.optJSONObject("colors")?.let { own ->
+                for (key in own.keys()) colors.put(key, own.get(key))
+            }
+            val rules = parent.optJSONArray("tokenColors") ?: JSONArray()
+            child.optJSONArray("tokenColors")?.let { own ->
+                for (i in 0 until own.length()) rules.put(own.get(i))
+            }
+            if (!child.has("type") && parent.has("type")) child.put("type", parent.get("type"))
+            return child.put("colors", colors).put("tokenColors", rules)
+        }
+
+        for (index in 0 until themeRows.length()) {
+            val row = themeRows.getJSONObject(index)
+            val source = row.getString("path").removePrefix("./")
+            val json = themeFile(source, emptySet())
             require((json.optJSONObject("colors")?.length() ?: 0) > 0 || (json.optJSONArray("tokenColors")?.length() ?: 0) > 0) {
                 "This file has no theme colors"
             }
@@ -209,7 +244,7 @@ internal object Vsix {
         for ((source, languages) in languagesByPath) {
             val text = file(source).removePrefix("\uFEFF")
             val meta = checkedJson(text)
-            val items = Snippets.parse(text)
+            val items = Snippets.parse(text).map { it.copy(fromExtension = true) }
             count += items.size
             require(count <= 2048) { "At most 2048 snippets per extension" }
             for (snippet in items) {

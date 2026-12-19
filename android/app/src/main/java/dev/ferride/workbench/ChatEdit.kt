@@ -45,18 +45,48 @@ internal fun WorkbenchState.captureCode(file: Boolean = false): ChatTarget? {
     )
 }
 
+internal data class ReplySection(val text: String, val language: String? = null, val complete: Boolean = true)
+
+/** A fence must occupy its own line. A Rust doc example or a string literal can contain backticks. */
+internal fun replySections(raw: String): List<ReplySection> {
+    val sections = mutableListOf<ReplySection>()
+    val body = StringBuilder()
+    var language: String? = null
+    val marker = "```"
+    fun finish(closed: Boolean) {
+        val text = body.toString().removeSuffix("\n")
+        if (language != null || text.isNotBlank()) sections += ReplySection(text, language, closed)
+        body.setLength(0)
+    }
+    for (line in raw.replace("\r\n", "\n").split('\n')) {
+        val trimmed = line.trim()
+        when {
+            language != null && trimmed == marker -> {
+                finish(true)
+                language = null
+            }
+            language == null && trimmed.startsWith(marker) && sections.size < 64 -> {
+                val tag = trimmed.removePrefix(marker).trim()
+                if (tag.length <= 36 && tag.all { it.isLetterOrDigit() || it in ".-+#_" }) {
+                    finish(true)
+                    language = tag
+                } else body.appendLine(line)
+            }
+            else -> body.appendLine(line)
+        }
+    }
+    finish(language == null)
+    return sections
+}
+
 /** Only a single complete fenced block can enter the review. Never interpret shell commands or patches. */
 internal fun codeProposal(raw: String, original: String): String? {
-    val text = raw.trim().replace("\r\n", "\n")
-    val lines = text.lines()
-    val marker = "```"
-    if (lines.size < 3 || !lines.first().startsWith(marker) || lines.last() != marker) return null
-    val tag = lines.first().removePrefix(marker).trim()
-    if (tag.length > 36 || tag.any { !it.isLetterOrDigit() && it !in ".-+#_" } ||
-        tag.lowercase() in setOf("diff", "patch")) return null
-    val body = lines.subList(1, lines.lastIndex)
-    if (body.any { it.trimStart().startsWith(marker) }) return null
-    val result = body.joinToString("\n") + if (original.endsWith('\n')) "\n" else ""
+    val reply = replySections(raw)
+    val block = reply.singleOrNull { it.language != null } ?: return null
+    if (!block.complete || block.language.orEmpty().lowercase() in setOf("diff", "patch")) return null
+    if (block.text.lineSequence().any { it.trimStart().startsWith("```") }) return null
+    if (reply.any { it.language == null && "```" in it.text }) return null
+    val result = block.text + if (original.endsWith('\n')) "\n" else ""
     if (result.isBlank() || result.length > 16_384 || result == original.replace("\r\n", "\n")) return null
     if (result.any { (it.isISOControl() && it != '\n' && it != '\t') || it in '\u202a'..'\u202e' ||
             it in '\u2066'..'\u2069' || it == '\u200e' || it == '\u200f' }) return null

@@ -2,6 +2,7 @@ package dev.ferride.extensions
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ferride.editor.RustEditorModel
+import dev.ferride.theme.VsCodeTheme
 import dev.ferride.workbench.FakeWorkspaceBackend
 import dev.ferride.workbench.WorkbenchState
 import java.io.ByteArrayOutputStream
@@ -115,6 +116,43 @@ class ExtensionTest {
         assertEquals(listOf(own), state.snippetsFor(state.activeTab))
         manager.remove(manager.installed.single())
         assertTrue(manager.installed.isEmpty())
+    }
+
+    @Test
+    fun extensionSnippetsDoNotReadTheClipboard() {
+        val state = WorkbenchState(
+            FakeWorkspaceBackend(modelFactory = RustEditorModel::create),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, extensionRoot = tmp.root,
+        )
+        state.start("src/main.rs")
+        val json = """{"clip":{"scope":"rust","prefix":"clip","body":"[${'$'}{CLIPBOARD:empty}]"}}"""
+        val candidate = Vsix.read(sampleVsix("extension/snippets/extra.code-snippets" to json))
+        val snippet = candidate.pack.snippets.getValue("rust").single()
+        var reads = 0
+        state.getClipboard = { reads++; "private" }
+        state.insertSnippet(snippet)
+        assertEquals(0, reads)
+        assertTrue(state.activeModel!!.text().contains("[empty]"))
+        state.insertSnippet(snippet.copy(fromExtension = false))
+        assertEquals(1, reads)
+        assertTrue(state.activeModel!!.text().contains("[private]"))
+    }
+
+    @Test
+    fun themeInheritanceStaysInsideThePackAndSurvivesRestart() {
+        val child = "extension/more/sky.json"
+        val file = """{"include":"../themes/blue.json","colors":{"editor.foreground":"#111111"}}"""
+        val candidate = Vsix.read(sampleVsix(child to file, source = "./more/sky.json"))
+        val store = ExtensionStore(tmp.root)
+        store.install(candidate)
+        val theme = store.installed { error(it) }.single().themes.single()
+        assertEquals(VsCodeTheme.parseColor("#dfefff"), theme.editorBackground)
+        assertEquals(VsCodeTheme.parseColor("#111111"), theme.editorForeground)
+        for (invalid in listOf("sky.json", "../../themes/blue.json", "https://example.org/blue.json",
+            "/themes/blue.json", "file:theme.json", "../ignored.js", "./missing.json")) {
+            val bytes = sampleVsix(child to file.replace("../themes/blue.json", invalid), source = "more/sky.json")
+            assertTrue(invalid, runCatching { Vsix.read(bytes) }.isFailure)
+        }
     }
 
     @Test

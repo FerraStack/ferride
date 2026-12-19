@@ -264,7 +264,7 @@ private fun PackDetail(manager: ExtensionManager, pack: Pack, preview: Boolean, 
             }
         }
         if (pack.snippets.isNotEmpty()) {
-            Text("${pack.snippetCount} snippets", color = c.sideBarForeground, fontWeight = FontWeight.SemiBold)
+            Text(if (pack.snippetCount == 1) "1 snippet" else "${pack.snippetCount} snippets", color = c.sideBarForeground, fontWeight = FontWeight.SemiBold)
             Text(pack.snippets.keys.joinToString(), color = c.descriptionForeground, fontSize = 13.sp)
             pack.snippets.values.first().take(3).forEach { snippet ->
                 Text(snippet.prefixes.joinToString("  ") + "  ·  " + snippet.name,
