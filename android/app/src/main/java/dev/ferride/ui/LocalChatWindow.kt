@@ -116,17 +116,26 @@ internal fun LocalChatWindow(state: WorkbenchState) {
     }
     if (newChat || linking) {
         val share = linking
+        val copy = share && chat.linked
         fun dismiss() { newChat = false; linking = false }
         AlertDialog(
             onDismissRequest = ::dismiss,
-            title = { Text(if (share) "Link this chat to Lomio?" else "Start a new chat?") },
+            title = { Text(when {
+                copy -> "Save a separate copy in Lomio?"
+                share -> "Link this chat to Lomio?"
+                else -> "Start a new chat?"
+            }) },
             text = {
-                Text(if (share) "Save these messages, including any attached code, and future replies in Lomio. Only the latest linked chat can be resumed here."
-                    else "This clears the current conversation and unsent draft in Ferride. A copy linked to Lomio stays there.")
+                Text(when {
+                    copy -> "Save the editor’s messages and attached code as a new linked chat. The previous version stays in Lomio."
+                    share -> "Save these messages, including attached code, and future replies in Lomio. New messages refresh when you return. Only the latest linked chat can be resumed here."
+                    chat.needsSave -> "This will clear unsaved messages in Ferride. To keep them, cancel and choose Save as a copy."
+                    else -> "This clears the current conversation and unsent draft in Ferride. A copy linked to Lomio stays there."
+                })
             },
             confirmButton = {
-                TextButton(onClick = { if (share) chat.save() else chat.clear(); dismiss() }) {
-                    Text(if (share) "Link chat" else "New chat")
+                TextButton(onClick = { if (share) chat.save(asCopy = copy) else chat.clear(); dismiss() }) {
+                    Text(when { copy -> "Save copy"; share -> "Link chat"; else -> "New chat" })
                 }
             },
             dismissButton = { TextButton(onClick = ::dismiss) { Text("Cancel") } },
@@ -199,7 +208,13 @@ private fun ChatHeader(
                 if (chat.online && chat.turns.isNotEmpty() && !chat.linked) {
                     DropdownMenuItem(text = { Text("Link to Lomio…") }, enabled = !chat.busy, onClick = { menu = false; link() })
                 }
-                if (chat.needsSave) {
+                if (chat.linked) {
+                    if (chat.online) DropdownMenuItem(text = { Text("Save as a copy") }, enabled = !chat.busy,
+                        onClick = { menu = false; link() })
+                    DropdownMenuItem(text = { Text("Stop saving to Lomio") }, enabled = !chat.busy,
+                        onClick = { menu = false; chat.stopSaving() })
+                }
+                if (chat.online && chat.needsSave) {
                     DropdownMenuItem(text = { Text("Retry saving") }, enabled = !chat.busy, onClick = { menu = false; chat.save() })
                 }
                 if (chat.online && (chat.linked || chat.resumable && chat.turns.isEmpty())) {

@@ -47,6 +47,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -697,8 +698,8 @@ class UiAuditTest {
         var copied: String? = null
         state.setClipboard = { copied = it }
         compose.setContent { LanguageServerSheet(state, language) {} }
-        compose.onNodeWithTag("copy-server-setup").performClick()
-        assertEquals(command, copied)
+        compose.onNodeWithTag("copy-server-setup").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(command, copied) }
         assertTrue(state.settings.lspServers.isEmpty())
         assertFalse(state.panelVisible)
         assertNull(state.terminalSession)

@@ -36,10 +36,11 @@ text again. Always review generated code before running it.
 An unlinked chat lives in memory for the current workspace. A process restart or
 workspace switch can clear it. To keep a conversation, use **Chat options → Link to
 Lomio…** and confirm. This saves the messages, including attached source text, in
-Lomio and adds future completed turns to that conversation. Use **Refresh linked
-chat** to bring back a continuation from Lomio, or **Resume linked chat** after a
-restart. Conflicting edits require a decision, so a local branch cannot overwrite
-another one silently.
+Lomio and adds future completed turns to that conversation. When you return to
+the editor, a fully saved linked chat checks for new messages. You can also use
+**Refresh linked chat** or **Resume linked chat** after a restart. If both sides
+changed, choose **Save as a copy** to keep both versions. **Stop saving to Lomio**
+keeps subsequent turns in the editor. Previous messages stay in Lomio.
 
 Only the latest linked chat can be resumed. The bridge accepts up to 48 text
 messages and 64,000 UTF-16 units in total, reserving space for a reply. It excludes

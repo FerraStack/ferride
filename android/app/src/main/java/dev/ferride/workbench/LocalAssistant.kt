@@ -143,13 +143,21 @@ internal class LocalAssistant {
         notice = "Stopped. Your question is still in the composer."
     }
 
-    fun save() {
+    fun stopSaving() {
+        if (busy) return
+        link = null
+        saved = 0
+        notice = "Future messages stay in Ferride. Previously saved messages stay in Lomio."
+    }
+
+    fun save(asCopy: Boolean = false) {
         if (!online || !Wire.valid(turns, completed = true)) return
+        // Keep the old association until the user-requested copy has been acknowledged.
         request(Wire.SAVE) {
             putStringArrayList("turns", ArrayList(turns))
-            putString("link", link)
+            putString("link", link.takeUnless { asCopy })
             putString("model", sentModel)
-            putInt("expected", saved)
+            putInt("expected", if (asCopy) 0 else saved)
         }
     }
 
@@ -173,6 +181,13 @@ internal class LocalAssistant {
                 model = models.find { it.id == data.getString("model") }
                 resumable = data.getBoolean("shared")
                 online = true
+                // Only an explicitly linked, fully saved chat can refresh on return.
+                if (op == Wire.STATUS && linked) {
+                    when {
+                        !resumable -> failure("missing")
+                        !needsSave -> resume()
+                    }
+                }
             }
             kind == Wire.RESULT && op == Wire.ASK -> {
                 val answer = data.getString("text").orEmpty()
@@ -199,7 +214,7 @@ internal class LocalAssistant {
                 }
             }
             kind == Wire.SAVED && op == Wire.SAVE -> {
-                link = data.getString("link")
+                link = data.getString("link")?.takeIf { it.isNotBlank() } ?: return failure("missing")
                 saved = turns.size
                 resumable = true
             }
@@ -208,10 +223,12 @@ internal class LocalAssistant {
                 if (!Wire.valid(history, completed = true)) return failure("history")
                 // Import only an extension of what we already have. Never erase a local branch.
                 if (history.take(turns.size) != turns) return failure("conflict")
-                link = data.getString("link")
+                val id = data.getString("link")?.takeIf { it.isNotBlank() } ?: return failure("missing")
+                if (linked && link != id) return failure("missing")
+                if (history != turns) proposal = null
+                link = id
                 turns = history
                 saved = history.size
-                proposal = null
             }
             else -> failure(data.getString("reason"))
         }
@@ -221,6 +238,11 @@ internal class LocalAssistant {
         pending = null
         partial = ""
         sentTarget = null
+        if (reason in listOf("disabled", "missing")) {
+            link = null
+            saved = 0
+            resumable = false
+        }
         if (reason in listOf("disabled", "version")) {
             online = false
             models = emptyList()
@@ -234,7 +256,7 @@ internal class LocalAssistant {
             "model", "changed" -> "The active model changed. Refresh the list and choose a model."
             "confirm" -> "Open Lomio to review the memory warning, then refresh."
             "busy" -> "Lomio is busy. Wait for the current reply to finish."
-            "conflict" -> "This chat changed in Lomio. Both versions are intact. Start a new chat to resume the one in Lomio."
+            "conflict" -> "This chat changed in Lomio. To keep both versions, use Chat options → Save as a copy."
             "missing" -> "That chat was deleted or unlinked. The editor copy is still here."
             "text_only" -> "Only complete text conversations can be resumed here. Continue this chat in Lomio."
             "history" -> "This chat is too long or incomplete. Start a new chat."

@@ -206,6 +206,13 @@ def verify_continuation():
     raise RuntimeError("The new turn from Lomio did not appear")
 
 
+def add_model():
+    # Older Lomio debug builds exposed an unlabeled floating action button.
+    button = match(dump(), "^Add model$")
+    coords = point(button) if button is not None else (int(width * .79), int(height * .93))
+    shell("input", "tap", *coords)
+
+
 def verify_pal_lookup():
     # Synthetic Pal with the upstream export fields. No private app paths
     # or messages, and no second model download.
@@ -225,7 +232,7 @@ def verify_pal_lookup():
     tap("^Open menu$")
     tap("^Models$")
     wait("^On this device$")
-    tap("^Add model$")
+    add_model()
     tap("^From PocketPal AI$")
     tap("^Choose Pal JSON$")
     tap(r"^test-pal\.json$")
@@ -273,9 +280,7 @@ def verify():
     tap("^Open menu$")
     tap("^Models$")
     wait("^On this device$")
-    button = match(dump(), "^Add model$")
-    coords = point(button) if button is not None else (int(width * .79), int(height * .93))
-    shell("input", "tap", *coords)
+    add_model()
     tap("^From PocketPal AI$")
     tap("^Choose a GGUF file$")
     try:
