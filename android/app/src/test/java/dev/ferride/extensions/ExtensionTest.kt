@@ -119,6 +119,37 @@ class ExtensionTest {
     }
 
     @Test
+    fun onlyInstalledEnabledMatchingTemplatesCanBeInsertedFromTheirPreview() {
+        val state = WorkbenchState(
+            FakeWorkspaceBackend(modelFactory = RustEditorModel::create),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, extensionRoot = tmp.root,
+        )
+        state.start("src/main.rs")
+        val editor = checkNotNull(state.activeModel)
+        val original = editor.text()
+        val manager = state.extensions
+        manager.importLocal { sampleVsix().inputStream() }
+        val pack = checkNotNull(manager.preview).pack
+        val snippet = pack.snippets.getValue("rust").single()
+        manager.insert(pack, snippet)
+        assertEquals(original, editor.text())
+        manager.install()
+        assertEquals("main.rs", manager.insertionFile(pack, snippet))
+        assertNull(manager.insertionFile(pack, snippet.copy(fromExtension = false)))
+        assertNull(manager.insertionFile(pack, snippet.copy(body = "different")))
+        editor.selection = dev.ferride.editor.Sel(0, 2)
+        manager.insert(pack, snippet)
+        assertEquals(original, editor.text())
+        editor.selection = dev.ferride.editor.Sel(0, 0)
+        manager.insert(pack, snippet)
+        assertEquals("fn main() {}\n" + original, editor.text())
+        assertFalse(manager.visible)
+        manager.enable(pack)
+        assertNull(manager.insertionFile(pack, snippet))
+        assertNull(manager.insertionFile(manager.installed.single(), snippet))
+    }
+
+    @Test
     fun extensionSnippetsDoNotReadTheClipboard() {
         val state = WorkbenchState(
             FakeWorkspaceBackend(modelFactory = RustEditorModel::create),

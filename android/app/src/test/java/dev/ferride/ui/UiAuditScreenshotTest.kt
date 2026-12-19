@@ -236,7 +236,17 @@ class UiAuditScreenshotTest {
         return state
     }
 
-    @Test
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun extensionTemplatesOpenInAnInertPreview() {
+        val pack = dev.ferride.extensions.Vsix.read(dev.ferride.extensions.sampleVsix()).pack
+        val state = WorkbenchState(FakeWorkspaceBackend(), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+        compose.setContent { SnippetBrowser(pack, state.extensions, true) {} }
+        compose.onNodeWithText("starter", useUnmergedTree = false).performClick()
+        text("Snippet template").assertExists()
+        capture("extension_template_phone", dark = true, wholeScreen = true)
+    }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
     fun offlineCreditsCanBeOpenedFromHelp() {
         show(dark = true) { it.commands.execute(dev.ferride.workbench.CommandIds.CREDITS) }
         text("Rust components and sources").assertExists()

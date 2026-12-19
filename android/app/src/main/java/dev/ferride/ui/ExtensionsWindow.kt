@@ -221,6 +221,7 @@ private fun CatalogListing(item: Listing, manager: ExtensionManager) {
 private fun PackDetail(manager: ExtensionManager, pack: Pack, preview: Boolean, active: String) {
     val c = LocalWorkbenchColors.current
     var license by remember(pack.id) { mutableStateOf(false) }
+    var browse by remember(pack.id) { mutableStateOf(false) }
     var remove by remember(pack.id) { mutableStateOf(false) }
     val ready = manager.busy == null
     val previous = if (preview) manager.installed.find { it.id == pack.id } else null
@@ -270,6 +271,9 @@ private fun PackDetail(manager: ExtensionManager, pack: Pack, preview: Boolean, 
                 Text(snippet.prefixes.joinToString("  ") + "  ·  " + snippet.name,
                     color = c.textLinkForeground, fontFamily = FontFamily.Monospace, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
+            TextButton(onClick = { browse = true }) {
+                Text("Browse snippets", color = readableOn(c.textLinkForeground, c.sideBarBackground))
+            }
             Text("Type a prefix in the editor or run Insert Snippet.", color = readableOn(c.descriptionForeground, c.sideBarBackground), fontSize = 13.sp)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -285,6 +289,7 @@ private fun PackDetail(manager: ExtensionManager, pack: Pack, preview: Boolean, 
         confirmButton = { TextButton(onClick = { remove = false; manager.remove(pack) }) { Text("Uninstall") } },
         dismissButton = { TextButton(onClick = { remove = false }) { Text("Cancel") } },
     )
+    if (browse) SnippetBrowser(pack, manager, preview) { browse = false }
     if (license) ToolWindow({ license = false }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             BarIcon(Icons.Default.Close, "Close license", c.editorForeground, size = 48.dp) { license = false }

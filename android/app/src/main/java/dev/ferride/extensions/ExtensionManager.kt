@@ -3,6 +3,8 @@ package dev.ferride.extensions
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.ferride.editor.Snippet
+import dev.ferride.workbench.TabKind
 import dev.ferride.workbench.WorkbenchState
 import java.io.File
 import java.io.InputStream
@@ -180,6 +182,23 @@ internal class ExtensionManager(
             replace(installed.filterNot { it.id == pack.id })
             message = "Removed ${pack.title}"
         }
+    }
+
+    /** A downloaded template must still belong to the exact active, installed pack. */
+    fun insertionFile(pack: Pack, snippet: Snippet): String? {
+        if (busy != null || !snippet.fromExtension || !pack.enabled || installed.none { it === pack }) return null
+        val tab = state.activeTab?.takeIf { it.kind == TabKind.File } ?: return null
+        val model = tab.model?.takeUnless { it.isClosed } ?: return null
+        val language = model.language ?: dev.ferride.workbench.Languages.PLAIN_TEXT_ID
+        if (!model.selection.isEmpty || snippet !in pack.snippets[language].orEmpty()) return null
+        return tab.name
+    }
+
+    fun insert(pack: Pack, snippet: Snippet) {
+        if (insertionFile(pack, snippet) == null) return
+        close()
+        state.insertSnippet(snippet)
+        state.editorFocusPending = true
     }
 
     fun applyTheme(name: String) {

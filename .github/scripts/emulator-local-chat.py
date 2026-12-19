@@ -134,9 +134,34 @@ def verify_extensions():
     tap(r"^Installed \(1\)$")
     wait("^Active$")
     frame("extensions-persisted")
+    tap("^Open VSX$")
+    tap("^Snippets$")
+    wait("^Python Snippets 3$")
+    tap("^Preview$")
+    wait("Open VSX · SHA-256 checked", 90)
+    wait(r"^\d+ snippets$")
+    frame("snippets-review")
+    tap("^Browse snippets$")
+    wait("^Name, prefix or language$")
+    frame("snippets-library")
+    # Pick the top template without hard-coding a third party's title.
+    entries = [point(node) for node in dump().iter("node")
+               if node.get("clickable") == "true" and point(node)
+               and height * .24 < point(node)[1] < height * .85]
+    assert entries, "No templates in the preview"
+    shell("input", "tap", *min(entries, key=lambda p: p[1]))
+    wait("^Snippet template$")
+    frame("snippets-template")
+    assert match(dump(), "^Insert into ") is None, "Uninstalled templates must not offer insertion"
+    tap("^Back to snippets$")
+    tap("^Back to extension$")
+    tap("^Install$")
+    wait(r"Installed \(2\)")
+    wait("pythonsnippets3")
+    frame("snippets-installed")
     tap("^Back$")
     wait("^Open Local Chat$")
-    print("Open VSX: real download, preview, install, apply theme and relaunch OK", flush=True)
+    print("Open VSX: real theme, restart, browse raw Python templates and install a snippet pack OK", flush=True)
 
 
 def verify_export():

@@ -57,8 +57,11 @@ with your query. **Preview** fetches the selected version, checks its published
 SHA-256 and shows its contents before installation. A digest checks file integrity
 and does not establish who wrote the extension.
 
+- Choose **Browse snippets** to search the pack by name, prefix or language and
+  inspect the raw template before installation.
 - Use **Install**, then **Installed → Use** for a theme. For snippets, type a prefix
-  in a matching file or run **Insert Snippet**.
+  in a matching file or run **Insert Snippet**. With a cursor and no selection,
+  you can also insert straight from an installed template in a matching language.
 - **Import VSIX** opens the Android file picker. Check the source of a local package.
   The publisher is unverified. A replacement requires confirmation.
 - From **Installed** you can disable or uninstall a pack, inspect its license

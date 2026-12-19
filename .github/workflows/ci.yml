@@ -15,7 +15,7 @@ on:
         type: string
         required: false
       coding_probe:
-        description: "For a Lomio pair, exercise a local code edit with Qwen and install a real Open VSX theme"
+        description: "For a Lomio pair, edit code with Qwen and install a real Open VSX theme and snippets"
         type: boolean
         default: false
       live_catalog:
@@ -33,7 +33,7 @@ on:
 
 concurrency:
   # A manual companion test must not cancel the regular checks for the same branch.
-  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.lomio_commit && '-lomio' || '' }}${{ inputs.live_servers && '-lsp' || '' }}${{ inputs.coding_probe && '-coding' || '' }}${{ inputs.web_runtime && '-web' || '' }}${{ startsWith(inputs.replay_pair, 'ferrux/') && '-python' || inputs.replay_pair && '-replay' || '' }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.lomio_commit && '-lomio' || inputs.live_catalog && '-catalog' || '' }}${{ inputs.live_servers && '-lsp' || '' }}${{ inputs.coding_probe && '-coding' || '' }}${{ inputs.web_runtime && '-web' || '' }}${{ startsWith(inputs.replay_pair, 'ferrux/') && '-python' || inputs.replay_pair && '-replay' || '' }}
   cancel-in-progress: true
 
 permissions:
