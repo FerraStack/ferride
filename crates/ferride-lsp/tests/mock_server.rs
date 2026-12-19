@@ -166,7 +166,9 @@ fn full_session_against_mock_server() {
         .did_change_full(uri.clone(), 2, "fn main() { x }".into())
         .unwrap();
 
-    client.did_save(uri.clone(), Some("saved version".into())).unwrap();
+    client
+        .did_save(uri.clone(), Some("saved version".into()))
+        .unwrap();
     let items = client.completion(uri.clone(), Position::new(4, 2)).unwrap();
     let labels: Vec<_> = items.iter().map(|i| i.label.as_str()).collect();
     assert_eq!(labels, ["item4", "println!"]);
@@ -233,7 +235,10 @@ fn full_session_against_mock_server() {
     assert_eq!(init_params.get("processId"), Some(&Value::Null));
     let ws = seen.iter().find(|m| m["id"] == "ws").unwrap();
     assert_eq!(ws["result"], init_params["workspaceFolders"]);
-    let saved = seen.iter().find(|m| m["method"] == "textDocument/didSave").unwrap();
+    let saved = seen
+        .iter()
+        .find(|m| m["method"] == "textDocument/didSave")
+        .unwrap();
     assert_eq!(saved["params"]["text"], "saved version");
     let action = seen
         .iter()

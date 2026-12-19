@@ -6,7 +6,7 @@ use ferride_lsp::lsp_types::{
     DiagnosticSeverity, MessageType, NumberOrString, Position, Range, TextDocumentContentChangeEvent,
     TextDocumentSyncKind, TextEdit,
 };
-use ferride_lsp::{CancelToken, LspClient, LspEvent, file_uri};
+use ferride_lsp::{CancelToken, LspClient, LspEvent, server_file_uri};
 
 use crate::{Document, EnvEntry, FerrideError, host};
 
@@ -77,15 +77,18 @@ pub trait LspListener: Send + Sync {
 #[derive(uniffi::Object)]
 pub struct LspSession {
     client: LspClient,
+    executable: String,
 }
 
-fn uri(path: &str) -> Result<ferride_lsp::lsp_types::Uri, FerrideError> {
-    file_uri(path).map_err(|msg| FerrideError::InvalidArgument { msg })
+impl LspSession {
+    fn uri(&self, path: &str) -> Result<ferride_lsp::lsp_types::Uri, FerrideError> {
+        server_file_uri(path, &self.executable).map_err(|msg| FerrideError::InvalidArgument { msg })
+    }
 }
 
 fn path_of(uri: &ferride_lsp::lsp_types::Uri) -> String {
     let s = uri.as_str();
-    let raw = s.strip_prefix("file://").unwrap_or(s);
+    let raw = s.strip_prefix("file://").or_else(|| s.strip_prefix("file:")).unwrap_or(s);
     percent_decode(raw)
 }
 
@@ -127,13 +130,14 @@ impl LspSession {
         writer: impl std::io::Write + Send + 'static,
         listener: Box<dyn LspListener>,
     ) -> Arc<Self> {
-        Self::from_streams_with_closer(reader, writer, Arc::from(listener), || {})
+        Self::from_streams_with_closer(reader, writer, Arc::from(listener), String::new(), || {})
     }
 
     fn from_streams_with_closer(
         reader: impl std::io::Read + Send + 'static,
         writer: impl std::io::Write + Send + 'static,
         listener: Arc<dyn LspListener>,
+        executable: String,
         closer: impl FnOnce() + Send + 'static,
     ) -> Arc<Self> {
         let client = LspClient::start_with_closer(
@@ -181,7 +185,7 @@ impl LspSession {
             },
             closer,
         );
-        Arc::new(Self { client })
+        Arc::new(Self { client, executable })
     }
 
     pub(crate) fn spawn_with_host(
@@ -220,6 +224,7 @@ impl LspSession {
             stdout,
             stdin,
             listener,
+            spec.argv.first().cloned().unwrap_or_default(),
             move || {
                 let _ = proc.kill();
                 drop(proc);
@@ -275,7 +280,7 @@ impl LspSession {
 
     /// Initializes the server for a workspace folder. Returns the server name.
     pub fn initialize(&self, root_path: Option<String>) -> Result<String, FerrideError> {
-        let root = root_path.as_deref().map(uri).transpose()?;
+        let root = root_path.as_deref().map(|p| self.uri(p)).transpose()?;
         let res = self.client.initialize(root, "Ferride")?;
         Ok(res.server_info.map(|i| i.name).unwrap_or_default())
     }
@@ -287,11 +292,11 @@ impl LspSession {
         version: i32,
         text: String,
     ) -> Result<(), FerrideError> {
-        Ok(self.client.did_open(uri(&path)?, &language_id, version, text)?)
+        Ok(self.client.did_open(self.uri(&path)?, &language_id, version, text)?)
     }
 
     pub fn did_change_full(&self, path: String, version: i32, text: String) -> Result<(), FerrideError> {
-        Ok(self.client.did_change_full(uri(&path)?, version, text)?)
+        Ok(self.client.did_change_full(self.uri(&path)?, version, text)?)
     }
 
     /// Sends what changed in `document` since the last sync: incremental
@@ -304,7 +309,7 @@ impl LspSession {
         version: i32,
         document: Arc<Document>,
     ) -> Result<bool, FerrideError> {
-        let uri = uri(&path)?;
+        let uri = self.uri(&path)?;
         let changes = document.take_lsp_changes();
         match self.client.sync_kind() {
             TextDocumentSyncKind::INCREMENTAL => {
@@ -334,11 +339,11 @@ impl LspSession {
     }
 
     pub fn did_save(&self, path: String, text: String) -> Result<(), FerrideError> {
-        Ok(self.client.did_save(uri(&path)?, Some(text))?)
+        Ok(self.client.did_save(self.uri(&path)?, Some(text))?)
     }
 
     pub fn did_close(&self, path: String) -> Result<(), FerrideError> {
-        Ok(self.client.did_close(uri(&path)?)?)
+        Ok(self.client.did_close(self.uri(&path)?)?)
     }
 
     /// Blocking; call off the UI thread. `cancel` abandons it (with
@@ -351,7 +356,7 @@ impl LspSession {
         cancel: Option<Arc<LspCancellation>>,
     ) -> Result<Vec<LspCompletion>, FerrideError> {
         let items = self.client.completion_with(
-            uri(&path)?,
+            self.uri(&path)?,
             Position::new(line.max(0) as u32, column.max(0) as u32),
             cancel.as_ref().map(|c| &c.token),
         )?;
@@ -374,7 +379,7 @@ impl LspSession {
         cancel: Option<Arc<LspCancellation>>,
     ) -> Result<Option<String>, FerrideError> {
         Ok(self.client.hover_with(
-            uri(&path)?,
+            self.uri(&path)?,
             Position::new(line.max(0) as u32, column.max(0) as u32),
             cancel.as_ref().map(|c| &c.token),
         )?)
@@ -389,7 +394,7 @@ impl LspSession {
         cancel: Option<Arc<LspCancellation>>,
     ) -> Result<Vec<LspTextEdit>, FerrideError> {
         let edits = self.client.formatting_with(
-            uri(&path)?,
+            self.uri(&path)?,
             tab_size.max(1) as u32,
             insert_spaces,
             cancel.as_ref().map(|c| &c.token),
@@ -406,7 +411,7 @@ impl LspSession {
         cancel: Option<Arc<LspCancellation>>,
     ) -> Result<Vec<LspQuickFix>, FerrideError> {
         let fixes = self.client.quick_fixes_with(
-            uri(&path)?,
+            self.uri(&path)?,
             version,
             &context,
             cancel.as_ref().map(|c| &c.token),
@@ -461,7 +466,9 @@ mod tests {
 
     #[test]
     fn decode_paths() {
-        let u = file_uri("/a b/ü.rs").unwrap();
+        let short = server_file_uri("/a b/ü.kt", "kotlin-language-server").unwrap();
+        assert_eq!(path_of(&short), "/a b/ü.kt");
+        let u = ferride_lsp::file_uri("/a b/ü.rs").unwrap();
         assert_eq!(path_of(&u), "/a b/ü.rs");
         assert_eq!(percent_decode("%zz%"), "%zz%");
     }

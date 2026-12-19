@@ -23,10 +23,18 @@ use lsp_types::Uri;
 /// Builds a `file://` URI for an absolute path, percent-encoding everything
 /// outside the unreserved set (and keeping `/`).
 pub fn file_uri(path: &str) -> Result<Uri, String> {
+    server_file_uri(path, "")
+}
+
+/// fwcd/kotlin-language-server 1.3.13 URL-decodes before passing the URI
+/// to java.nio. The authority-free form (file:/...) keeps Unicode paths
+/// usable there. Use the normal, equivalent file:/// form everywhere else.
+pub fn server_file_uri(path: &str, executable: &str) -> Result<Uri, String> {
     if !path.starts_with('/') {
         return Err(format!("not an absolute path: {path}"));
     }
-    let mut s = String::from("file://");
+    let kotlin = executable.rsplit('/').next() == Some("kotlin-language-server");
+    let mut s = String::from(if kotlin { "file:" } else { "file://" });
     for b in path.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => s.push(b as char),
@@ -48,5 +56,8 @@ mod tests {
             "file:///my%20dir/%C3%BC.rs"
         );
         assert!(file_uri("rel/path").is_err());
+        let kotlin = server_file_uri("/моя папка/App.kt", "/bin/kotlin-language-server").unwrap();
+        assert!(kotlin.as_str().starts_with("file:/%D0%BC"));
+        assert_eq!(kotlin.path(), file_uri("/моя папка/App.kt").unwrap().path());
     }
 }

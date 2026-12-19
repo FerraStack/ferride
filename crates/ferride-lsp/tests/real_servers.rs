@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use ferride_lsp::lsp_types::{OneOf, Position, TextDocumentSyncKind};
-use ferride_lsp::{LspClient, LspEvent, file_uri};
+use ferride_lsp::{LspClient, LspEvent, server_file_uri};
 use serde_json::json;
 
 type Case = (String, String, String, String, String, u32, u32);
@@ -52,7 +52,10 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
         )?,
         "markdown" => fs::create_dir(root.join(".git"))?,
         "typescript" | "typescriptreact" | "javascript" => {
-            fs::write(root.join("tsconfig.json"), r#"{"compilerOptions":{"allowJs":true,"jsx":"preserve"}}"#)?;
+            fs::write(
+                root.join("tsconfig.json"),
+                r#"{"compilerOptions":{"allowJs":true,"jsx":"preserve"}}"#,
+            )?;
         }
         _ => {}
     }
@@ -78,8 +81,8 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
         },
     );
     client.set_timeout(Duration::from_secs(90));
-    let workspace = file_uri(root.to_str().unwrap())?;
-    let uri = file_uri(path.to_str().unwrap())?;
+    let workspace = server_file_uri(root.to_str().unwrap(), command)?;
+    let uri = server_file_uri(path.to_str().unwrap(), command)?;
     let caps = client.initialize(Some(workspace), "Ferride")?.capabilities;
     client.did_open(uri.clone(), language, 1, text.clone())?;
     let edited = format!("{text}\n");
@@ -91,7 +94,10 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut replies = 0;
     let pos = Position::new(*line, *column);
-    if !matches!(caps.hover_provider, None | Some(ferride_lsp::lsp_types::HoverProviderCapability::Simple(false))) {
+    if !matches!(
+        caps.hover_provider,
+        None | Some(ferride_lsp::lsp_types::HoverProviderCapability::Simple(false))
+    ) {
         let hover = client.hover(uri.clone(), pos)?;
         println!("Hover text: {}", hover.is_some());
         replies += 1;

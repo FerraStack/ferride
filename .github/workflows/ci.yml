@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       live_servers:
-        description: "Also exercise each default LSP command against real servers in isolated host jobs"
+        description: "Run Rust checks and all LSP commands on real host servers (standalone)"
         type: boolean
         default: false
       lomio_commit:
@@ -62,13 +62,14 @@ jobs:
         if: matrix.group == 'jvm'
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "25"
       - name: Check real language servers on stdio
         env:
           FERRIDE_LSP_GROUP: ${{ matrix.group }}
         run: bash .github/scripts/lsp-servers.sh
 
   icon:
+    if: github.event_name != 'workflow_dispatch' || !inputs.live_servers
     name: Icon verifier (tests + render check)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -91,6 +92,7 @@ jobs:
         run: sh branding/icon/tools/verify.sh
 
   android:
+    if: github.event_name != 'workflow_dispatch' || !inputs.live_servers || inputs.lomio_commit != ''
     name: Android · APK + screenshots
     runs-on: ubuntu-latest
     permissions:
@@ -241,6 +243,7 @@ jobs:
   # The snippet resource checks run beside the Android job, not after it: the same tests, on a runner of their
   # own. Each case is a JVM of its own; its numbers are the "snippet resource" lines of the log.
   snippet-resources:
+    if: github.event_name != 'workflow_dispatch' || !inputs.live_servers
     name: Android · snippet resource checks (one JVM per case)
     runs-on: ubuntu-latest
     permissions:
