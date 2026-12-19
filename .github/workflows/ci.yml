@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      replay_pair:
+        description: "Optional Ferride/Lomio CI run IDs (e.g. 123/456) to replay only the debug integration test"
+        type: string
+        required: false
       live_servers:
         description: "Run Rust checks and all LSP commands on real host servers (standalone)"
         type: boolean
@@ -17,7 +21,7 @@ on:
 
 concurrency:
   # A manual companion test must not cancel the regular checks for the same branch.
-  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.lomio_commit && '-lomio' || '' }}${{ inputs.live_servers && '-lsp' || '' }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.lomio_commit && '-lomio' || '' }}${{ inputs.live_servers && '-lsp' || '' }}${{ inputs.replay_pair && '-replay' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -29,6 +33,7 @@ env:
 
 jobs:
   rust:
+    if: github.event_name != 'workflow_dispatch' || inputs.replay_pair == ''
     name: Rust · fmt, clippy, test
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -69,7 +74,7 @@ jobs:
         run: bash .github/scripts/lsp-servers.sh
 
   icon:
-    if: github.event_name != 'workflow_dispatch' || !inputs.live_servers
+    if: github.event_name != 'workflow_dispatch' || (inputs.replay_pair == '' && !inputs.live_servers)
     name: Icon verifier (tests + render check)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -92,7 +97,7 @@ jobs:
         run: sh branding/icon/tools/verify.sh
 
   android:
-    if: github.event_name != 'workflow_dispatch' || !inputs.live_servers || inputs.lomio_commit != ''
+    if: github.event_name != 'workflow_dispatch' || (inputs.replay_pair == '' && (!inputs.live_servers || inputs.lomio_commit != ''))
     name: Android · APK + screenshots
     runs-on: ubuntu-latest
     permissions:
@@ -243,7 +248,7 @@ jobs:
   # The snippet resource checks run beside the Android job, not after it: the same tests, on a runner of their
   # own. Each case is a JVM of its own; its numbers are the "snippet resource" lines of the log.
   snippet-resources:
-    if: github.event_name != 'workflow_dispatch' || !inputs.live_servers
+    if: github.event_name != 'workflow_dispatch' || (inputs.replay_pair == '' && !inputs.live_servers)
     name: Android · snippet resource checks (one JVM per case)
     runs-on: ubuntu-latest
     permissions:
@@ -362,11 +367,17 @@ jobs:
   lomio-share:
     name: Emulator · Lomio draft, GGUF import and Local Chat
     needs: android
-    if: github.event_name == 'workflow_dispatch' && inputs.lomio_commit != ''
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' &&
+      ((needs.android.result == 'success' && inputs.lomio_commit != '') || inputs.replay_pair != '')
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - name: Require a pinned Lomio revision
+        if: inputs.replay_pair == ''
         env:
           REVISION: ${{ inputs.lomio_commit }}
         run: '[[ "$REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Use a full Lomio commit SHA"; exit 1; }'
@@ -374,6 +385,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/checkout@v7
+        if: inputs.replay_pair == ''
         with:
           repository: FerraStack/lomio
           ref: ${{ inputs.lomio_commit }}
@@ -385,22 +397,51 @@ jobs:
           distribution: temurin
           java-version: "21"
       - name: Build the x86_64 debug companion
+        if: inputs.replay_pair == ''
         working-directory: lomio/android
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: "4"
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370" "cmake;3.31.6" > /dev/null
+          cmp ../../android/app/src/main/java/dev/ferrastack/local/LocalChat.kt app/src/main/kotlin/dev/ferrastack/local/LocalChat.kt
           ./gradlew --no-daemon --max-workers=4 -Plomio.abis=x86_64 assembleDebug
+          mkdir -p ../../apk
+          cp app/build/outputs/apk/debug/app-debug.apk ../../apk/
       - uses: actions/download-artifact@v8
+        if: inputs.replay_pair == ''
         with:
           name: ferride-debug-apk
           path: apk
+      - name: Retrieve only the requested first-party debug artifacts
+        if: inputs.replay_pair != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_IDS: ${{ inputs.replay_pair }}
+        run: |
+          [[ "$RUN_IDS" =~ ^[0-9]+/[0-9]+$ && "$GITHUB_REF_NAME" != main ]]
+          fetch() {
+            local repo="FerraStack/$1" id="$2"
+            gh api "repos/$repo/actions/runs/$id" | jq -e --arg repo "$repo" '
+              .head_repository.full_name == $repo and .event == "workflow_dispatch" and
+              .path == ".github/workflows/ci.yml" | select(.)'
+            gh run download "$id" --repo "$repo" --name "$1-debug-apk" --dir "artifacts/$1"
+          }
+          fetch ferride "${RUN_IDS%/*}"
+          fetch lomio "${RUN_IDS#*/}"
+          mkdir apk
+          cp artifacts/ferride/app-play-debug.apk artifacts/lomio/app-debug.apk apk/
       - name: Pair both debug apps and verify the tiny test model
         run: |
-          cmp android/app/src/main/java/dev/ferrastack/local/LocalChat.kt lomio/android/app/src/main/kotlin/dev/ferrastack/local/LocalChat.kt
           bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
-          "$bt/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out apk/paired.apk apk/app-play-debug.apk
-          "$bt/apksigner" verify apk/paired.apk
+          key="$RUNNER_TEMP/pair.jks"
+          keytool -genkeypair -alias androiddebugkey -keystore "$key" -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Android Debug,O=Android,C=US"
+          sign() {
+            test "$("$bt/aapt2" dump packagename "$1")" = "$3"
+            "$bt/apksigner" sign --ks "$key" --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out "$2" "$1"
+            "$bt/apksigner" verify "$2"
+          }
+          sign apk/app-play-debug.apk apk/paired.apk dev.ferride.debug
+          sign apk/app-debug.apk apk/companion.apk dev.lomio.debug
           curl -fsSL --retry 4 'https://huggingface.co/mradermacher/llama2.c-stories15M-GGUF/resolve/main/llama2.c-stories15M.Q4_K_M.gguf' -o model.gguf
           echo "212ddc793f14a6f0c90e6c2a8a22dc8138bc6535f4c468fe94954aa4ac7de509  model.gguf" | sha256sum -c -
       - name: Enable KVM
@@ -416,7 +457,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash .github/scripts/emulator-screenshots.sh apk/paired.apk share-screenshots --lomio-only lomio/android/app/build/outputs/apk/debug/app-debug.apk
+          script: bash .github/scripts/emulator-screenshots.sh apk/paired.apk share-screenshots --lomio-only apk/companion.apk
       - uses: actions/upload-artifact@v7
         if: always()
         with:
