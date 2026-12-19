@@ -14,7 +14,20 @@ internal data class ChatTarget(
     val language: String,
     val line: Int,
     val wholeFile: Boolean,
+    val beforeLine: Boolean,
+    val afterLine: Boolean,
 ) {
+    /** Separate a new block from existing code. Never alter inline or selected text. */
+    fun prepare(replacement: String): ChatEdit {
+        val block = when {
+            '\n' !in replacement -> replacement
+            beforeLine && !replacement.endsWith('\n') -> "$replacement\n"
+            afterLine && !replacement.startsWith('\n') -> "\n$replacement"
+            else -> replacement
+        }
+        return ChatEdit(this, block)
+    }
+
     val label: String get() = when {
         wholeFile -> "File · ${tab.name}"
         range.isEmpty -> "Cursor · ${tab.name}:$line"
@@ -39,9 +52,13 @@ internal fun WorkbenchState.captureCode(file: Boolean = false): ChatTarget? {
     val view = (editor as? CodeEditorView)?.takeIf { it.model === model }
     val range = if (file) Sel(0, model.length) else view?.shownCursors()?.main ?: model.selection
     if (range.start < 0 || range.end > model.length || range.end - range.start > MAX_SOURCE) return null
+    val line = model.lineOfOffset(range.start)
+    val insertAtBoundary = range.isEmpty && !file && model.lineStart(line) < model.lineEnd(line)
     return ChatTarget(
         tab, model.version, range, model.textRange(range.start, range.end),
-        model.language ?: "text", model.lineOfOffset(range.start) + 1, file,
+        model.language ?: "text", line + 1, file,
+        beforeLine = insertAtBoundary && range.start == model.lineStart(line),
+        afterLine = insertAtBoundary && range.start == model.lineEnd(line),
     )
 }
 
@@ -95,6 +112,23 @@ internal fun codeProposal(raw: String, original: String): String? {
 
 internal data class ChatEdit(val target: ChatTarget, val replacement: String)
 
+/** A short-lived Undo action may only affect the exact edit shown in the message. */
+internal class AppliedChatEdit(private val tab: EditorTab, private val version: Long) {
+    fun available(state: WorkbenchState): Boolean {
+        if (state.appliedChatEdit !== this || state.activeTab !== tab) return false
+        val model = tab.model ?: return false
+        val view = state.editor ?: return false
+        return !model.isClosed && model.version == version && model.canUndo &&
+            (view !is CodeEditorView || view.model === model)
+    }
+
+    fun undo(state: WorkbenchState) {
+        if (!available(state)) return
+        state.message = null
+        state.editor?.undo()
+    }
+}
+
 internal fun WorkbenchState.applyChatEdit(change: ChatEdit): Boolean {
     val target = change.target
     if (!target.current(this)) return false
@@ -105,5 +139,8 @@ internal fun WorkbenchState.applyChatEdit(change: ChatEdit): Boolean {
     model.sealUndoGroup()
     view.replaceRange(target.range.start, target.range.end, model.normalizeEol(change.replacement))
     model.sealUndoGroup()
+    editorFocusPending = true
+    message = "Local edit applied"
+    appliedChatEdit = AppliedChatEdit(target.tab, model.version)
     return true
 }

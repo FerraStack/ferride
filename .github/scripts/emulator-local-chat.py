@@ -133,6 +133,8 @@ def verify_extensions():
     tap(r"^Installed \(1\)$")
     wait("^Active$")
     frame("extensions-persisted")
+    tap("^Back$")
+    wait("^Open Local Chat$")
     print("Open VSX: real download, preview, install, apply theme and relaunch OK", flush=True)
 
 
@@ -173,6 +175,8 @@ def verify():
           "-d", "file:///sdcard/Download/" + filename)
     shell("am", "force-stop", fe)
     launch(fe)
+    if coding:
+        verify_extensions()
     before = editor_text() if coding else None
     tap("^Open Local Chat$")
     wait("Allow Ferride to use local models")
@@ -223,7 +227,6 @@ def verify():
     tap(title)
     if coding:
         verify_edit(before)
-        verify_extensions()
         return
     tap(r"^android.widget.EditText$", 120)
     shell("input", "text", "Once%supon%sa%stime")

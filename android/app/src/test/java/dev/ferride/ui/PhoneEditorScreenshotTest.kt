@@ -372,9 +372,41 @@ class PhoneEditorScreenshotTest {
         compose.onNodeWithText("Apply change").performClick()
         compose.runOnIdle {
             assertEquals("fn counts() {}\n" + before.substringAfter('\n'), state.activeModel!!.text())
-            state.editor!!.undo()
+        }
+        compose.onNodeWithText("Undo").assertIsDisplayed().performClick()
+        compose.runOnIdle {
             assertEquals(before, state.activeModel!!.text())
             assertFalse(state.activeModel!!.isDirty)
+        }
+    }
+
+    @Test
+    fun separateBlocksAtLineBoundariesAndNeverUndoAnotherEdit() {
+        val state = setup()
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            val view = state.editor!!
+            val model = state.activeModel!!
+            val block = "fn sum() {\n}"
+            view.select(0, 0)
+            val start = state.captureCode()!!
+            assertEquals("answer", start.prepare("answer").replacement)
+            assertEquals("$block\n", start.prepare(block).replacement)
+            val end = model.lineEnd(0)
+            view.select(end, end)
+            assertEquals("\n$block", state.captureCode()!!.prepare(block).replacement)
+            view.select(4, 4)
+            assertEquals(block, state.captureCode()!!.prepare(block).replacement)
+            assertTrue(state.applyChatEdit(start.prepare(block)))
+            val action = state.appliedChatEdit!!
+            assertTrue(action.available(state))
+            assertTrue(model.text().startsWith("$block\nfn word_"))
+            view.insertText("// note")
+            val afterTyping = model.text()
+            assertFalse(action.available(state))
+            action.undo(state)
+            assertEquals(afterTyping, model.text())
         }
     }
 

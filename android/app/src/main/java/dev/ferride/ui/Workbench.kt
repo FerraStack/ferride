@@ -275,7 +275,7 @@ fun FerrideWorkbench(
                                 ) {
                                     if (msg != null) {
                                         Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-                                            MessageToast(msg) { state.message = null }
+                                            MessageToast(msg, state)
                                         }
                                     }
                                 }
@@ -457,9 +457,10 @@ fun FerrideWorkbench(
                 }
 
                 state.message?.let { msg ->
-                    LaunchedEffect(msg) {
-                        delay(4000)
-                        if (state.message == msg) state.message = null
+                    val edit = state.appliedChatEdit
+                    LaunchedEffect(msg, edit) {
+                        delay(if (edit == null) 4000L else 9000L)
+                        if (state.message == msg && state.appliedChatEdit === edit) state.message = null
                     }
                     // Over a scrim (the drawer, the palette, a Git quick input) the editor is covered already, and the
                     // message must not be hidden behind it: above the bottom row (a phone's), or above the status and
@@ -473,7 +474,7 @@ fun FerrideWorkbench(
                     // tap nor is announced behind it. The timer above keeps running.
                     if (scrimCount > 0 && state.contextMenu == null) {
                         Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = above), contentAlignment = Alignment.BottomCenter) {
-                            MessageToast(msg) { state.message = null }
+                            MessageToast(msg, state)
                         }
                     }
                 }
@@ -484,8 +485,28 @@ fun FerrideWorkbench(
 
 /** The workbench's passing message; tapping or swiping it dismisses it. */
 @Composable
-private fun MessageToast(message: String, onDismiss: () -> Unit) {
+private fun MessageToast(message: String, state: WorkbenchState) {
     val colors = LocalWorkbenchColors.current
+    val onDismiss = { state.message = null }
+    state.activeTab?.revision
+    val edit = state.appliedChatEdit
+    if (edit?.available(state) == true) {
+        Row(
+            Modifier.padding(horizontal = 12.dp)
+                .background(colors.quickInputBackground, RoundedCornerShape(8.dp))
+                .border(1.dp, colors.panelBorder, RoundedCornerShape(8.dp))
+                .padding(start = 14.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                message, color = colors.inputForeground, fontSize = 13.sp,
+                modifier = Modifier.weight(1f, fill = false)
+                    .semantics { liveRegion = LiveRegionMode.Polite }.clickable(onClick = onDismiss),
+            )
+            TextButton(onClick = { edit.undo(state) }) { Text("Undo", color = colors.textLinkForeground) }
+        }
+        return
+    }
     val scope = rememberCoroutineScope()
     val offsetX = remember { Animatable(0f) }
     val shape = RoundedCornerShape(8.dp)

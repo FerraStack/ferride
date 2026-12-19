@@ -504,7 +504,6 @@ private fun ColumnScope.ReviewCodeChange(state: WorkbenchState, change: ChatEdit
         enabled = !stale, onClick = {
             if (state.applyChatEdit(change)) {
                 state.assistant.applied()
-                state.message = "Applied local edit. Undo reverts it."
             } else stale = true
         },
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().heightIn(min = 48.dp),

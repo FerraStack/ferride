@@ -440,7 +440,14 @@ class WorkbenchState(
     val warningCount: Int get() = diagnostics.values.sumOf { d -> d.count { it.severity == 2 } }
 
     val output = mutableStateListOf<String>()
-    var message by mutableStateOf<String?>(null)
+    internal var appliedChatEdit by mutableStateOf<AppliedChatEdit?>(null)
+    private var currentMessage by mutableStateOf<String?>(null)
+    var message: String?
+        get() = currentMessage
+        set(value) {
+            appliedChatEdit = null
+            currentMessage = value
+        }
     var ferrux by mutableStateOf<FerruxStatus>(FerruxStatus.NotInstalled)
         private set
     var branch by mutableStateOf<String?>(null)

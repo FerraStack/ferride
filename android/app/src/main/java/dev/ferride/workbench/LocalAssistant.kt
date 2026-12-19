@@ -186,7 +186,7 @@ internal class LocalAssistant {
                 sentTarget = null
                 val limited = data.getBoolean("limited")
                 if (target != null && !limited) {
-                    proposal = codeProposal(answer, target.original)?.let { ChatEdit(target, it) }
+                    proposal = codeProposal(answer, target.original)?.let(target::prepare)
                 }
                 source = null
                 editing = false
