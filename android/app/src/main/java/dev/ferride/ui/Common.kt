@@ -48,6 +48,7 @@ fun BarIcon(
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
     iconSize: Dp = 22.dp,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val c = LocalWorkbenchColors.current
@@ -60,12 +61,13 @@ fun BarIcon(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
+                enabled = enabled,
                 onClickLabel = description,
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(iconSize))
+        Icon(icon, contentDescription = description, tint = if (enabled) tint else tint.copy(alpha = 0.4f), modifier = Modifier.size(iconSize))
     }
 }
 

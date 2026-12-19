@@ -8,6 +8,8 @@ import dev.ferride.theme.CatppuccinLatte
 import dev.ferride.theme.FerraStackEmber
 import dev.ferride.theme.TokyoNight
 import dev.ferride.workbench.Settings
+import dev.ferride.workbench.spellingCandidate
+import dev.ferride.editor.softBreakBefore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -17,6 +19,33 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class UiPolishTest {
+    @Test
+    fun memberCallsWrapAtTheDotAndLongWordsKeepMoving() {
+        val line = "        *counts.entry(word).or_insert(0) += 1;"
+        assertEquals(line.indexOf(".or_insert"), softBreakBefore(line, 0, line.indexOf("ert(")))
+        assertEquals(15, softBreakBefore("        some_long_identifier", 0, 15))
+        assertEquals(6, softBreakBefore("123.45678", 0, 6))
+        assertEquals(4, softBreakBefore("a..bcdef", 0, 4))
+    }
+
+    @Test
+    fun onlyUnambiguousNearbySymbolsAreSuggested() {
+        assertEquals("word_counts", spellingCandidate("word_count", sequenceOf("main", "word_counts", "word_counts")))
+        assertEquals(null, spellingCandidate("word_count", sequenceOf("word_count", "word_counts")))
+        assertEquals(null, spellingCandidate("word_count", sequenceOf("word_counts", "word_mount")))
+        assertEquals(null, spellingCandidate("word_count", sequenceOf("word_length")))
+    }
+
+    @Test
+    fun focusIsAdaptiveAndKeepsTheExplicitChoice() {
+        assertTrue(!useFocusHeader("auto", false))
+        assertTrue(useFocusHeader("auto", true))
+        assertTrue(useFocusHeader("focus", false))
+        assertTrue(!useFocusHeader("tabs", true))
+        assertEquals("tabs", Settings.parse(Settings(phoneLayout = "tabs").toJson()).phoneLayout)
+        assertEquals("auto", Settings.parse("""{"ferride.phoneLayout":"other"}""").phoneLayout)
+    }
+
     private fun contrast(a: Color, b: Color): Float {
         val la = a.compositeOver(Color.Black).luminance() + 0.05f
         val lb = b.compositeOver(Color.Black).luminance() + 0.05f

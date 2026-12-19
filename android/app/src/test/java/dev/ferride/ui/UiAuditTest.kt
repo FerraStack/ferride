@@ -1165,7 +1165,7 @@ class UiAuditTest {
         state.openSettings()
         compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
         compose.onNodeWithContentDescription("Search settings").performTextReplacement("Auto Detect Color Scheme")
-        val checkbox = compose.onNode(hasRole(Role.Checkbox) and hasText("Follow the system light/dark mode with Ferride Light/Dark Modern."))
+        val checkbox = compose.onNode(hasRole(Role.Checkbox) and hasText("Follow the system appearance with Dawn in light mode and Ember in dark mode."))
         checkbox.assertIsOn().assertHasClickAction().performClick()
         checkbox.assertIsOff().performClick()
         checkbox.assertIsOn()

@@ -85,6 +85,7 @@ import dev.ferride.editor.Squiggle
 import dev.ferride.scm.GitCommandIds
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.workbench.CommandIds
+import dev.ferride.workbench.rangeIn
 import dev.ferride.workbench.CompletionEntry
 import dev.ferride.workbench.CompletionPopupState
 import dev.ferride.workbench.EditorGroup
@@ -100,7 +101,7 @@ import kotlin.math.roundToInt
  * windows show only the active group.
  */
 @Composable
-fun EditorArea(state: WorkbenchState, modifier: Modifier = Modifier) {
+fun EditorArea(state: WorkbenchState, modifier: Modifier = Modifier, focusMode: Boolean = false) {
     val c = LocalWorkbenchColors.current
     val visible = if (state.compactWindow) listOf(state.activeGroup) else state.groups.toList()
     Row(modifier.fillMaxWidth().background(c.editorBackground)) {
@@ -109,18 +110,18 @@ fun EditorArea(state: WorkbenchState, modifier: Modifier = Modifier) {
             key(group) {
                 // Two groups are told apart by name for screen readers.
                 val named = if (visible.size > 1) Modifier.semantics { paneTitle = "Editor group ${i + 1}" } else Modifier
-                EditorGroupView(state, group, Modifier.weight(1f).fillMaxHeight().then(named))
+                EditorGroupView(state, group, Modifier.weight(1f).fillMaxHeight().then(named), focusMode)
             }
         }
     }
 }
 
 @Composable
-private fun EditorGroupView(state: WorkbenchState, group: EditorGroup, modifier: Modifier) {
+private fun EditorGroupView(state: WorkbenchState, group: EditorGroup, modifier: Modifier, focusMode: Boolean) {
     val c = LocalWorkbenchColors.current
     Column(modifier) {
         val tab = group.activeTab
-        if (group.tabs.isNotEmpty()) TabStrip(state, group)
+        if (!focusMode && group.tabs.isNotEmpty()) TabStrip(state, group)
         val model = tab?.model?.takeIf { !it.isClosed }
         when {
             tab == null -> {
@@ -140,7 +141,7 @@ private fun EditorGroupView(state: WorkbenchState, group: EditorGroup, modifier:
                 SideEffect { state.disposeRetired(null, group) }
             }
             model != null -> {
-                Breadcrumbs(state, group, tab)
+                if (!focusMode) Breadcrumbs(state, group, tab)
                 // Open Preview to the Side: the rendered file next to its editor on wide windows.
                 // The editor stays at one call site in every layout, so opening or
                 // closing the preview keeps the same view (and its scroll position).
@@ -200,6 +201,15 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
     }
     var selectionUi by remember { mutableStateOf<SelectionUi?>(null) }
     val viewRef = remember { arrayOfNulls<CodeEditorView>(1) }
+    val problem = tab.pendingProblem
+    LaunchedEffect(tab, problem, focusedGroup) {
+        if (problem == null || !focusedGroup || state.activeTab !== tab || model.isClosed) return@LaunchedEffect
+        val view = viewRef[0]?.takeIf { it.model === model } ?: return@LaunchedEffect
+        tab.pendingProblem = null
+        val range = problem.rangeIn(model)
+        view.select(range.start, range.end)
+        state.problemReview = tab to problem
+    }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // The defaults follow this editor's own width, not the window's: half a wide window is a narrow pane.
         val paneWidth = maxWidth.value

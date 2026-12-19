@@ -164,11 +164,11 @@ fun FerrideWorkbench(
                     // Leaving the phone layout closes the status panel: its sheet is not part of the wide layout.
                     if (!compact) phoneSheetOpen = false
                 }
-                val defaultPanelFraction = if (widthClass == WidthClass.Expanded) 0.30f else 0.38f
-                var panelFraction by rememberSaveable { mutableFloatStateOf(defaultPanelFraction) }
-                val panelHeight = (maxHeight * panelFraction).coerceIn(140.dp, maxHeight * 0.72f)
+                val focusTab = state.activeTab?.takeIf {
+                    compact && it.model?.isClosed == false && useFocusHeader(state.settings.phoneLayout, keyboardUp)
+                }
+                var editorsOpen by remember(compact, state.backend) { mutableStateOf(false) }
                 val density = LocalDensity.current
-                val maxHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
                 // Measured here: the inner Box below is a different layout scope and cannot read this one's maxWidth.
                 val drawerWidth = minOf(360.dp, maxWidth * 0.85f)
                 val drawerWidthPx = with(density) { drawerWidth.toPx() }.coerceAtLeast(1f)
@@ -193,7 +193,11 @@ fun FerrideWorkbench(
                         .then(if (state.contextMenu != null) Modifier.clearAndSetSemantics {} else Modifier),
                 ) {
                     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                        TitleBar(state, wide = widthClass == WidthClass.Expanded)
+                        if (focusTab != null) {
+                            PhoneEditorHeader(state, focusTab) { editorsOpen = true }
+                        } else {
+                            TitleBar(state, wide = widthClass == WidthClass.Expanded)
+                        }
                         Row(Modifier.weight(1f).fillMaxWidth()) {
                             if (!compact) ActivityBar(state)
                             if (widthClass == WidthClass.Expanded) {
@@ -209,7 +213,7 @@ fun FerrideWorkbench(
                                 }
                             }
                             Column(Modifier.weight(1f).fillMaxHeight().background(colors.editorBackground)) {
-                                EditorArea(state, Modifier.weight(1f))
+                                EditorArea(state, Modifier.weight(1f), focusMode = focusTab != null)
                                 // The message has a row of its own: the editor shrinks instead of being covered. Under a
                                 // scrim it is drawn over the workbench instead (below).
                                 val msg = state.message
@@ -224,38 +228,28 @@ fun FerrideWorkbench(
                                         }
                                     }
                                 }
-                                AnimatedVisibility(
-                                    visible = state.panelVisible,
-                                    enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(tween(150)),
-                                    exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(tween(120)),
-                                ) {
-                                    Panel(
-                                        state,
-                                        Modifier.height(panelHeight),
-                                        onResizeByPx = { deltaY ->
-                                            val newPx = (panelFraction * maxHeightPx) - deltaY
-                                            if (newPx < with(density) { 110.dp.toPx() }) {
-                                                state.panelVisible = false
-                                                panelFraction = defaultPanelFraction
-                                            } else {
-                                                panelFraction = (newPx / maxHeightPx).coerceIn(0.18f, 0.72f)
-                                            }
-                                        },
-                                        onToggleExpand = {
-                                            panelFraction = if (panelFraction > 0.50f) 0.34f else 0.62f
-                                        },
-                                    )
-                                }
+                                ResizablePanel(state, expandedWindow = widthClass == WidthClass.Expanded)
                             }
                         }
                         if (compact) {
                             // A phone has no status bar: the button that opens its items is the row's left item, with the
                             // keys above the keyboard or with the views below it.
                             val openPanel = { phoneSheetOpen = true }
-                            if (showSymbols) {
-                                SymbolsRow(state, leading = { PhoneStatusButton(state, phoneSheetOpen, openPanel) })
-                            } else {
-                                PhoneNavRow(state, phoneSheetOpen, showViews = !keyboardUp, onStatus = openPanel)
+                            // One semantics tree and one measured row throughout the transition.
+                            val entering = remember { Animatable(1f) }
+                            LaunchedEffect(showSymbols) {
+                                entering.snapTo(0f)
+                                entering.animateTo(1f, Motion.FastFloatTween)
+                            }
+                            Box(Modifier.graphicsLayer {
+                                alpha = 0.65f + 0.35f * entering.value
+                                translationY = (1f - entering.value) * 5.dp.toPx()
+                            }) {
+                                if (showSymbols) {
+                                    SymbolsRow(state, leading = { PhoneStatusButton(state, phoneSheetOpen, openPanel) })
+                                } else {
+                                    PhoneNavRow(state, phoneSheetOpen, showViews = !keyboardUp, onStatus = openPanel)
+                                }
                             }
                         } else {
                             if (showSymbols) SymbolsRow(state)
@@ -364,6 +358,16 @@ fun FerrideWorkbench(
                 }
 
                 // The status panel (phones): a modal bottom sheet, a dialog window of its own that takes Back and a tap outside.
+                state.problemReview?.let { (tab, problem) ->
+                    if (tab === state.activeTab && tab.model?.isClosed == false) {
+                        ProblemReviewSheet(state, tab, problem) { state.problemReview = null }
+                    } else {
+                        LaunchedEffect(tab) { state.problemReview = null }
+                    }
+                }
+                if (editorsOpen && state.tabs.isNotEmpty()) {
+                    OpenEditorsSheet(state) { editorsOpen = false }
+                }
                 if (compact && phoneSheetOpen) {
                     PhoneStatusSheet(state) { phoneSheetOpen = false }
                 }
@@ -493,4 +497,44 @@ private fun MessageToast(message: String, onDismiss: () -> Unit) {
             .clickable(onClick = onDismiss)
             .padding(horizontal = 14.dp, vertical = 10.dp),
     )
+}
+
+/** Measured inside safe drawing insets, after the IME, title bar and bottom row take their space. */
+@Composable
+private fun ResizablePanel(state: WorkbenchState, expandedWindow: Boolean) {
+    val defaultFraction = if (expandedWindow) 0.30f else 0.38f
+    var fraction by rememberSaveable { mutableFloatStateOf(defaultFraction) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val maxPanel = maxHeight * 0.72f
+        val minPanel = minOf(140.dp, maxPanel)
+        val height = (maxHeight * fraction).coerceIn(minPanel, maxPanel)
+        val density = LocalDensity.current
+        val available = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val closeAt = with(density) { minPanel.toPx() } * 0.78f
+        AnimatedVisibility(
+            visible = state.panelVisible,
+            enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(tween(150)),
+            exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(tween(120)),
+        ) {
+            var startPx by remember { mutableFloatStateOf(0f) }
+            Panel(
+                state,
+                Modifier.height(height),
+                onResizeStart = { startPx = with(density) { height.toPx() } },
+                onResizeDrag = { total ->
+                    // Use the finger's accumulated distance, including travel below the visual minimum.
+                    val next = startPx - total
+                    if (state.panelVisible) {
+                        if (next < closeAt) {
+                            state.panelVisible = false
+                            fraction = defaultFraction
+                        } else {
+                            fraction = (next / available).coerceIn(0f, 0.72f)
+                        }
+                    }
+                },
+                onToggleExpand = { fraction = if (fraction > 0.50f) 0.34f else 0.62f },
+            )
+        }
+    }
 }

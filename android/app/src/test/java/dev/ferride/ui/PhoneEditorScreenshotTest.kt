@@ -1,0 +1,107 @@
+package dev.ferride.ui
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import dev.ferride.editor.RustEditorModel
+import dev.ferride.editor.Sel
+import dev.ferride.workbench.Diagnostic
+import dev.ferride.workbench.FakeWorkspaceBackend
+import dev.ferride.workbench.WorkbenchState
+import dev.ferride.workbench.applyFix
+import dev.ferride.workbench.spellingFix
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@OptIn(ExperimentalRoborazziApi::class)
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w360dp-h800dp-port-xhdpi")
+class PhoneEditorScreenshotTest {
+    @get:Rule val compose = createComposeRule()
+
+    private fun setup(): WorkbenchState {
+        val backend = FakeWorkspaceBackend(
+            initialFiles = mapOf(
+                "src/main.rs" to "fn word_counts() {}\nfn main() {\n    word_count();\n}",
+                "example/main.rs" to "fn main() {}",
+            ),
+            modelFactory = RustEditorModel::create,
+        )
+        val state = WorkbenchState(backend, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+        state.start("src/main.rs")
+        val model = state.activeModel!!
+        model.selection = Sel.caret(model.offsetAt(2, 14))
+        state.diagnostics[state.activeTab!!.path] = listOf(
+            Diagnostic(2, 4, 2, 14, 1, "Cannot find function word_count in this scope.", "rustc", "E0425"),
+        )
+        return state
+    }
+
+    @Test
+    fun fixPreviewAndOneUndoInTheSameEditor() {
+        val state = setup()
+        val keyboard = mutableStateOf(false)
+        val before = state.activeModel!!.text()
+        compose.setContent { FerrideWorkbench(state, imeVisible = keyboard.value, hardwareKeyboard = false) }
+        compose.waitForIdle()
+        val view = state.editor
+        compose.runOnIdle { keyboard.value = true }
+        compose.onNodeWithTag("phone-focus-header").assertIsDisplayed()
+        compose.runOnIdle { assertSame(view, state.editor) }
+        compose.onNodeWithContentDescription("Review problem").performClick()
+        compose.onNodeWithText("Apply fix").assertIsDisplayed()
+        compose.waitForIdle()
+        captureScreenRoboImage("build/outputs/roborazzi/phone_quick_fix_dark.png")
+        compose.onNodeWithText("Apply fix").performClick()
+        compose.runOnIdle { assertEquals(before.replace("word_count()", "word_counts()"), state.activeModel!!.text()) }
+        compose.onNodeWithContentDescription("Undo").performClick()
+        compose.runOnIdle { assertEquals(before, state.activeModel!!.text()) }
+    }
+
+    @Test
+    fun duplicateNamesKeepPathsAndTheSheetSurvivesImeDismissal() {
+        val state = setup()
+        state.openFile("${state.backend.root}/example/main.rs", preview = false)
+        val keyboard = mutableStateOf(true)
+        compose.setContent { FerrideWorkbench(state, imeVisible = keyboard.value, hardwareKeyboard = false) }
+        compose.onNodeWithTag("phone-open-editors").performClick()
+        compose.runOnIdle { keyboard.value = false }
+        compose.onNodeWithText("${state.backend.name} / src").assertIsDisplayed()
+        compose.onNodeWithText("${state.backend.name} / example").assertIsDisplayed()
+        compose.waitForIdle()
+        captureScreenRoboImage("build/outputs/roborazzi/phone_open_editors_dark.png")
+        compose.onNodeWithText("${state.backend.name} / src").performClick()
+        compose.runOnIdle { assertEquals("${state.backend.root}/src/main.rs", state.activeTab!!.path) }
+    }
+
+    @Test
+    fun changedBufferRejectsStaleProposal() {
+        val state = setup()
+        compose.setContent { FerrideWorkbench(state, imeVisible = true) }
+        compose.runOnIdle {
+            val tab = state.activeTab!!
+            val problem = state.diagnostics.getValue(tab.path).single()
+            val preview = requireNotNull(state.spellingFix(tab, problem))
+            state.editor!!.insertText("x")
+            val modified = state.activeModel!!.text()
+            assertFalse(state.applyFix(preview, problem))
+            assertEquals(modified, state.activeModel!!.text())
+        }
+    }
+}

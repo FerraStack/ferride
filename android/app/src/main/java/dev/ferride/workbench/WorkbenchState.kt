@@ -35,8 +35,8 @@ import dev.ferride.scm.NoScmProvider
 import dev.ferride.scm.ScmProvider
 import dev.ferride.scm.ScmState
 import dev.ferride.theme.BuiltInThemes
-import dev.ferride.theme.DarkModern
-import dev.ferride.theme.LightModern
+import dev.ferride.theme.FerraStackDawn
+import dev.ferride.theme.FerraStackEmber
 import dev.ferride.theme.WorkbenchColors
 import java.io.Closeable
 import java.util.Calendar
@@ -112,6 +112,8 @@ class EditorTab(val path: String, val model: EditorModel?, val kind: TabKind = T
     var revision by mutableIntStateOf(0)
     /** Bumped only when the text changes (not for caret moves): what the Markdown preview re-parses on. */
     var contentRevision by mutableIntStateOf(0)
+    // A pending jump belongs to this tab, never the view still showing the preceding tab.
+    internal var pendingProblem by mutableStateOf<Diagnostic?>(null)
 }
 
 /**
@@ -386,6 +388,7 @@ class WorkbenchState(
 
     /** File path → problems (from language servers; injected in tests). */
     val diagnostics = mutableStateMapOf<String, List<Diagnostic>>()
+    internal var problemReview by mutableStateOf<Pair<EditorTab, Diagnostic>?>(null)
     val errorCount: Int get() = diagnostics.values.sumOf { d -> d.count { it.severity == 1 } }
     val warningCount: Int get() = diagnostics.values.sumOf { d -> d.count { it.severity == 2 } }
 
@@ -494,7 +497,7 @@ class WorkbenchState(
             val named = (BuiltInThemes + extraThemes).firstOrNull { it.name == settings.colorTheme }
             return when {
                 named != null && !settings.autoDetectColorScheme -> named
-                else -> if (systemDark) DarkModern else LightModern
+                else -> if (systemDark) FerraStackEmber else FerraStackDawn
             }
         }
 
@@ -1100,11 +1103,12 @@ class WorkbenchState(
         if (target >= 0 && target != activeGroupIndex) focusGroup(target) else syncEditorKeyboard()
     }
 
-    fun openFile(path: String, preview: Boolean = true, line: Int? = null) {
+    fun openFile(path: String, preview: Boolean = true, line: Int? = null, problem: Diagnostic? = null) {
         val existing = tabs.indexOfFirst { it.path == path }
         if (existing >= 0) {
             selectTab(existing)
             if (!preview) tabs[existing].preview = false
+            if (problem != null) tabs[existing].pendingProblem = problem
             line?.let { l -> editor?.goToLine(l) }
             return
         }
@@ -1116,6 +1120,7 @@ class WorkbenchState(
             addTab(
                 EditorTab(path, shared.model).also {
                     it.preview = preview
+                    it.pendingProblem = problem
                     it.dirty = shared.dirty
                     it.encoding = shared.encoding
                     it.encodingLabel = shared.encodingLabel
@@ -1123,19 +1128,25 @@ class WorkbenchState(
             )
             return
         }
+        val source = backend
         scope.launch {
             // Reading and the initial parse both happen off the main thread.
             val loaded = withContext(io) {
                 runCatching {
-                    val opened = backend.openText(path)
-                    opened to backend.createModel(opened.text, path.substringAfterLast('/'))
+                    val opened = source.openText(path)
+                    opened to source.createModel(opened.text, path.substringAfterLast('/'))
                 }
+            }
+            if (source !== backend) {
+                loaded.getOrNull()?.second?.close()
+                return@launch
             }
             loaded.onFailure { message = it.message }.onSuccess { (opened, model) ->
                 if (line != null) model.selection = Sel.caret(model.offsetAt(line, 0))
                 addTab(
                     EditorTab(path, model).also {
                         it.preview = preview
+                        it.pendingProblem = problem
                         it.encoding = opened.encoding
                         it.encodingLabel = opened.encodingLabel
                     },
@@ -2008,7 +2019,7 @@ class WorkbenchState(
         }
         cmd(CommandIds.OPEN_SETTINGS_JSON, "Open User Settings (JSON)", "Preferences") { openSettingsJson() }
         cmd(CommandIds.TOGGLE_THEME, "Toggle between Light/Dark Themes", "Preferences") {
-            val next = if (colors.isDark) LightModern else DarkModern
+            val next = if (colors.isDark) FerraStackDawn else FerraStackEmber
             updateSettings { it.copy(colorTheme = next.name, autoDetectColorScheme = false) }
         }
         // Text-editing chords only fire while the editor has focus, so Ctrl+C/V/X/A/Z

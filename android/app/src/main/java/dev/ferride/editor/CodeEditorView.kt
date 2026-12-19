@@ -98,7 +98,12 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
                 field.lineHeight != value.lineHeight
             val wrapChanged = field.wordWrap != value.wordWrap
             field = value
-            if (metricsChanged) updateMetrics()
+            if (metricsChanged) {
+                // Even at the same point size a new face has different advances.
+                layoutCache.clear()
+                maxLineWidth = 0f
+                updateMetrics()
+            }
             if (metricsChanged || wrapChanged) {
                 wrap = null
                 if (value.wordWrap) sx = 0f
@@ -352,14 +357,9 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     private val layoutCache = HashMap<String, Layout>()
-    private var layoutCacheKey = 0f to 0
 
     private fun layout(text: String): Layout {
-        val key = textPaint.textSize to style.tabSize
-        if (key != layoutCacheKey || layoutCache.size > 2048) {
-            layoutCache.clear()
-            layoutCacheKey = key
-        }
+        if (layoutCache.size > 2048) layoutCache.clear()
         return layoutCache.getOrPut(text) { buildLayout(text) }
     }
 
@@ -491,9 +491,10 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
                 val before = graphemes.preceding(col)
                 col = if (before > start) before else graphemes.following(col).let { if (it == BreakIterator.DONE) text.length else it }
             }
-            // Prefer breaking after whitespace.
-            val space = text.lastIndexOf(' ', col - 1)
-            if (space >= start + 1 && space + 1 < col) col = space + 1
+            // Keep a member name with its dot. Skip decimal points, ranges and leading
+            // indentation, and never move a grapheme boundary into a combining sequence.
+            val soft = softBreakBefore(text, start, col)
+            if (soft != col && isGraphemeBoundary(text, soft)) col = soft
             if (col <= start) col = start + 1
             breaks += col
             start = col
@@ -2670,3 +2671,23 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
  * (wrapped lines), the px into that row, and the horizontal scroll (px, no-wrap mode).
  */
 internal class TopAnchor(val line: Int, val col: Int, val offsetPx: Float, val sx: Float = 0f)
+
+/** Last useful source boundary that fits. A long identifier still makes progress. */
+internal fun softBreakBefore(text: String, start: Int, limit: Int): Int {
+    if (limit >= text.length || limit <= start + 1) return limit
+    var sawCode = false
+    var candidate = limit
+    for (i in start until limit) {
+        val ch = text[i]
+        if (ch == ' ' || ch == '\t') {
+            if (sawCode) candidate = i + 1
+        } else {
+            if (sawCode && ch == '.' && text[i - 1] != '.' &&
+                (text[i + 1].isLetter() || text[i + 1] == '_')
+            ) candidate = i
+            sawCode = true
+        }
+    }
+    // If the next token already begins at the right edge, keep this row full.
+    return if (text[limit] == '.' || text[limit].isWhitespace()) limit else candidate
+}

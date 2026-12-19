@@ -182,13 +182,19 @@ fun settingDefs(themeNames: List<String>): List<SettingDef> = listOf(
     ),
     SettingDef(
         Settings.WINDOW_AUTO_DETECT, SettingGroup.Workbench, "Window", "Auto Detect Color Scheme",
-        "Follow the system light/dark mode with Ferride Light/Dark Modern.",
+        "Follow the system appearance with Dawn in light mode and Ember in dark mode.",
         SettingControl.Bool({ it.autoDetectColorScheme }, { s, v -> s.copy(autoDetectColorScheme = v) }),
     ),
     SettingDef(
         Settings.FILES_AUTO_SAVE, SettingGroup.Files, "Files", "Auto Save",
         "Controls auto save of editors that have unsaved changes.",
         SettingControl.Choice(listOf("off", "afterDelay", "onFocusChange"), { it.autoSave }, { s, v -> s.copy(autoSave = v) }),
+        commonlyUsed = true,
+    ),
+    SettingDef(
+        Settings.FERRIDE_PHONE_LAYOUT, SettingGroup.Ferride, "Ferride", "Phone Layout",
+        "Auto hides the tab strip while typing. Choose focus for a single header or tabs to keep the tab strip.",
+        SettingControl.Choice(Settings.PHONE_LAYOUTS, { it.phoneLayout }, { s, v -> s.copy(phoneLayout = v) }),
         commonlyUsed = true,
     ),
     SettingDef(

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FileCopy
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
@@ -84,6 +85,7 @@ import dev.ferride.editor.cursors
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.workbench.CommandIds
 import dev.ferride.workbench.PaletteMode
+import dev.ferride.workbench.problemAtCaret
 import dev.ferride.workbench.PanelTab
 import dev.ferride.workbench.SideView
 import dev.ferride.workbench.TabKind
@@ -500,13 +502,13 @@ private fun ins(s: String, vararg alternates: String) =
     ExtraKey(s, s, alternates.toList()) { _, e -> e.insertText(s) }
 
 private val EXTRA_KEYS: List<ExtraKey> = listOf(
-    ExtraKey("Esc", "Escape") { st, _ -> st.escape() },
-    ExtraKey("⇥", "Tab") { _, e -> e.indent() },
     ExtraKey("←", "Cursor left") { _, e -> e.moveCursor(EditorActions.Direction.Left) },
-    ExtraKey("↑", "Cursor up") { _, e -> e.moveCursor(EditorActions.Direction.Up) },
-    ExtraKey("↓", "Cursor down") { _, e -> e.moveCursor(EditorActions.Direction.Down) },
     ExtraKey("→", "Cursor right") { _, e -> e.moveCursor(EditorActions.Direction.Right) },
     ins("(", "()", "[", "]", "{", "}"),
+    ExtraKey("⇥", "Tab") { _, e -> e.indent() },
+    ExtraKey("Esc", "Escape") { st, _ -> st.escape() },
+    ExtraKey("↑", "Cursor up") { _, e -> e.moveCursor(EditorActions.Direction.Up) },
+    ExtraKey("↓", "Cursor down") { _, e -> e.moveCursor(EditorActions.Direction.Down) },
     ins(")", "]", "}"),
     ins("{", "{}", "}"),
     ins("}"),
@@ -557,6 +559,7 @@ fun SymbolsRow(state: WorkbenchState, leading: (@Composable () -> Unit)? = null)
                 leading()
                 Box(Modifier.width(1.dp).height(24.dp).background(c.panelBorder))
             }
+            EditingActions(state)
             Row(
                 Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
@@ -622,13 +625,6 @@ fun SymbolsRow(state: WorkbenchState, leading: (@Composable () -> Unit)? = null)
                         }
                     }
                 }
-                Box(Modifier.width(1.dp).height(24.dp).background(c.panelBorder))
-                BarIcon(Icons.AutoMirrored.Filled.Undo, "Undo", c.sideBarForeground, size = KEY_SIZE, iconSize = 20.dp) {
-                    state.editor?.undo()
-                }
-                BarIcon(Icons.AutoMirrored.Filled.Redo, "Redo", c.sideBarForeground, size = KEY_SIZE, iconSize = 20.dp) {
-                    state.editor?.redo()
-                }
             }
         }
     }
@@ -650,4 +646,26 @@ internal class KeyAlternatesPosition(private val gap: Int) : PopupPositionProvid
             y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)),
         )
     }
+}
+
+/** Keep the high-frequency actions in place when scrolling to punctuation. */
+@Composable
+private fun EditingActions(state: WorkbenchState) {
+    val c = LocalWorkbenchColors.current
+    val tab = state.activeTab ?: return
+    tab.revision
+    val model = tab.model?.takeUnless { it.isClosed } ?: return
+    val problem = state.problemAtCaret()
+    if (problem != null) {
+        BarIcon(Icons.Outlined.Lightbulb, "Review problem", c.textLinkForeground, size = KEY_SIZE, iconSize = 21.dp) {
+            state.problemReview = tab to problem
+        }
+    }
+    BarIcon(Icons.AutoMirrored.Filled.Undo, "Undo", c.sideBarForeground, size = KEY_SIZE, iconSize = 20.dp, enabled = model.canUndo) {
+        state.editor?.undo()
+    }
+    BarIcon(Icons.AutoMirrored.Filled.Redo, "Redo", c.sideBarForeground, size = KEY_SIZE, iconSize = 20.dp, enabled = model.canRedo) {
+        state.editor?.redo()
+    }
+    Box(Modifier.width(1.dp).height(24.dp).background(c.panelBorder))
 }

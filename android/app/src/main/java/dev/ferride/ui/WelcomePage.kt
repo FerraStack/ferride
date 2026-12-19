@@ -66,9 +66,32 @@ fun WelcomePage(state: WorkbenchState, modifier: Modifier = Modifier) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = if (wide) 64.dp else 24.dp, vertical = if (wide) 48.dp else 28.dp),
         ) {
-            Text("Ferride", color = c.editorForeground, fontSize = if (wide) 40.sp else 32.sp, fontWeight = FontWeight.Light)
-            Text("Editing evolved, in your pocket", color = c.descriptionForeground, fontSize = if (wide) 20.sp else 16.sp)
-            Spacer(Modifier.height(if (wide) 40.dp else 28.dp))
+            Text("Ferride", color = c.editorForeground, fontSize = if (wide) 40.sp else 32.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(if (wide) 28.dp else 18.dp))
+            val previous = state.tabs.lastOrNull { it.kind == dev.ferride.workbench.TabKind.File }
+            if (previous != null) {
+                val interaction = remember { MutableInteractionSource() }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                        .tactilePressSurface(interaction, c.listHoverBackground, 14.dp, c.listActiveSelectionBackground)
+                        .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
+                            state.selectTab(state.tabs.indexOf(previous))
+                        }.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FileIcon(previous.name, c.listActiveSelectionBackground)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Continue editing", fontSize = 12.sp, color = readableOn(c.textLinkForeground, c.listActiveSelectionBackground))
+                        Text(
+                            previous.path.removePrefix(state.backend.root).trimStart('/'),
+                            color = readableOn(c.editorForeground, c.listActiveSelectionBackground),
+                            fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(22.dp))
+            }
             if (wide) {
                 Row(Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f)) {

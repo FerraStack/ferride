@@ -11,7 +11,7 @@ data class Settings(
     val fontSize: Int = 14,
     val fontFamily: String = FONT_JETBRAINS_MONO,
     /** Line-height multiplier (`1.1f..2.0f`). */
-    val lineHeight: Float = 1.35f,
+    val lineHeight: Float = 1.2f,
     val tabSize: Int = 4,
     val insertSpaces: Boolean = true,
     /** `null` = default: on for compact (phone) windows, off otherwise. */
@@ -29,6 +29,8 @@ data class Settings(
     val colorTheme: String = "",
     val autoDetectColorScheme: Boolean = true,
     val extraKeys: Boolean = true,
+    /** Auto keeps the tabs until the keyboard opens. Wide windows always show tabs. */
+    val phoneLayout: String = "auto",
     /** `workbench.startupEditor`: `welcomePage` (default) or `none`. */
     val startupEditor: String = "welcomePage",
     /** Commit author name; empty = the repository's `user.name`. */
@@ -61,6 +63,7 @@ data class Settings(
         WORKBENCH_COLOR_THEME to colorTheme.ifEmpty { null },
         WINDOW_AUTO_DETECT to autoDetectColorScheme,
         FERRIDE_EXTRA_KEYS to extraKeys,
+        FERRIDE_PHONE_LAYOUT to phoneLayout,
         WORKBENCH_STARTUP_EDITOR to startupEditor,
         GIT_USER_NAME to gitUserName.ifEmpty { null },
         GIT_USER_EMAIL to gitUserEmail.ifEmpty { null },
@@ -101,6 +104,7 @@ data class Settings(
         if (colorTheme.isNotEmpty()) o.put(WORKBENCH_COLOR_THEME, colorTheme)
         o.put(WINDOW_AUTO_DETECT, autoDetectColorScheme)
         o.put(FERRIDE_EXTRA_KEYS, extraKeys)
+        o.put(FERRIDE_PHONE_LAYOUT, phoneLayout)
         o.put(WORKBENCH_STARTUP_EDITOR, startupEditor)
         if (gitUserName.isNotEmpty()) o.put(GIT_USER_NAME, gitUserName)
         if (gitUserEmail.isNotEmpty()) o.put(GIT_USER_EMAIL, gitUserEmail)
@@ -129,6 +133,8 @@ data class Settings(
         const val WORKBENCH_COLOR_THEME = "workbench.colorTheme"
         const val WINDOW_AUTO_DETECT = "window.autoDetectColorScheme"
         const val FERRIDE_EXTRA_KEYS = "ferride.extraKeys.enabled"
+        const val FERRIDE_PHONE_LAYOUT = "ferride.phoneLayout"
+        val PHONE_LAYOUTS = listOf("auto", "focus", "tabs")
         const val WORKBENCH_STARTUP_EDITOR = "workbench.startupEditor"
         const val GIT_USER_NAME = "git.user.name"
         const val GIT_USER_EMAIL = "git.user.email"
@@ -139,7 +145,7 @@ data class Settings(
         private val KNOWN = setOf(
             EDITOR_FONT_SIZE, EDITOR_FONT_FAMILY, EDITOR_LINE_HEIGHT, EDITOR_TAB_SIZE, EDITOR_INSERT_SPACES, EDITOR_WORD_WRAP, EDITOR_LINE_NUMBERS,
             EDITOR_MINIMAP, EDITOR_STICKY_SCROLL, EDITOR_INDENT_GUIDES, EDITOR_LINE_HIGHLIGHT, EDITOR_BRACKET_PAIRS, FILES_AUTO_SAVE,
-            WORKBENCH_COLOR_THEME, WINDOW_AUTO_DETECT, FERRIDE_EXTRA_KEYS, WORKBENCH_STARTUP_EDITOR,
+            WORKBENCH_COLOR_THEME, WINDOW_AUTO_DETECT, FERRIDE_EXTRA_KEYS, FERRIDE_PHONE_LAYOUT, WORKBENCH_STARTUP_EDITOR,
             GIT_USER_NAME, GIT_USER_EMAIL, GIT_SMART_COMMIT, FERRIDE_LSP_ENABLED, FERRIDE_LSP_SERVERS,
         )
 
@@ -173,6 +179,7 @@ data class Settings(
                 colorTheme = o.optString(WORKBENCH_COLOR_THEME, ""),
                 autoDetectColorScheme = o.optBoolean(WINDOW_AUTO_DETECT, d.autoDetectColorScheme),
                 extraKeys = o.optBoolean(FERRIDE_EXTRA_KEYS, d.extraKeys),
+                phoneLayout = o.optString(FERRIDE_PHONE_LAYOUT).takeIf { it in PHONE_LAYOUTS } ?: d.phoneLayout,
                 startupEditor = o.optString(WORKBENCH_STARTUP_EDITOR, d.startupEditor),
                 gitUserName = o.optString(GIT_USER_NAME, ""),
                 gitUserEmail = o.optString(GIT_USER_EMAIL, ""),

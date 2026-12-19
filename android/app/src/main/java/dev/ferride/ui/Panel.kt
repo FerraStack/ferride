@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,7 +76,8 @@ import kotlinx.coroutines.withContext
 fun Panel(
     state: WorkbenchState,
     modifier: Modifier = Modifier,
-    onResizeByPx: ((Float) -> Unit)? = null,
+    onResizeStart: (() -> Unit)? = null,
+    onResizeDrag: ((Float) -> Unit)? = null,
     onToggleExpand: (() -> Unit)? = null,
 ) {
     val c = LocalWorkbenchColors.current
@@ -82,21 +85,32 @@ fun Panel(
     val liveTerminal = state.panelTab == PanelTab.Terminal && state.ferrux is FerruxStatus.Ready
     Column(modifier.fillMaxWidth().background(c.panelBackground)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.panelBorder))
-        if (onResizeByPx != null) {
+        if (onResizeDrag != null) {
+            val start = rememberUpdatedState(onResizeStart)
+            val resize = rememberUpdatedState(onResizeDrag)
+            val toggle = rememberUpdatedState(onToggleExpand)
             Box(
                 Modifier
                     .fillMaxWidth()
                     .height(14.dp)
                     .pointerInput(Unit) {
+                        var total = 0f
                         detectVerticalDragGestures(
-                            onDragStart = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
-                            onVerticalDrag = { _, dragAmount -> onResizeByPx(dragAmount) },
+                            onDragStart = {
+                                total = 0f
+                                start.value?.invoke()
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            },
+                            onVerticalDrag = { _, dragAmount ->
+                                total += dragAmount
+                                resize.value(total)
+                            },
                         )
                     }
                     .pointerInput(Unit) {
                         detectTapGestures(onDoubleTap = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onToggleExpand?.invoke()
+                            toggle.value?.invoke()
                         })
                     },
                 contentAlignment = Alignment.Center,
@@ -422,10 +436,12 @@ private fun ProblemsList(state: WorkbenchState) {
                     CountBadge(list.size)
                 }
             }
-            items(list.sortedWith(compareBy({ it.line }, { it.startColumn })), key = { "d:$path:${it.line}:${it.startColumn}:${it.message}" }) { d ->
+            itemsIndexed(list.sortedWith(compareBy({ it.line }, { it.startColumn })), key = { i, _ -> "d:$path:$i" }) { _, d ->
                 Row(
                     Modifier.fillMaxWidth()
-                        .clickable { state.openFile(path, preview = true, line = d.line) }
+                        .clickable(role = Role.Button, onClickLabel = "Show problem in editor") {
+                            state.openFile(path, preview = true, problem = d)
+                        }
                         .padding(start = 22.dp, top = 3.dp, bottom = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

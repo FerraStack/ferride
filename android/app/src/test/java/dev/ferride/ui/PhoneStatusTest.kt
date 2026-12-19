@@ -223,19 +223,22 @@ class PhoneStatusTest {
     }
 
     @Test
-    fun theKeysRowKeepsTheButtonPinnedAndItsRightmostKeysAndAlternatesWork() {
+    fun theKeysRowKeepsStatusAndHistoryPinnedAndItsAlternatesWork() {
         workbench(keyboard = true)
         // The button stays at the left while the keys scroll under it.
         compose.onNodeWithTag(PHONE_STATUS_BUTTON_TAG).assertIsDisplayed()
         compose.onNodeWithContentDescription("Undo").assertHasClickAction()
-        compose.onNodeWithContentDescription("Redo").performScrollTo().assertHasClickAction()
+        compose.onNodeWithContentDescription("Redo").assertIsDisplayed().assertHasClickAction()
+        compose.onNodeWithContentDescription(",").performScrollTo()
+        compose.onNodeWithContentDescription("Undo").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Redo").assertIsDisplayed()
         openPanel()
         compose.onNodeWithTag(PHONE_STATUS_SHEET_TAG).assertIsDisplayed()
         pressBack()
 
         // Long press on "(" opens its alternates in a popup. Choosing one (which inserts "()") is covered by the
         // symbols audit in UiAuditScreenshotTest, so this test only proves the popup opens from the keys row.
-        // The keys row was scrolled to Redo above, so "(" is off-screen until it is scrolled back into view.
+        // The keys row was scrolled to the comma above, so "(" is off-screen until it is scrolled back into view.
         compose.onNodeWithContentDescription("(").performScrollTo().performTouchInput { longClick() }
         compose.waitForIdle()
         compose.onNode(isPopup()).assertExists()
