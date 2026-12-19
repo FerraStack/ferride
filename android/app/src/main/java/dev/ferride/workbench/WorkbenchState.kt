@@ -1524,13 +1524,13 @@ class WorkbenchState(
     }
 
     /**
-     * Saves a tab. The version is captured before the (async) write, so edits
+     * Saves a tab. Its history position is captured before the write, so edits
      * typed while writing stay dirty. [then] runs after a successful save.
      */
     fun save(tab: EditorTab? = activeTab, then: () -> Unit = {}) {
         tab ?: return
         val model = tab.model ?: return
-        val version = model.version
+        val savePoint = model.captureSavePoint()
         val text = model.text()
         if (tab.kind == TabKind.SettingsJson) {
             runCatching { settingsStore.write(text) }
@@ -1544,7 +1544,7 @@ class WorkbenchState(
                         onFailure = { settingsError = it.message; message = "settings.json has errors: ${it.message}" },
                     )
                     if (!model.isClosed) {
-                        model.markSaved(version)
+                        model.markSaved(savePoint)
                         allTabs.filter { it.model === model }.forEach { it.dirty = model.isDirty }
                     }
                     log("Saved settings.json")
@@ -1557,7 +1557,7 @@ class WorkbenchState(
             val r = withContext(io) { runCatching { backend.writeText(tab.path, text, tab.encoding) } }
             r.onSuccess {
                 if (!model.isClosed) {
-                    model.markSaved(version)
+                    model.markSaved(savePoint)
                     allTabs.filter { it.model === model }.forEach { it.dirty = model.isDirty }
                 }
                 log("Saved ${tab.name}")
@@ -2215,13 +2215,13 @@ class WorkbenchState(
             it.encoding = encoding
             it.encodingLabel = label
         }
+        val savePoint = model.captureSavePoint()
         val text = model.text()
-        val version = model.version
         scope.launch {
             val r = withContext(io) { runCatching { backend.writeText(tab.path, text, encoding) } }
             r.onSuccess {
                 if (!model.isClosed) {
-                    model.markSaved(version)
+                    model.markSaved(savePoint)
                     allTabs.filter { it.model === model }.forEach { it.dirty = model.isDirty }
                 }
                 log("Saved ${tab.name} as $label")

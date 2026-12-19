@@ -105,7 +105,7 @@ pub struct Buffer {
     selections: Selections,
     history: History,
     version: u64,
-    saved_version: u64,
+    saved_content_version: u64,
     line_ending: LineEnding,
     /// Fixed "now" for undo grouping (tests); `None` uses the system clock.
     clock: Option<Instant>,
@@ -131,7 +131,7 @@ impl Buffer {
             selections: Selections::default(),
             history: History::default(),
             version: 0,
-            saved_version: 0,
+            saved_content_version: 0,
             line_ending,
             clock: None,
             change_log: None,
@@ -366,18 +366,28 @@ impl Buffer {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.version != self.saved_version
+        self.history.content_version() != self.saved_content_version
+    }
+
+    /// Capture the history position alongside the text being written. Sealing
+    /// now keeps later typing out of the step even while the save is pending.
+    pub fn save_point(&mut self) -> u64 {
+        self.history.seal();
+        self.history.content_version()
     }
 
     pub fn mark_saved(&mut self) {
-        self.mark_saved_at(self.version);
+        self.saved_content_version = self.save_point();
     }
 
-    /// Marks the content as of `version` as saved (an async save captures the
-    /// version it wrote; edits made meanwhile stay dirty).
+    /// Commit a save point only after a successful write. Also accept callers
+    /// passing the current monotonic version, including just after undo/redo.
     pub fn mark_saved_at(&mut self, version: u64) {
-        self.saved_version = version;
-        self.history.seal();
+        if version == self.version {
+            self.mark_saved();
+        } else if version < self.version {
+            self.saved_content_version = version;
+        }
     }
 
     // ----- line-ending hygiene -------------------------------------------
@@ -457,6 +467,7 @@ impl Buffer {
             changes,
             selections_before: before,
             selections_after: after,
+            content_version: self.version,
             mergeable: kind == EditKind::Typing,
         };
         if kind == EditKind::Joined {

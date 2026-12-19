@@ -365,6 +365,98 @@ fn lone_cr_is_not_a_line_break() {
 }
 
 #[test]
+fn undo_finds_the_saved_content_without_rewinding_lsp_versions() {
+    let mut b = Buffer::new("use std::io;\n");
+    let before = b.text();
+    b.apply(vec![Edit::insert(0, "//! Counts words.\n")], EditKind::Other)
+        .unwrap();
+    let applied = b.version();
+    assert!(b.is_dirty());
+    b.undo().unwrap();
+    assert!(b.version() > applied);
+    assert_eq!(b.text(), before);
+    assert!(!b.is_dirty());
+    let undone = b.version();
+    b.redo().unwrap();
+    assert!(b.version() > undone);
+    assert!(b.is_dirty());
+    b.mark_saved();
+    b.undo().unwrap();
+    assert!(b.is_dirty());
+    b.redo().unwrap();
+    assert!(!b.is_dirty());
+    b.undo().unwrap();
+    b.insert_at_selections("// another branch\n", EditKind::Other);
+    assert!(!b.can_redo());
+    assert!(
+        b.is_dirty(),
+        "a new branch at the same undo depth has different text"
+    );
+}
+
+#[test]
+fn undoing_one_fix_keeps_earlier_edits_dirty() {
+    let mut b = Buffer::new("");
+    b.insert_at_selections("in progress", EditKind::Typing);
+    b.insert_at_selections(" corrected", EditKind::Other);
+    b.undo().unwrap();
+    assert_eq!(b.text(), "in progress");
+    assert!(b.is_dirty());
+    b.undo().unwrap();
+    assert!(!b.is_dirty());
+}
+
+#[test]
+fn a_save_in_flight_separates_text_and_survives_undo_redo() {
+    let mut b = Buffer::new("");
+    b.set_clock(Some(Instant::now()));
+    b.insert_at_selections("a", EditKind::Typing);
+    b.insert_at_selections("b", EditKind::Typing);
+    let saved = b.save_point();
+    b.insert_at_selections("c", EditKind::Typing);
+    b.mark_saved_at(saved);
+    assert!(b.is_dirty());
+    b.undo().unwrap();
+    assert_eq!(b.text(), "ab");
+    assert!(!b.is_dirty());
+    b.undo().unwrap();
+    assert!(b.is_dirty());
+    b.redo().unwrap();
+    assert!(!b.is_dirty());
+    let after_redo = b.save_point();
+    b.insert_at_selections("d", EditKind::Other);
+    b.mark_saved_at(after_redo);
+    assert!(b.is_dirty());
+    b.undo().unwrap();
+    assert!(!b.is_dirty());
+}
+
+#[test]
+fn coalesced_and_joined_edits_advance_the_content_identity() {
+    let mut b = Buffer::new("");
+    b.set_clock(Some(Instant::now()));
+    b.insert_at_selections("a", EditKind::Typing);
+    let first = b.version();
+    b.insert_at_selections("b", EditKind::Typing);
+    b.mark_saved_at(first);
+    assert!(
+        b.is_dirty(),
+        "the merged transaction now contains another character"
+    );
+    let second = b.save_point();
+    b.insert_at_selections("!", EditKind::Joined);
+    b.mark_saved_at(second);
+    assert!(b.is_dirty());
+    b.mark_saved();
+    b.undo().unwrap();
+    assert_eq!(b.text(), "");
+    assert!(b.is_dirty());
+    b.redo().unwrap();
+    assert_eq!(b.text(), "ab!");
+    assert!(!b.is_dirty());
+}
+
+#[test]
 fn mark_saved_at_older_version_stays_dirty() {
     let mut b = Buffer::new("");
     b.insert_at_selections("a", EditKind::Other);

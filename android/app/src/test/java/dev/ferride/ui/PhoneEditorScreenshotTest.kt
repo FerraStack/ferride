@@ -86,9 +86,16 @@ class PhoneEditorScreenshotTest {
         compose.waitForIdle()
         captureScreenRoboImage("build/outputs/roborazzi/phone_quick_fix_dark.png")
         compose.onNodeWithText("Apply fix").performClick()
-        compose.runOnIdle { assertEquals(before.replace("word_count()", "word_counts()"), state.activeModel!!.text()) }
+        compose.runOnIdle {
+            assertEquals(before.replace("word_count()", "word_counts()"), state.activeModel!!.text())
+            assertTrue(state.activeTab!!.dirty)
+        }
         compose.onNodeWithContentDescription("Undo").performClick()
-        compose.runOnIdle { assertEquals(before, state.activeModel!!.text()) }
+        compose.runOnIdle {
+            assertEquals(before, state.activeModel!!.text())
+            assertFalse(state.activeTab!!.dirty)
+            assertFalse(state.activeModel!!.isDirty)
+        }
     }
 
     @Test

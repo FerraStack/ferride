@@ -185,9 +185,12 @@ while IFS= read -r line; do
       case "$body" in
         *"\"method\":\"initialize\""*)
           send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"hoverProvider\":true,\"documentFormattingProvider\":true,\"codeActionProvider\":true},\"serverInfo\":{\"name\":\"e2e-mock-lsp\",\"version\":\"1.0\"}}}" ;;
-        *"\"method\":\"textDocument/didOpen\""*)
+        *"\"method\":\"textDocument/didOpen\""*|*"\"method\":\"textDocument/didChange\""*)
           uri=$(printf "%s" "$body" | sed -n "s/.*\"uri\":\"\([^\"]*\)\".*/\1/p")
-          send "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"$uri\",\"diagnostics\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":2}},\"severity\":1,\"source\":\"rustc\",\"code\":\"missing_docs\",\"message\":\"Missing crate documentation\"}]}}" ;;
+          # Full sync: report the problem again only when the module comment is absent.
+          diagnostics='[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":2}},"severity":1,"source":"rustc","code":"missing_docs","message":"Missing crate documentation"}]'
+          case "$body" in *'//! Counts words.'*) diagnostics='[]' ;; esac
+          send "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"$uri\",\"diagnostics\":$diagnostics}}" ;;
         *"\"method\":\"textDocument/codeAction\""*)
           start='{"line":0,"character":0}'
           send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":[{\"title\":\"Document this module\",\"kind\":\"quickfix\",\"edit\":{\"changes\":{\"$uri\":[{\"range\":{\"start\":$start,\"end\":$start},\"newText\":\"//! Counts words.\\n\"}]}}}]}" ;;
@@ -248,10 +251,12 @@ read -r px py < <(ui_dump | center_of "Apply fix") || fail "no Apply fix button"
 adb shell input tap "$px" "$py"
 expect_no_text "Apply fix" "the review is dismissed"
 expect_text "//! Counts words." "the change is in the editor"
+expect_no_text "Missing crate documentation" "the server cleared the resolved problem"
 adb exec-out screencap -p > "$OUT/e2e_lsp_applied.png"
 adb shell input keycombination 113 54 # Ctrl+Z
 expect_no_text "//! Counts words." "one Undo reverts the change"
 expect_text "collections::HashMap;" "the original import is still present"
+expect_text "Missing crate documentation" "the server reported the problem again after Undo"
 adb exec-out screencap -p > "$OUT/e2e_lsp_undone.png"
 log "ok: reviewed an LSP edit, applied it and undid it"
 if [ -n "$recorder" ]; then
@@ -282,7 +287,12 @@ fi
 sleep 1
 expect_no_text "e2e hover info" "hover card closed by its Dismiss button"
 log "ok: LSP hover displayed and dismissed from its button"
+expect_no_text "Unsaved changes" "undo reached the saved revision"
 
+# Undo restores the diagnostic selection within "use". Start completion on
+# the empty line after the import so that selection cannot filter out the mock item.
+adb shell input keyevent 123 # MOVE_END
+adb shell input keyevent 22 # DPAD_RIGHT
 run_palette_command "Trigger%sSuggest"
 expect_text "e2e_println" "Completion popup shows LSP suggestion"
 adb exec-out screencap -p > "$OUT/e2e_lsp_completion.png"
@@ -293,6 +303,7 @@ else
   adb shell input keyevent 66
 fi
 sleep 1
+expect_text "e2e_println!()" "the completion was inserted into the editor"
 run_palette_command "File:%sSave"
 alive "LSP completion and save"
 log "ok: LSP completion accepted and saved"

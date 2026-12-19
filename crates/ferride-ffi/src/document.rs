@@ -552,12 +552,16 @@ impl Document {
         self.lock().buffer.is_dirty()
     }
 
+    /// Pair this value with the text captured for an asynchronous write.
+    pub fn save_point(&self) -> i64 {
+        self.lock().buffer.save_point() as i64
+    }
+
     pub fn mark_saved(&self) {
         self.lock().buffer.mark_saved();
     }
 
-    /// Marks `version` as the saved one (use the version captured before an
-    /// async write, so edits typed during the write stay dirty).
+    /// Acknowledge a successfully written save point or the current version.
     pub fn mark_saved_version(&self, version: i64) {
         self.lock().buffer.mark_saved_at(version.max(0) as u64);
     }

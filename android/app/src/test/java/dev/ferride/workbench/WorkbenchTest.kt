@@ -240,6 +240,36 @@ class WorkbenchTest {
     }
 
     @Test
+    fun savingAfterUndoAndTypingDuringTheWriteTracksTheSavedContentInBothGroups() {
+        lateinit var state: WorkbenchState
+        val backend = FakeWorkspaceBackend(onWrite = { state.activeModel!!.insert("next", true) })
+        state = WorkbenchState(backend, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+        state.compactWindow = false
+        state.openFile("${backend.root}/README.md")
+        val first = state.activeTab!!
+        val model = requireNotNull(first.model)
+        model.insert("draft", false)
+        val draft = model.text()
+        model.insert("fix", false)
+        assertTrue(model.undo())
+        state.onEditorChanged(first, true)
+        assertTrue(first.dirty)
+        state.splitEditor()
+        val second = state.activeTab!!
+        assertTrue(first !== second && second.model === model)
+        state.save(second)
+        assertTrue(first.dirty && second.dirty)
+        assertTrue(model.undo())
+        state.onEditorChanged(second, true)
+        assertEquals(draft, model.text())
+        assertFalse(first.dirty)
+        assertFalse(second.dirty)
+        assertTrue(model.redo())
+        state.onEditorChanged(second, true)
+        assertTrue(first.dirty && second.dirty)
+    }
+
+    @Test
     fun closingADirtyTabAsks() {
         val s = state()
         s.openFile("${s.backend.root}/README.md")

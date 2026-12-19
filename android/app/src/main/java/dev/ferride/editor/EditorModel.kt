@@ -144,8 +144,10 @@ interface EditorModel {
     fun undo(): Boolean
     fun redo(): Boolean
     fun sealUndoGroup()
-    /** Marks [version] (captured before an async write) as saved. */
-    fun markSaved(version: Long = this.version)
+    /** Stable history position for an asynchronous save, even after an undo. */
+    fun captureSavePoint(): Long = version
+    /** Mark the captured save point only once its text has reached disk. */
+    fun markSaved(version: Long = captureSavePoint())
     /** True after [close]; a closed model must not be touched. */
     val isClosed: Boolean
     /** Native Rust document for incremental LSP sync; null for fakes and previews. */
@@ -279,6 +281,7 @@ class RustEditorModel(private val doc: Document, override val fileName: String) 
     override fun undo(): Boolean = doc.undo().changed
     override fun redo(): Boolean = doc.redo().changed
     override fun sealUndoGroup() = doc.sealUndoGroup()
+    override fun captureSavePoint(): Long = doc.savePoint()
     override fun markSaved(version: Long) = doc.markSavedVersion(version)
 
     override var isClosed: Boolean = false

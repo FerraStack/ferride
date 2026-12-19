@@ -327,6 +327,25 @@ fn mark_saved_version_keeps_later_edits_dirty() {
 }
 
 #[test]
+fn asynchronous_save_after_undo_uses_the_same_history_point() {
+    let doc = Document::new("".into(), None);
+    doc.insert("draft".into(), false);
+    doc.insert(" second edit".into(), false);
+    assert!(doc.undo().changed);
+    let point = doc.save_point();
+    let before = doc.version();
+    doc.insert(" while saving".into(), true);
+    doc.mark_saved_version(point);
+    assert!(doc.is_dirty());
+    assert!(doc.undo().changed);
+    assert_eq!(doc.text(), "draft");
+    assert!(doc.version() > before);
+    assert!(!doc.is_dirty());
+    doc.redo();
+    assert!(doc.is_dirty());
+}
+
+#[test]
 fn grapheme_navigation_in_utf16() {
     // "a" + family (8 UTF-16 units: three surrogate pairs + two ZWJs) + "b".
     let doc = Document::new("a👨\u{200D}👩\u{200D}👧b".into(), None);
