@@ -159,7 +159,9 @@ def verify_export():
 def first_exchange():
     # The timeline follows streaming replies. Scroll to the beginning of this
     # one-turn test, then compare both full strings in the accessibility tree.
-    for _ in range(9):
+    if "mInputShown=true" in shell("dumpsys", "input_method"):
+        shell("input", "keyevent", 4)
+    for _ in range(18):
         root = dump()
         texts = [n.get("text", "") for n in root.iter("node") if n.get("package") == fe and n.get("text")]
         if "Once upon a time" in texts and "You" in texts and "Lomio" in texts:
@@ -187,16 +189,18 @@ def verify_continuation():
     if match(dump(), "^Open Local Chat$") is not None:
         tap("^Open Local Chat$")
     wait("Local Chat · linked")
-    tap("^Chat options$")
-    tap("^Refresh linked chat$")
-    for _ in range(10):
+    # Returning to a saved chat should be enough, without touching Refresh.
+    for _ in range(18):
         root = dump()
         texts = [n.get("text", "") for n in root.iter("node") if n.get("package") == fe and n.get("text")]
         if "A blue bird" in texts:
             answer = texts[texts.index("A blue bird") + 1:]
             if len(answer) >= 2 and answer[0] == "Lomio" and answer[1].strip():
                 frame("linked-refreshed")
-                print("Linked chat: reply in Lomio and refresh in Ferride OK", flush=True)
+                tap("^Chat options$")
+                tap("^Stop saving to Lomio$")
+                wait("Future messages stay in Ferride")
+                print("Linked chat: continue in Lomio, auto-refresh in Ferride, stop saving OK", flush=True)
                 return
         if match(root, "^Latest reply$") is not None:
             tap("^Latest reply$")
@@ -204,13 +208,6 @@ def verify_continuation():
             shell("input", "swipe", width // 2, int(height * .20), width // 2, int(height * .76), 410)
         time.sleep(1)
     raise RuntimeError("The new turn from Lomio did not appear")
-
-
-def add_model():
-    # Older Lomio debug builds exposed an unlabeled floating action button.
-    button = match(dump(), "^Add model$")
-    coords = point(button) if button is not None else (int(width * .79), int(height * .93))
-    shell("input", "tap", *coords)
 
 
 def verify_pal_lookup():
@@ -232,7 +229,7 @@ def verify_pal_lookup():
     tap("^Open menu$")
     tap("^Models$")
     wait("^On this device$")
-    add_model()
+    tap("^Add model$")
     tap("^From PocketPal AI$")
     tap("^Choose Pal JSON$")
     tap(r"^test-pal\.json$")
@@ -280,7 +277,7 @@ def verify():
     tap("^Open menu$")
     tap("^Models$")
     wait("^On this device$")
-    add_model()
+    tap("^Add model$")
     tap("^From PocketPal AI$")
     tap("^Choose a GGUF file$")
     try:

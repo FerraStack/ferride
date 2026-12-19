@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -175,7 +176,7 @@ private fun ChatHeader(
                         chat.linked -> "Local Chat · linked"
                         else -> "Local Chat · Lomio"
                     },
-                    color = c.activityBarInactiveForeground, fontSize = 12.sp, lineHeight = 16.sp,
+                    color = readableOn(c.activityBarInactiveForeground, c.activityBarBackground), fontSize = 12.sp, lineHeight = 16.sp,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val modelName = when {
@@ -383,6 +384,7 @@ private fun ChatComposer(state: WorkbenchState) {
     var picker by remember { mutableStateOf(false) }
     var inspecting by remember { mutableStateOf(false) }
     val generating = chat.operation == Wire.ASK
+    val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     Column(Modifier.fillMaxWidth().background(c.sideBarBackground).padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -450,7 +452,7 @@ private fun ChatComposer(state: WorkbenchState) {
                 value = chat.draft, onValueChange = { if (it.length <= 12_000) chat.draft = it },
                 readOnly = chat.busy, maxLines = 4, modifier = Modifier.weight(1f).testTag("assistant-prompt"),
                 shape = RoundedCornerShape(16.dp),
-                placeholder = { Text(if (chat.editing) "Describe the change" else "Ask about code", color = c.descriptionForeground) },
+                placeholder = { Text(if (chat.editing) "Describe the change" else "Ask about code", color = readableOn(c.descriptionForeground, c.inputBackground)) },
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = c.inputForeground, unfocusedTextColor = c.inputForeground,
                     focusedBorderColor = c.focusBorder, unfocusedBorderColor = c.inputBorder,
@@ -464,7 +466,11 @@ private fun ChatComposer(state: WorkbenchState) {
                     if (generating) chat.stop()
                     else {
                         chat.send(state)
-                        if (chat.busy) keyboard?.hide()
+                        if (chat.busy) {
+                            // The read-only transition can otherwise reopen the IME over long replies.
+                            focus.clearFocus()
+                            keyboard?.hide()
+                        }
                     }
                 }, enabled = enabled,
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = c.buttonBackground, contentColor = c.buttonForeground),

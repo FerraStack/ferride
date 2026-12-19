@@ -92,7 +92,7 @@ internal fun ExtensionsWindow(state: WorkbenchState) {
                     if (manager.installed.isEmpty()) {
                         item {
                             Text("No extensions installed", color = c.editorForeground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Browse Open VSX or import a .vsix file from your device.", color = c.descriptionForeground, fontSize = 14.sp)
+                            Text("Browse Open VSX or import a .vsix file from your device.", color = readableOn(c.descriptionForeground, c.editorBackground), fontSize = 14.sp)
                         }
                     }
                     items(manager.installed, key = { it.id }) { PackDetail(manager, it, false, state.settings.colorTheme) }
@@ -148,7 +148,7 @@ private fun Catalog(manager: ExtensionManager, modifier: Modifier) {
             OutlinedTextField(
                 value = manager.query, onValueChange = { manager.filters(manager.category, it) },
                 modifier = Modifier.fillMaxWidth().testTag("open-vsx-query"), singleLine = true, readOnly = !ready,
-                placeholder = { Text("Search ${manager.category.name.lowercase()}", color = c.descriptionForeground) },
+                placeholder = { Text("Search ${manager.category.name.lowercase()}", color = readableOn(c.descriptionForeground, c.inputBackground)) },
                 trailingIcon = {
                     IconButton(onClick = ::search, enabled = ready) {
                         Icon(Icons.Default.Search, "Search Open VSX", tint = c.textLinkForeground)
@@ -170,7 +170,7 @@ private fun Catalog(manager: ExtensionManager, modifier: Modifier) {
             }
             Text(
                 "Color themes and snippets only. Search sends your query to Open VSX. Preview downloads the package for a compatibility check.",
-                color = c.descriptionForeground, fontSize = 13.sp, lineHeight = 18.sp,
+                color = readableOn(c.descriptionForeground, c.editorBackground), fontSize = 13.sp, lineHeight = 18.sp,
             )
         }
         item {
@@ -181,7 +181,7 @@ private fun Catalog(manager: ExtensionManager, modifier: Modifier) {
                     if (results == null) search() else manager.filters(manager.category, "")
                 }) { Text(if (results == null) "Search catalog" else "Clear", color = c.textLinkForeground) }
             }
-            if (results != null) Text("Some results may require the VS Code runtime.", color = c.descriptionForeground, fontSize = 12.sp)
+            if (results != null) Text("Some results may require the VS Code runtime.", color = readableOn(c.descriptionForeground, c.editorBackground), fontSize = 12.sp)
         }
         if (results?.isEmpty() == true) item { Text("No matches. Try another search.", color = c.editorForeground) }
         items(results ?: manager.category.picks, key = { it.release.id }) { item ->
@@ -204,7 +204,7 @@ private fun CatalogListing(item: Listing, manager: ExtensionManager) {
             Icon(Icons.Outlined.Extension, null, tint = c.textLinkForeground, modifier = Modifier.size(22.dp))
             Text(item.title, color = c.sideBarForeground, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        Text("${item.release.publisher}  ·  v${item.release.version}", color = c.descriptionForeground, fontSize = 13.sp)
+        Text("${item.release.publisher}  ·  v${item.release.version}", color = readableOn(c.descriptionForeground, c.sideBarBackground), fontSize = 13.sp)
         if (item.description.isNotBlank()) {
             Text(item.description, fontSize = 14.sp, lineHeight = 19.sp, color = c.sideBarForeground, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
@@ -227,14 +227,14 @@ private fun PackDetail(manager: ExtensionManager, pack: Pack, preview: Boolean, 
     Column(Modifier.fillMaxWidth().background(c.sideBarBackground, RoundedCornerShape(14.dp)).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Text(pack.title, color = c.sideBarForeground, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-        Text("${pack.id}  ·  v${pack.release.version}", fontSize = 13.sp, color = c.descriptionForeground)
+        Text("${pack.id}  ·  v${pack.release.version}", fontSize = 13.sp, color = readableOn(c.descriptionForeground, c.sideBarBackground))
         Text(
             if (pack.fromRegistry) "Open VSX · SHA-256 checked" else "Local VSIX · publisher unverified",
-            color = if (pack.fromRegistry) c.textLinkForeground else c.warningForeground, fontSize = 13.sp,
+            color = readableOn(if (pack.fromRegistry) c.textLinkForeground else c.warningForeground, c.sideBarBackground), fontSize = 13.sp,
         )
         if (previous != null) {
             Text("This replaces v${previous.release.version} from ${if (previous.fromRegistry) "Open VSX" else "a local file"}.",
-                color = c.warningForeground, fontSize = 14.sp)
+                color = readableOn(c.warningForeground, c.sideBarBackground), fontSize = 14.sp)
         }
         if (!preview) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -248,7 +248,7 @@ private fun PackDetail(manager: ExtensionManager, pack: Pack, preview: Boolean, 
                 Row(Modifier.fillMaxWidth().background(theme.editorBackground, RoundedCornerShape(9.dp)).padding(horizontal = 10.dp, vertical = 5.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(theme.name.substringBeforeLast(" · "), color = theme.editorForeground, fontSize = 14.sp)
+                        Text(theme.name.substringBeforeLast(" · "), color = readableOn(theme.editorForeground, theme.editorBackground), fontSize = 14.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                             listOf(theme.editorForeground, theme.textLinkForeground, theme.buttonBackground, theme.errorForeground).forEach { color ->
                                 Box(Modifier.size(12.dp).background(color, CircleShape).border(0.5.dp, theme.editorForeground.copy(alpha = 0.4f), CircleShape))
@@ -257,7 +257,7 @@ private fun PackDetail(manager: ExtensionManager, pack: Pack, preview: Boolean, 
                     }
                     if (!preview && pack.enabled) {
                         TextButton(onClick = { manager.applyTheme(theme.name) }, enabled = ready) {
-                            Text(if (active == theme.name) "Active" else "Use", color = theme.editorForeground)
+                            Text(if (active == theme.name) "Active" else "Use", color = readableOn(theme.editorForeground, theme.editorBackground))
                         }
                     }
                 }
@@ -265,12 +265,12 @@ private fun PackDetail(manager: ExtensionManager, pack: Pack, preview: Boolean, 
         }
         if (pack.snippets.isNotEmpty()) {
             Text(if (pack.snippetCount == 1) "1 snippet" else "${pack.snippetCount} snippets", color = c.sideBarForeground, fontWeight = FontWeight.SemiBold)
-            Text(pack.snippets.keys.joinToString(), color = c.descriptionForeground, fontSize = 13.sp)
+            Text(pack.snippets.keys.joinToString(), color = readableOn(c.descriptionForeground, c.sideBarBackground), fontSize = 13.sp)
             pack.snippets.values.first().take(3).forEach { snippet ->
                 Text(snippet.prefixes.joinToString("  ") + "  ·  " + snippet.name,
                     color = c.textLinkForeground, fontFamily = FontFamily.Monospace, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Text("Type a prefix in the editor or run Insert Snippet.", color = c.descriptionForeground, fontSize = 13.sp)
+            Text("Type a prefix in the editor or run Insert Snippet.", color = readableOn(c.descriptionForeground, c.sideBarBackground), fontSize = 13.sp)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { license = true }, modifier = Modifier.weight(1f)) {
