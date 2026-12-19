@@ -14,7 +14,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -210,7 +210,8 @@ class PhoneEditorScreenshotTest {
         compose.runOnIdle { state.openFile(first.path, line = 2) }
         compose.runOnIdle {
             assertSame(first, state.activeTab)
-            assertEquals(Sel.caret(first.model!!.lineStart(2)), first.model!!.selection)
+            val model = requireNotNull(first.model)
+            assertEquals(Sel.caret(model.lineStart(2)), model.selection)
         }
     }
 

@@ -5,9 +5,15 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      lomio_commit:
+        description: "Optional full FerraStack/lomio commit SHA to test Explain on a fresh Android install"
+        type: string
+        required: false
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # A manual companion test must not cancel the regular checks for the same branch.
+  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.lomio_commit && '-lomio' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -317,6 +323,65 @@ jobs:
         with:
           name: ferrux-e2e-output
           path: e2e-ferrux/
+          if-no-files-found: warn
+
+  # This optional check uses two debug packages on a clean emulator. Ordinary CI
+  # does not need a Lomio checkout or a second native build. No model is downloaded.
+  lomio-share:
+    name: Emulator · Explain selection in Lomio
+    needs: android
+    if: github.event_name == 'workflow_dispatch' && inputs.lomio_commit != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Require a pinned Lomio revision
+        env:
+          REVISION: ${{ inputs.lomio_commit }}
+        run: '[[ "$REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Use a full Lomio commit SHA"; exit 1; }'
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: FerraStack/lomio
+          ref: ${{ inputs.lomio_commit }}
+          submodules: recursive
+          path: lomio
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build the x86_64 debug companion
+        working-directory: lomio/android
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: "4"
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370" "cmake;3.31.6" > /dev/null
+          ./gradlew --no-daemon --max-workers=4 -Plomio.abis=x86_64 assembleDebug
+      - uses: actions/download-artifact@v8
+        with:
+          name: ferride-debug-apk
+          path: apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash .github/scripts/emulator-screenshots.sh apk/app-play-debug.apk share-screenshots --lomio-only lomio/android/app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: lomio-share-output
+          path: share-screenshots/
           if-no-files-found: warn
 
   screenshots-comment:

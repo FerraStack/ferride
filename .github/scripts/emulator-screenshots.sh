@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # Installs the debug APK on the running emulator, launches it (it opens the
 # sample project's src/main.rs), checks it didn't crash, and saves dark/light
-# screenshots. Usage: emulator-screenshots.sh <apk> <out-dir>
+# screenshots. Usage: emulator-screenshots.sh <apk> <out-dir> [--lomio-only <Lomio APK>]
+# In the optional, separate share job the selection is sent to a freshly
+# installed Lomio. The regular job continues with Copy and all editor checks.
 set -euo pipefail
 apk="$1"
 out="$2"
 mkdir -p "$out"
 
+if [ "$#" -gt 2 ]; then
+  [[ "$#" == 4 && "$3" == --lomio-only ]] || { echo "::error::Expected --lomio-only <Lomio APK>"; exit 1; }
+  adb install "$4"
+fi
 adb install -r "$apk"
 # The slow CI emulator often shows "Pixel Launcher isn't responding" over the
 # app under test; hide system crash/ANR dialogs (Settings.Global.HIDE_ERROR_DIALOGS).
@@ -147,6 +153,12 @@ sleep 2
 expect_text "Copy" "toolbar stays open with Cut/Copy after Select All"
 expect_text "Cut" "toolbar stays open with Cut/Copy after Select All"
 adb exec-out screencap -p > "$out/emulator_selection_dark.png"
+if [[ "${3:-}" == --lomio-only ]]; then
+  # Reuse the same long press, selection and UI helpers as the regular smoke test.
+  source "$(dirname "$0")/emulator-lomio-share.sh"
+  verify_lomio_share
+  exit 0
+fi
 read -r cx cy < <(ui_dump | center_of "Copy") || { echo "::error::Copy has no bounds"; exit 1; }
 adb shell input tap "$cx" "$cy"
 sleep 2

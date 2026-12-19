@@ -974,9 +974,10 @@ class LspManagerTest {
         val diagnostic = Diagnostic(0, 0, 0, 2, 1, "Example", lspContext = "ctx")
         launcher.spawns.single().callbacks.onDiagnostics(tab.path, null, listOf(diagnostic))
         val problem = state.diagnostics.getValue(tab.path).single()
-        assertTrue(problem.isCurrentFor(tab.model!!))
+        val model = requireNotNull(tab.model)
+        assertTrue(problem.isCurrentFor(model))
         typeAtEnd(state, " ")
-        assertFalse(problem.isCurrentFor(tab.model!!))
+        assertFalse(problem.isCurrentFor(model))
         assertNull(state.lsp.requestQuickFixes(tab, problem) { error("stale suggestion") })
         state.closeLspNow()
     }

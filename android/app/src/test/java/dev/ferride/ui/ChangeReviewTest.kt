@@ -1,7 +1,7 @@
 package dev.ferride.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -75,20 +75,32 @@ class ChangeReviewTest {
         assertTrue(state.commands.execute(GitCommandIds.REVIEW))
         assertEquals(2, scm.reviews.current!!.diff!!.hunks.size)
         compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        val tone = if (dark) "dark" else "light"
+        fun capture(step: String) {
+            compose.waitForIdle()
+            captureScreenRoboImage("build/outputs/roborazzi/phone_git_${step}_$tone.png")
+        }
         compose.onNodeWithText("Stage change").assertIsDisplayed()
-        compose.waitForIdle()
-        captureScreenRoboImage("build/outputs/roborazzi/phone_git_review_${if (dark) "dark" else "light"}.png")
+        capture("review")
         compose.onNodeWithContentDescription("Next change").performClick()
         compose.onNodeWithText("2 / 2").assertIsDisplayed()
+        capture("next")
         compose.onNodeWithContentDescription("Previous change").performClick()
         compose.onNodeWithText("Stage change").performClick()
         compose.runOnIdle {
             assertEquals(sample, repo.diff(path, true).modified)
             assertEquals(modified, File(repo.root, path).readText())
             assertEquals(1, scm.reviews.current!!.diff!!.hunks.size)
+        }
+        compose.onNodeWithText("1 / 1").assertIsDisplayed()
+        compose.onNodeWithText("Stage change").assertIsDisplayed()
+        capture("remaining")
+        compose.runOnIdle {
             scm.reviews.close()
             scm.reviews.open(scm.staged.single { it.path == path })
         }
+        compose.onNodeWithText("Unstage change").assertIsDisplayed()
+        capture("staged")
         compose.onNodeWithText("Unstage change").performClick()
         compose.runOnIdle {
             assertEquals(original, repo.diff(path, true).modified)
