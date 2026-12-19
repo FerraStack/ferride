@@ -1,5 +1,6 @@
 """Two real debug apps with one throwaway CI signer. Run only on the job's disposable device."""
 from pathlib import Path
+import hashlib
 import os
 import re
 import subprocess
@@ -86,9 +87,16 @@ def verify_edit(before):
     wait("Cursor · main.rs")
     tap("^Edit$")
     tap("^android.widget.EditText$")
-    shell("input", "text", "Write%sa%sRust%sfunction%snamed%sdouble%sthat%sdoubles%sa%su32.%sReturn%sonly%sone%sfenced%sRust%scode%sblock.")
+    prompt = "Write a Rust fn double for u32. No comments."
+    for part in ("Write a Rust fn ", "double for u32. ", "No comments."):
+        shell("input", "text", part.replace(" ", "%s"))
+        time.sleep(.45)
+    wait("^" + re.escape(prompt) + "$")
     tap("^Send locally$")
     wait("^Send locally$", 480)
+    if "mInputShown=true" in shell("dumpsys", "input_method"):
+        shell("input", "keyevent", 4)
+        time.sleep(1)
     frame("coding-answer")
     tap("^Review changes$")
     wait("^Insert$")
@@ -126,6 +134,36 @@ def verify_extensions():
     wait("^Active$")
     frame("extensions-persisted")
     print("Open VSX: real download, preview, install, apply theme and relaunch OK", flush=True)
+
+
+def verify_export():
+    # Remove only our disposable test input. The newly exported document must
+    # be reconstructed from Lomio's own copy, through Android's Save dialog.
+    folder = "/sdcard/Download/"
+    shell("rm", folder + filename)
+    tap("^" + title + "$")
+    tap("^Export GGUF$")
+    tap("^" + re.escape(filename) + "$")
+    tap("^Save$")
+    wait("^Saved ·", 120)
+    frame("model-export")
+    actual = shell("sha256sum", folder + filename).split()[0]
+    assert actual == hashlib.sha256(model.read_bytes()).hexdigest(), "Exported model differs"
+    tap("^Dismiss$")
+    print("Lomio: SAF export reproduced the original GGUF byte for byte", flush=True)
+
+
+def first_exchange():
+    # The timeline follows streaming replies. Scroll to the beginning of this
+    # one-turn test, then compare both full strings in the accessibility tree.
+    for _ in range(9):
+        root = dump()
+        texts = [n.get("text", "") for n in root.iter("node") if n.get("package") == fe and n.get("text")]
+        if "Once upon a time" in texts and "You" in texts and "Lomio" in texts:
+            return texts
+        shell("input", "swipe", width // 2, int(height * .20), width // 2, int(height * .76), 410)
+        time.sleep(.7)
+    raise RuntimeError("Could not read the complete exchange")
 
 
 def verify():
@@ -175,6 +213,8 @@ def verify():
     wait(title, 180)
     frame("local-model")
     print("Lomio: system picker and GGUF import OK", flush=True)
+    if not coding:
+        verify_export()
 
     launch(fe)
     if match(dump(), "^Open Local Chat$") is not None:
@@ -189,10 +229,8 @@ def verify():
     shell("input", "text", "Once%supon%sa%stime")
     tap("^Send locally$")
     wait("^Send locally$", 240)
-    wait("^Lomio$")
-    root = dump()
     # A final reply is rendered below the assistant label. An empty/error/cancelled stream must fail.
-    texts = [n.get("text", "") for n in root.iter("node") if n.get("package") == fe and n.get("text")]
+    texts = first_exchange()
     answer = texts[texts.index("Lomio") + 1]
     assert answer not in ("Generating…", "Ask", "Edit", "Attach code") and answer.strip(), texts
     frame("local-answer")
@@ -206,15 +244,8 @@ def verify():
     tap("^Open Local Chat$")
     tap("^Resume linked chat$")
     wait("Local Chat · linked")
-    wait("^Lomio$")
-    texts = [n.get("text") for n in dump().iter("node") if n.get("package") == fe]
-    assert answer in texts, "The resumed model reply differs"
-    # A long response fills the viewport. Scroll back to the preceding turn
-    # before comparing its full text, just as a reader would.
-    if "Once upon a time" not in texts:
-        shell("input", "swipe", width // 2, int(height * .23), width // 2, int(height * .77), 500)
-    wait("^You$")
-    wait("^Once upon a time$")
+    texts = first_exchange()
+    assert answer == texts[texts.index("Lomio") + 1], "The resumed model reply differs"
     frame("local-resumed")
     print("Ferride: select model, real inference, link to Lomio and resume after process death OK")
 
