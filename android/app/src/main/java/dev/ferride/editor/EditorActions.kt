@@ -71,6 +71,8 @@ data class EditorStyle(
     /** Touch selection handles (VS Code has none; they use the accent, `focusBorder`). */
     val handle: Int = 0xFF0078D4.toInt(),
     val fontSizeSp: Float = 14f,
+    val fontFamily: String = "JetBrains Mono",
+    val lineHeight: Float = 1.35f,
     val tabSize: Int = 4,
     val insertSpaces: Boolean = true,
     val lineNumbers: Boolean = true,

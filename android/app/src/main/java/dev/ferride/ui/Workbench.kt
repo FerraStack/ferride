@@ -2,8 +2,19 @@ package dev.ferride.ui
 
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,15 +42,22 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
@@ -50,6 +68,8 @@ import androidx.compose.ui.unit.sp
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.workbench.WorkbenchState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /** Window size classes, by width (Material breakpoints). */
 enum class WidthClass { Compact, Medium, Expanded }
@@ -108,7 +128,7 @@ fun FerrideWorkbench(
     val chrome = workbenchChrome(colors.activityBarBackground)
     val textInputFocused: () -> Unit = remember(state) { state::forgetOwedKeyboard }
     CompositionLocalProvider(LocalWorkbenchColors provides colors, LocalTextInputFocused provides textInputFocused) {
-        MaterialTheme(colorScheme = scheme) {
+        MaterialTheme(colorScheme = scheme, typography = FerrideTypography) {
             BoxWithConstraints(modifier.fillMaxSize().background(chrome)) {
                 val widthClass = when {
                     maxWidth >= 840.dp -> WidthClass.Expanded
@@ -144,9 +164,23 @@ fun FerrideWorkbench(
                     // Leaving the phone layout closes the status panel: its sheet is not part of the wide layout.
                     if (!compact) phoneSheetOpen = false
                 }
-                val panelHeight = if (widthClass == WidthClass.Expanded) 220.dp else maxHeight * 0.38f
+                val defaultPanelFraction = if (widthClass == WidthClass.Expanded) 0.30f else 0.38f
+                var panelFraction by rememberSaveable { mutableFloatStateOf(defaultPanelFraction) }
+                val panelHeight = (maxHeight * panelFraction).coerceIn(140.dp, maxHeight * 0.72f)
+                val density = LocalDensity.current
+                val maxHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
                 // Measured here: the inner Box below is a different layout scope and cannot read this one's maxWidth.
                 val drawerWidth = minOf(360.dp, maxWidth * 0.85f)
+                val drawerWidthPx = with(density) { drawerWidth.toPx() }.coerceAtLeast(1f)
+                val scope = rememberCoroutineScope()
+                val drawerProgress = remember { Animatable(if (state.sideBarVisible) 1f else 0f) }
+                LaunchedEffect(state.sideBarVisible, widthClass) {
+                    if (widthClass != WidthClass.Expanded) {
+                        drawerProgress.animateTo(if (state.sideBarVisible) 1f else 0f, Motion.DrawerSpring)
+                    } else {
+                        drawerProgress.snapTo(if (state.sideBarVisible) 1f else 0f)
+                    }
+                }
                 // A phone shows the keys only above the keyboard: its bottom row replaces the second row it had with the
                 // keyboard down. Medium and expanded keep the keys row as it was.
                 val showSymbols = state.settings.extraKeys && state.activeModel != null &&
@@ -162,21 +196,56 @@ fun FerrideWorkbench(
                         TitleBar(state, wide = widthClass == WidthClass.Expanded)
                         Row(Modifier.weight(1f).fillMaxWidth()) {
                             if (!compact) ActivityBar(state)
-                            if (widthClass == WidthClass.Expanded && state.sideBarVisible) {
-                                SideBar(state, Modifier.width(280.dp).fillMaxHeight())
-                                Box(Modifier.width(1.dp).fillMaxHeight().background(colors.panelBorder))
+                            if (widthClass == WidthClass.Expanded) {
+                                AnimatedVisibility(
+                                    visible = state.sideBarVisible,
+                                    enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(tween(150)),
+                                    exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut(tween(120)),
+                                ) {
+                                    Row(Modifier.fillMaxHeight()) {
+                                        SideBar(state, Modifier.width(280.dp).fillMaxHeight())
+                                        Box(Modifier.width(1.dp).fillMaxHeight().background(colors.panelBorder))
+                                    }
+                                }
                             }
                             Column(Modifier.weight(1f).fillMaxHeight().background(colors.editorBackground)) {
                                 EditorArea(state, Modifier.weight(1f))
                                 // The message has a row of its own: the editor shrinks instead of being covered. Under a
                                 // scrim it is drawn over the workbench instead (below).
                                 val msg = state.message
-                                if (msg != null && scrimCount == 0 && state.contextMenu == null) {
-                                    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-                                        MessageToast(msg) { state.message = null }
+                                AnimatedVisibility(
+                                    visible = msg != null && scrimCount == 0 && state.contextMenu == null,
+                                    enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(tween(150)),
+                                    exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(tween(120)),
+                                ) {
+                                    if (msg != null) {
+                                        Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                                            MessageToast(msg) { state.message = null }
+                                        }
                                     }
                                 }
-                                if (state.panelVisible) Panel(state, Modifier.height(panelHeight))
+                                AnimatedVisibility(
+                                    visible = state.panelVisible,
+                                    enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(tween(150)),
+                                    exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(tween(120)),
+                                ) {
+                                    Panel(
+                                        state,
+                                        Modifier.height(panelHeight),
+                                        onResizeByPx = { deltaY ->
+                                            val newPx = (panelFraction * maxHeightPx) - deltaY
+                                            if (newPx < with(density) { 110.dp.toPx() }) {
+                                                state.panelVisible = false
+                                                panelFraction = defaultPanelFraction
+                                            } else {
+                                                panelFraction = (newPx / maxHeightPx).coerceIn(0.18f, 0.72f)
+                                            }
+                                        },
+                                        onToggleExpand = {
+                                            panelFraction = if (panelFraction > 0.50f) 0.34f else 0.62f
+                                        },
+                                    )
+                                }
                             }
                         }
                         if (compact) {
@@ -194,21 +263,103 @@ fun FerrideWorkbench(
                         }
                     }
 
-                    if (widthClass != WidthClass.Expanded && state.sideBarVisible) {
-                        // Side Bar as a drawer over a dimmed editor; tap outside to close.
+                    // Interactive left-edge swipe strip to drag the Side Bar drawer open on phones & tablets.
+                    if (widthClass != WidthClass.Expanded && !state.sideBarVisible && scrimCount == 0 && state.contextMenu == null) {
                         Box(
-                            Modifier.fillMaxSize().background(Color.Black.copy(alpha = SCRIM_ALPHA)).clickable(
-                                interactionSource = MutableInteractionSource(),
-                                indication = null,
-                                onClickLabel = "Close side bar",
-                            ) { state.sideBarVisible = false },
+                            Modifier
+                                .safeDrawingPadding()
+                                .align(Alignment.CenterStart)
+                                .width(20.dp)
+                                .fillMaxHeight()
+                                .pointerInput(drawerWidthPx) {
+                                    var totalDrag = 0f
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { totalDrag = 0f },
+                                        onHorizontalDrag = { _, dragAmount ->
+                                            totalDrag = (totalDrag + dragAmount).coerceIn(0f, drawerWidthPx)
+                                            scope.launch { drawerProgress.snapTo(totalDrag / drawerWidthPx) }
+                                        },
+                                        onDragEnd = {
+                                            val shouldOpen = drawerProgress.value > 0.35f
+                                            state.sideBarVisible = shouldOpen
+                                            scope.launch {
+                                                drawerProgress.animateTo(if (shouldOpen) 1f else 0f, Motion.DrawerSpring)
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            scope.launch { drawerProgress.animateTo(0f, Motion.DrawerSpring) }
+                                        },
+                                    )
+                                },
+                        )
+                    }
+
+                    if (widthClass != WidthClass.Expanded && (state.sideBarVisible || drawerProgress.value > 0.001f)) {
+                        val p = drawerProgress.value.coerceIn(0f, 1f)
+                        // Side Bar as an interactive drawer over a dimmed editor; tap or drag left to close.
+                        Box(
+                            Modifier.fillMaxSize()
+                                .background(Color.Black.copy(alpha = SCRIM_ALPHA * p))
+                                .pointerInput(drawerWidthPx) {
+                                    detectHorizontalDragGestures(
+                                        onHorizontalDrag = { _, dragAmount ->
+                                            val next = (drawerProgress.value + dragAmount / drawerWidthPx).coerceIn(0f, 1f)
+                                            scope.launch { drawerProgress.snapTo(next) }
+                                        },
+                                        onDragEnd = {
+                                            val keepOpen = drawerProgress.value > 0.65f
+                                            state.sideBarVisible = keepOpen
+                                            scope.launch {
+                                                drawerProgress.animateTo(if (keepOpen) 1f else 0f, Motion.DrawerSpring)
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            scope.launch {
+                                                drawerProgress.animateTo(if (state.sideBarVisible) 1f else 0f, Motion.DrawerSpring)
+                                            }
+                                        },
+                                    )
+                                }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClickLabel = "Close side bar",
+                                ) { state.sideBarVisible = false },
                         )
                         SideBar(
                             state,
                             // Opaque base: a translucent side bar must not show the dimmed editor through the drawer.
-                            Modifier.safeDrawingPadding().fillMaxHeight().width(drawerWidth).background(chrome),
+                            Modifier
+                                .safeDrawingPadding()
+                                .fillMaxHeight()
+                                .width(drawerWidth)
+                                .graphicsLayer { translationX = -drawerWidthPx * (1f - p) }
+                                .shadow(16.dp * p)
+                                .background(chrome)
+                                .pointerInput(drawerWidthPx) {
+                                    detectHorizontalDragGestures(
+                                        onHorizontalDrag = { _, dragAmount ->
+                                            val next = (drawerProgress.value + dragAmount / drawerWidthPx).coerceIn(0f, 1f)
+                                            scope.launch { drawerProgress.snapTo(next) }
+                                        },
+                                        onDragEnd = {
+                                            val keepOpen = drawerProgress.value > 0.65f
+                                            state.sideBarVisible = keepOpen
+                                            scope.launch {
+                                                drawerProgress.animateTo(if (keepOpen) 1f else 0f, Motion.DrawerSpring)
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            scope.launch {
+                                                drawerProgress.animateTo(if (state.sideBarVisible) 1f else 0f, Motion.DrawerSpring)
+                                            }
+                                        },
+                                    )
+                                },
                         )
-                        BackHandler { state.sideBarVisible = false }
+                        if (state.sideBarVisible) {
+                            BackHandler { state.sideBarVisible = false }
+                        }
                     }
                 }
 
@@ -217,8 +368,19 @@ fun FerrideWorkbench(
                     PhoneStatusSheet(state) { phoneSheetOpen = false }
                 }
 
-                if (state.paletteOpen) {
-                    CommandPalette(state, maxWidth)
+                AnimatedVisibility(
+                    visible = state.paletteOpen,
+                    enter = fadeIn(tween(140)),
+                    exit = fadeOut(tween(110)),
+                ) {
+                    CommandPalette(
+                        state,
+                        maxWidth,
+                        cardModifier = Modifier.animateEnterExit(
+                            enter = Motion.PaletteCardEnter,
+                            exit = Motion.PaletteCardExit,
+                        ),
+                    )
                     BackHandler { state.paletteOpen = false }
                 }
 
@@ -292,10 +454,13 @@ fun FerrideWorkbench(
     }
 }
 
-/** The workbench's passing message; tapping it dismisses it. */
+/** The workbench's passing message; tapping or swiping it dismisses it. */
 @Composable
 private fun MessageToast(message: String, onDismiss: () -> Unit) {
     val colors = LocalWorkbenchColors.current
+    val scope = rememberCoroutineScope()
+    val offsetX = remember { Animatable(0f) }
+    val shape = RoundedCornerShape(8.dp)
     Text(
         message,
         color = colors.inputForeground,
@@ -304,7 +469,27 @@ private fun MessageToast(message: String, onDismiss: () -> Unit) {
             // Announced by screen readers when it appears (it disappears after 4 s).
             .semantics { liveRegion = LiveRegionMode.Polite }
             .padding(horizontal = 16.dp)
-            .background(colors.quickInputBackground, RoundedCornerShape(6.dp))
+            .graphicsLayer {
+                translationX = offsetX.value
+                alpha = (1f - abs(offsetX.value) / 280f).coerceIn(0f, 1f)
+            }
+            .shadow(6.dp, shape, ambientColor = colors.widgetShadow, spotColor = colors.widgetShadow)
+            .background(colors.quickInputBackground, shape)
+            .border(1.dp, colors.panelBorder, shape)
+            .pointerInput(message) {
+                detectHorizontalDragGestures(
+                    onHorizontalDrag = { _, dragAmount ->
+                        scope.launch { offsetX.snapTo(offsetX.value + dragAmount) }
+                    },
+                    onDragEnd = {
+                        if (abs(offsetX.value) > 120f) onDismiss()
+                        else scope.launch { offsetX.animateTo(0f, Motion.DrawerSpring) }
+                    },
+                    onDragCancel = {
+                        scope.launch { offsetX.animateTo(0f, Motion.DrawerSpring) }
+                    },
+                )
+            }
             .clickable(onClick = onDismiss)
             .padding(horizontal = 14.dp, vertical = 10.dp),
     )

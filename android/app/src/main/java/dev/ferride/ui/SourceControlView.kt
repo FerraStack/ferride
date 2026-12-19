@@ -35,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -376,8 +377,13 @@ private fun ChangeRow(change: ScmChange, actions: @Composable (ScmChange) -> Uni
     val dir = change.path.substringBeforeLast('/', "")
     val color = c.gitDecoration(change)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 30.dp).clickable(onClickLabel = "Open ${change.path}") { onRow(change) }
-            .padding(start = 22.dp, end = 6.dp),
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 1.dp)
+            .heightIn(min = 32.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClickLabel = "Open ${change.path}") { onRow(change) }
+            .padding(start = 16.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FileIcon(name, background = c.sideBarSurface())

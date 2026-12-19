@@ -1,5 +1,11 @@
 package dev.ferride.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -72,13 +78,14 @@ fun FindWidget(
     // connection and the selection are never torn down and restored; only the controls around the fields move.
     val findSession = remember { FieldSession() }
     val replaceSession = remember { FieldSession() }
+    val widgetShape = RoundedCornerShape(8.dp)
     Row(
         modifier
             .widthIn(max = minOf(440.dp, maxWidth - 12.dp))
-            .shadow(8.dp, RoundedCornerShape(4.dp))
-            .background(c.quickInputBackground, RoundedCornerShape(4.dp))
-            .border(1.dp, c.panelBorder, RoundedCornerShape(4.dp))
-            .padding(4.dp),
+            .shadow(12.dp, widgetShape, ambientColor = c.widgetShadow, spotColor = c.widgetShadow)
+            .background(c.quickInputBackground, widgetShape)
+            .border(1.dp, c.panelBorder, widgetShape)
+            .padding(6.dp),
         verticalAlignment = Alignment.Top,
     ) {
         BarIcon(
@@ -110,27 +117,33 @@ fun FindWidget(
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) { FindControls(state, matchCount) }
             }
-            if (f.replaceVisible) {
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FindField(
-                        f.replacement,
-                        "Replace",
-                        replaceSession,
-                        if (compact) Modifier.fillMaxWidth() else Modifier.weight(1f, fill = false).widthIn(min = 120.dp, max = 220.dp),
-                        onSearch = { state.replaceCurrent() },
-                        fill = compact,
-                    ) {
-                        f.replacement = it
+            AnimatedVisibility(
+                visible = f.replaceVisible,
+                enter = expandVertically(tween(140)) + fadeIn(tween(130)),
+                exit = shrinkVertically(tween(110)) + fadeOut(tween(100)),
+            ) {
+                Column {
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FindField(
+                            f.replacement,
+                            "Replace",
+                            replaceSession,
+                            if (compact) Modifier.fillMaxWidth() else Modifier.weight(1f, fill = false).widthIn(min = 120.dp, max = 220.dp),
+                            onSearch = { state.replaceCurrent() },
+                            fill = compact,
+                        ) {
+                            f.replacement = it
+                        }
+                        if (!compact) ReplaceActions(state)
                     }
-                    if (!compact) ReplaceActions(state)
-                }
-                if (compact) {
-                    FlowRow(
-                        Modifier.fillMaxWidth().testTag("replace-actions"),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) { ReplaceActions(state) }
+                    if (compact) {
+                        FlowRow(
+                            Modifier.fillMaxWidth().testTag("replace-actions"),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) { ReplaceActions(state) }
+                    }
                 }
             }
         }

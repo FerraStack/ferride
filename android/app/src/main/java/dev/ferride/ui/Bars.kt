@@ -1,11 +1,18 @@
 package dev.ferride.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,8 +54,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -128,7 +138,11 @@ internal fun ActivityItem(
     onClick: () -> Unit,
 ) {
     val c = LocalWorkbenchColors.current
-    val tint = if (active) c.activityBarForeground else c.activityBarInactiveForeground
+    val tint by animateColorAsState(
+        if (active) c.activityBarForeground else c.activityBarInactiveForeground,
+        animationSpec = Motion.ColorTween,
+        label = "activityTint",
+    )
     Box(modifier, contentAlignment = if (vertical) Alignment.CenterStart else Alignment.TopCenter) {
         BarIcon(
             icon,
@@ -139,9 +153,13 @@ internal fun ActivityItem(
             iconSize = 24.dp,
             onClick = onClick,
         )
-        if (active) {
-            val indicator = if (vertical) Modifier.width(2.dp).height(48.dp) else Modifier.width(32.dp).height(2.dp)
-            Box(indicator.background(c.activityBarActiveBorder))
+        AnimatedVisibility(
+            visible = active,
+            enter = fadeIn(Motion.FastFloatTween) + scaleIn(Motion.FastFloatTween, initialScale = 0.6f),
+            exit = fadeOut(Motion.FastFloatTween) + scaleOut(Motion.FastFloatTween, targetScale = 0.6f),
+        ) {
+            val indicator = if (vertical) Modifier.width(2.5.dp).height(28.dp) else Modifier.width(28.dp).height(2.5.dp)
+            Box(indicator.clip(RoundedCornerShape(50)).background(c.activityBarActiveBorder))
         }
         if (badge > 0) ActivityBadge(badge, Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = 24.dp))
     }
@@ -253,14 +271,20 @@ fun TitleBar(state: WorkbenchState, wide: Boolean) {
                 }
             }
             // Command center.
+            val commandCenterShape = RoundedCornerShape(10.dp)
+            val centerInteraction = remember { MutableInteractionSource() }
             Row(
                 Modifier
                     .align(Alignment.Center)
                     .fillMaxWidth(if (wide) 0.38f else 0.66f)
-                    .heightIn(min = 26.dp)
-                    .background(c.inputBackground, RoundedCornerShape(6.dp))
-                    .border(1.dp, c.inputBorder, RoundedCornerShape(6.dp))
-                    .clickable(onClickLabel = "Search files") { state.openPalette(PaletteMode.Files) },
+                    .heightIn(min = 30.dp)
+                    .tactilePressSurface(centerInteraction, c.listHoverBackground, cornerRadius = 10.dp, restColor = c.inputBackground)
+                    .border(1.dp, c.inputBorder, commandCenterShape)
+                    .clickable(
+                        interactionSource = centerInteraction,
+                        indication = null,
+                        onClickLabel = "Search files",
+                    ) { state.openPalette(PaletteMode.Files) },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
@@ -520,6 +544,7 @@ private val EXTRA_KEYS: List<ExtraKey> = listOf(
 @Composable
 fun SymbolsRow(state: WorkbenchState, leading: (@Composable () -> Unit)? = null) {
     val c = LocalWorkbenchColors.current
+    val haptics = LocalHapticFeedback.current
     val popupGap = with(LocalDensity.current) { 4.dp.roundToPx() }
     val popupPosition = remember(popupGap) { KeyAlternatesPosition(popupGap) }
     Column(Modifier.fillMaxWidth().background(c.sideBarBackground)) {
@@ -538,22 +563,30 @@ fun SymbolsRow(state: WorkbenchState, leading: (@Composable () -> Unit)? = null)
             ) {
                 EXTRA_KEYS.forEach { key ->
                     var showAlternates by remember { mutableStateOf(false) }
+                    val keyInteraction = remember { MutableInteractionSource() }
                     Box(
                         Modifier
                             .width(KEY_SIZE)
                             .height(KEY_SIZE)
+                            .padding(horizontal = 1.dp, vertical = 4.dp)
+                            .tactilePressSurface(keyInteraction, c.listHoverBackground, cornerRadius = 8.dp)
                             // "⇥" and "←" are read out as symbol names; say what the key does instead.
                             .semantics(mergeDescendants = true) {
                                 contentDescription = key.description
                                 role = Role.Button
                             }
                             .combinedClickable(
+                                interactionSource = keyInteraction,
+                                indication = null,
                                 onClickLabel = key.description,
-                                onLongClick = if (key.alternates.isNotEmpty()) ({ showAlternates = true }) else null,
+                                onLongClick = if (key.alternates.isNotEmpty()) ({
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    showAlternates = true
+                                }) else null,
                             ) { state.editor?.let { key.action(state, it) } },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(key.label, color = c.sideBarForeground, fontSize = 16.sp, fontFamily = FontFamily.Monospace)
+                        Text(key.label, color = c.sideBarForeground, fontSize = 15.sp, fontFamily = JetBrainsMonoFontFamily)
                         if (key.alternates.isNotEmpty()) {
                             // Small hint dot for keys with alternates.
                             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(3.dp).background(c.descriptionForeground, RoundedCornerShape(50)))
@@ -561,8 +594,10 @@ fun SymbolsRow(state: WorkbenchState, leading: (@Composable () -> Unit)? = null)
                         if (showAlternates) {
                             Popup(popupPositionProvider = popupPosition, onDismissRequest = { showAlternates = false }) {
                                 Row(
-                                    Modifier.background(c.quickInputBackground, RoundedCornerShape(6.dp))
-                                        .border(1.dp, c.panelBorder, RoundedCornerShape(6.dp))
+                                    Modifier
+                                        .floatingEntry(initialScale = 0.92f, durationMs = 110)
+                                        .background(c.quickInputBackground, RoundedCornerShape(8.dp))
+                                        .border(1.dp, c.panelBorder, RoundedCornerShape(8.dp))
                                         .padding(4.dp),
                                 ) {
                                     key.alternates.forEach { alt ->
@@ -577,7 +612,7 @@ fun SymbolsRow(state: WorkbenchState, leading: (@Composable () -> Unit)? = null)
                                                 alt.replace("\n", "⏎"),
                                                 color = c.inputForeground,
                                                 fontSize = 15.sp,
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = JetBrainsMonoFontFamily,
                                                 modifier = Modifier.padding(horizontal = 6.dp),
                                             )
                                         }

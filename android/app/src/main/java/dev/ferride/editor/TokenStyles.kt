@@ -64,10 +64,10 @@ class TokenStyles private constructor(private val theme: TokenTheme?) {
 
         private val typefaces = arrayOfNulls<Typeface>(4)
 
-        /** Applies [fontStyle] bits to a monospace text paint. */
-        fun apply(paint: Paint, fontStyle: Int) {
+        /** Applies [fontStyle] bits to a monospace text paint, using [family] variants when supplied. */
+        fun apply(paint: Paint, fontStyle: Int, family: Array<Typeface>? = null) {
             val tf = fontStyle and (ITALIC or BOLD)
-            paint.typeface = typefaces[tf] ?: Typeface.create(
+            paint.typeface = family?.getOrNull(tf) ?: typefaces[tf] ?: Typeface.create(
                 Typeface.MONOSPACE,
                 when (tf) {
                     ITALIC -> Typeface.ITALIC

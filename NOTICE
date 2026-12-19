@@ -13,3 +13,9 @@ Codicons (android/app/src/main/res/font/codicon.ttf,
   (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
   Source: https://github.com/microsoft/vscode-codicons
   Used unmodified.
+
+JetBrains Mono (android/app/src/main/res/font/jetbrains_mono_*.ttf)
+  Copyright 2020 The JetBrains Mono Project Authors.
+  Licensed under the SIL Open Font License, Version 1.1.
+  Source: https://github.com/JetBrains/JetBrainsMono
+  Used unmodified.

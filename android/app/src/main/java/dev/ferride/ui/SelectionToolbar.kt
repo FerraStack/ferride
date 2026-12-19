@@ -58,11 +58,12 @@ fun SelectionToolbar(ui: SelectionUi, onAction: (SelectionAction) -> Unit, modif
 @Composable
 private fun ToolbarBar(actions: List<SelectionAction>, onAction: (SelectionAction) -> Unit) {
     val c = LocalWorkbenchColors.current
-    val shape = RoundedCornerShape(5.dp)
+    val shape = RoundedCornerShape(10.dp)
     Row(
         Modifier
             .testTag("selection-toolbar")
-            .shadow(8.dp, shape, ambientColor = c.widgetShadow, spotColor = c.widgetShadow)
+            .floatingEntry(initialScale = 0.94f, durationMs = 120)
+            .shadow(12.dp, shape, ambientColor = c.widgetShadow, spotColor = c.widgetShadow)
             .background(c.menuBackground, shape)
             .border(1.dp, c.menuBorder, shape)
             .height(44.dp)
@@ -88,7 +89,7 @@ private fun ToolbarItem(label: String, onClick: () -> Unit) {
         Modifier
             .fillMaxHeight()
             .widthIn(min = 48.dp)
-            .clip(RoundedCornerShape(3.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(if (pressed) c.menuSelectionBackground else Color.Transparent)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp),

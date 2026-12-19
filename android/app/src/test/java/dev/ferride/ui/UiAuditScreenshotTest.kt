@@ -1055,18 +1055,20 @@ class UiAuditScreenshotTest {
         return frame[(b.left - 2f).toInt().coerceAtLeast(0), b.center.y.toInt()]
     }
 
-    /** The colour the node's text was actually drawn with (the resolved style of its laid-out text), not a recomputed one. */
+    /** The colour the node's text or vector icon was actually drawn with, not a recomputed one. */
     private fun renderedInk(node: SemanticsNode): Color {
+        node.config.getOrNull(FileIconTint)?.let { return it }
         val layouts = mutableListOf<TextLayoutResult>()
         node.config.getOrNull(SemanticsActions.GetTextLayoutResult)!!.action!!(layouts)
         return layouts.single().layoutInput.style.color
     }
 
-    /** The text node of the badge held by [box] (the box itself carries no text). */
+    /** The file icon or text badge node held by [box] (the box itself carries neither). */
     private fun badgeLabelNode(box: SemanticsNode): SemanticsNode {
         fun find(n: SemanticsNode): SemanticsNode? =
-            if (n.config.getOrNull(SemanticsProperties.Text) != null) n else n.children.firstNotNullOfOrNull { find(it) }
-        return find(box) ?: error("the badge box ${box.boundsInRoot} holds no lettering")
+            if (n.config.getOrNull(FileIconTint) != null || n.config.getOrNull(SemanticsProperties.Text) != null) n
+            else n.children.firstNotNullOfOrNull { find(it) }
+        return find(box) ?: error("the badge box ${box.boundsInRoot} holds no lettering or icon")
     }
 
     private fun assertRenderedBadge(label: String, frame: PixelMap, node: SemanticsNode, expected: Color, sample: Offset? = null) {
@@ -1075,7 +1077,8 @@ class UiAuditScreenshotTest {
         assertEquals("$label red", expected.red, painted.red, tolerance)
         assertEquals("$label green", expected.green, painted.green, tolerance)
         assertEquals("$label blue", expected.blue, painted.blue, tolerance)
-        val text = node.config.getOrNull(SemanticsProperties.Text)!!.joinToString("") { it.text }
+        val text = node.config.getOrNull(FileIconLabel)
+            ?: node.config.getOrNull(SemanticsProperties.Text)!!.joinToString("") { it.text }
         // The ink FileIcon really used, against the surface really painted behind it.
         val ink = renderedInk(node)
         val ratio = contrastRatio(ink, painted)
@@ -1101,7 +1104,10 @@ class UiAuditScreenshotTest {
         }
     }
 
-    private fun badgeNodes(label: String) = compose.onAllNodes(hasText(label), useUnmergedTree = true).fetchSemanticsNodes()
+    private fun badgeNodes(label: String) = compose.onAllNodes(
+        SemanticsMatcher.expectValue(FileIconLabel, label) or hasText(label),
+        useUnmergedTree = true,
+    ).fetchSemanticsNodes()
 
     private fun quickOpenOverDockedSideBar(dark: Boolean) {
         val backend = FakeWorkspaceBackend(initialFiles = linkedMapOf("src/alpha.rs" to "fn a() {}\n", "src/beta.rs" to "fn b() {}\n"))

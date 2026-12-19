@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
@@ -126,10 +128,13 @@ private fun RecentSection(state: WorkbenchState) {
 private fun RecentRow(state: WorkbenchState, recent: RecentFolder) {
     val c = LocalWorkbenchColors.current
     val coords = remember { CoordsHolder() }
+    val interaction = remember { MutableInteractionSource() }
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 36.dp)
+            .padding(vertical = 2.dp)
+            .heightIn(min = 40.dp)
+            .tactilePressSurface(interaction, c.listHoverBackground, cornerRadius = 8.dp)
             .onGloballyPositioned { coords.value = it }
             .pointerInput(recent) {
                 detectTapGestures(
@@ -151,7 +156,8 @@ private fun RecentRow(state: WorkbenchState, recent: RecentFolder) {
                     state.openRecent(recent)
                     true
                 }
-            },
+            }
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -197,11 +203,28 @@ private fun LinkRow(
 ) {
     val c = LocalWorkbenchColors.current
     val color = if (enabled) c.textLinkForeground else c.descriptionForeground
+    val interaction = remember { MutableInteractionSource() }
+    val cardShape = RoundedCornerShape(10.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 36.dp)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+            .padding(vertical = 3.dp)
+            .heightIn(min = 44.dp)
+            .tactilePressSurface(
+                interaction,
+                pressedColor = c.listHoverBackground,
+                cornerRadius = 10.dp,
+                restColor = c.sideBarBackground.copy(alpha = 0.65f),
+            )
+            .border(1.dp, c.panelBorder, cardShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CodiconIcon(glyph, color)

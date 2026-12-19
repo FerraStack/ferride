@@ -1,10 +1,16 @@
 package dev.ferride.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -48,10 +54,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -271,8 +281,15 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                 if (group === state.activeGroup) state.editorFocused = false
             },
         )
+        AnimatedVisibility(
+            visible = state.find.visible && focusedGroup,
+            enter = Motion.SlideDownEnter,
+            exit = Motion.SlideUpExit,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 14.dp),
+        ) {
+            FindWidget(state, matches.size, maxWidth)
+        }
         if (state.find.visible && focusedGroup) {
-            FindWidget(state, matches.size, maxWidth, Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 14.dp))
             // Back closes the Find widget first (registered before the selection and popup handlers
             // below, which therefore still win); without it Back left the app with Find open.
             BackHandler { state.closeFind() }
@@ -323,8 +340,37 @@ private fun TabStrip(state: WorkbenchState, group: EditorGroup) {
     }
     val tab = group.activeTab
     val focusedGroup = group === state.activeGroup
-    Row(Modifier.fillMaxWidth().height(38.dp).background(c.editorGroupHeaderBackground)) {
-        LazyRow(state = listState, modifier = Modifier.weight(1f).fillMaxHeight()) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .background(c.editorGroupHeaderBackground)
+            .drawBehind {
+                val h = 1.dp.toPx()
+                drawRect(c.tabBorder, topLeft = Offset(0f, size.height - h), size = Size(size.width, h))
+            },
+    ) {
+        LazyRow(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .drawWithContent {
+                    drawContent()
+                    val fadeW = 16.dp.toPx()
+                    if (listState.canScrollForward) {
+                        drawRect(
+                            Brush.horizontalGradient(
+                                listOf(Color.Transparent, c.editorGroupHeaderBackground),
+                                startX = size.width - fadeW,
+                                endX = size.width,
+                            ),
+                            topLeft = Offset(size.width - fadeW, 0f),
+                            size = Size(fadeW, size.height - 1.dp.toPx()),
+                        )
+                    }
+                },
+        ) {
             // Two tabs of one path (merged copies that both hold unsaved edits) still need distinct keys.
             itemsIndexed(group.tabs, key = { i, t -> if (group.tabs.count { it.path == t.path } > 1) "${t.path}#$i" else t.path }) { index, t ->
                 EditorTabItem(
@@ -381,19 +427,29 @@ private fun EditorTabItem(tab: EditorTab, active: Boolean, focusedGroup: Boolean
     val c = LocalWorkbenchColors.current
     // The active tab of an unfocused group has no accent border. Its text is not dimmed
     // (VS Code's tab.unfocused* alpha falls below the 4.5:1 text contrast floor on light themes).
-    val fg = if (active) c.tabActiveForeground else c.tabInactiveForeground
+    val bg by animateColorAsState(
+        if (active) c.tabActiveBackground else c.tabInactiveBackground,
+        animationSpec = Motion.ColorTween,
+        label = "tabBg",
+    )
+    val fg by animateColorAsState(
+        if (active) c.tabActiveForeground else c.tabInactiveForeground,
+        animationSpec = Motion.ColorTween,
+        label = "tabFg",
+    )
+    val closeInteraction = remember { MutableInteractionSource() }
     Box(
         Modifier
             .fillMaxHeight()
             .widthIn(max = 240.dp)
-            .background(if (active) c.tabActiveBackground else c.tabInactiveBackground)
+            .background(bg)
             .semantics { selected = active }
             .clickable(role = Role.Tab, onClick = {
                 if (active) tab.preview = false
                 onSelect()
             }),
     ) {
-        Row(Modifier.fillMaxHeight().padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxHeight().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (tab.kind == TabKind.Settings) {
                 Icon(Icons.Outlined.Settings, null, tint = fg, modifier = Modifier.size(16.dp))
             } else if (tab.kind == TabKind.Welcome) {
@@ -407,36 +463,53 @@ private fun EditorTabItem(tab: EditorTab, active: Boolean, focusedGroup: Boolean
                         .compositeOver(c.editorGroupHeaderBackground.compositeOver(c.editorContentSurface())),
                 )
             }
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(5.dp))
             Text(
                 tab.name,
                 color = fg,
                 fontSize = 13.sp,
+                fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
                 fontStyle = if (tab.preview) FontStyle.Italic else FontStyle.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
+            Spacer(Modifier.width(2.dp))
             Box(
-                Modifier.size(32.dp).clickable(role = Role.Button, onClickLabel = "Close ${tab.name}", onClick = onClose),
+                Modifier
+                    .size(32.dp)
+                    .tactilePressSurface(closeInteraction, c.listHoverBackground, cornerRadius = 6.dp)
+                    .clickable(
+                        interactionSource = closeInteraction,
+                        indication = null,
+                        role = Role.Button,
+                        onClickLabel = "Close ${tab.name}",
+                        onClick = onClose,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 if (tab.dirty) {
                     // A dot alone says nothing to a screen reader.
-                    Box(Modifier.size(9.dp).background(fg, CircleShape).semantics { contentDescription = "Unsaved changes" })
+                    Box(Modifier.size(8.dp).background(fg, CircleShape).semantics { contentDescription = "Unsaved changes" })
                 } else {
-                    Icon(Icons.Default.Close, "Close", tint = fg, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Default.Close, "Close", tint = fg, modifier = Modifier.size(14.dp))
                 }
             }
         }
         // Decoration follows the measured content. It must not make a short tab grow to the cap.
         Box(Modifier.matchParentSize().drawBehind {
-            if (active && focusedGroup) drawRect(c.tabActiveBorderTop, size = Size(size.width, 1.5.dp.toPx()))
+            if (active && focusedGroup) {
+                drawRoundRect(
+                    c.tabActiveBorderTop,
+                    size = Size(size.width, 2.5.dp.toPx()),
+                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
+                )
+            }
             val borderWidth = 1.dp.toPx()
             drawRect(
-                c.tabBorder,
-                topLeft = Offset(size.width - borderWidth, 0f),
-                size = Size(borderWidth, size.height),
+                c.tabBorder.copy(alpha = c.tabBorder.alpha * 0.7f),
+                topLeft = Offset(size.width - borderWidth, 6.dp.toPx()),
+                size = Size(borderWidth, (size.height - 12.dp.toPx()).coerceAtLeast(0f)),
             )
         })
     }
@@ -555,14 +628,17 @@ private fun CompletionPopup(
         }
     }
 
+    val popupShape = RoundedCornerShape(8.dp)
     Column(
         Modifier
             .offset { IntOffset(xPx.roundToInt(), yPx.roundToInt()) }
+            .floatingEntry(initialScale = 0.96f, durationMs = 120)
             .width(popupWidthDp)
             .heightIn(max = maxHeightDp)
-            .shadow(6.dp, RoundedCornerShape(4.dp))
-            .background(c.menuBackground, RoundedCornerShape(4.dp))
-            .border(1.dp, c.menuBorder, RoundedCornerShape(4.dp)),
+            .shadow(10.dp, popupShape, ambientColor = c.widgetShadow, spotColor = c.widgetShadow)
+            .background(c.menuBackground, popupShape)
+            .border(1.dp, c.menuBorder, popupShape)
+            .padding(4.dp),
     ) {
         if (filtered.isEmpty()) {
             Row(
@@ -589,6 +665,7 @@ private fun CompletionPopup(
                             .testTag("completion-row")
                             // One TalkBack stop per row ("fn, Snippet: Function"), announced as selected when highlighted.
                             .semantics(mergeDescendants = true) { this.selected = selected }
+                            .clip(RoundedCornerShape(6.dp))
                             .background(RowColors.completionBackground(selected, c))
                             .clickable { onSelect(item) }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -598,7 +675,7 @@ private fun CompletionPopup(
                             item.label,
                             color = RowColors.completionLabel(selected, c),
                             fontSize = 13.sp,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = JetBrainsMonoFontFamily,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
@@ -649,14 +726,16 @@ private fun HoverCard(
         (anchorPx.second - lineHeightPx - maxCardH).coerceIn(marginPx, (containerH - maxCardH - marginPx).coerceAtLeast(marginPx))
     }
 
+    val cardShape = RoundedCornerShape(8.dp)
     Column(
         Modifier
             .offset { IntOffset(xPx.roundToInt(), yPx.roundToInt()) }
+            .floatingEntry(initialScale = 0.96f, durationMs = 120)
             .widthIn(min = 160.dp, max = maxWidthDp)
             .heightIn(max = maxHeightDp)
-            .shadow(6.dp, RoundedCornerShape(4.dp))
-            .background(c.menuBackground, RoundedCornerShape(4.dp))
-            .border(1.dp, c.menuBorder, RoundedCornerShape(4.dp))
+            .shadow(10.dp, cardShape, ambientColor = c.widgetShadow, spotColor = c.widgetShadow)
+            .background(c.menuBackground, cardShape)
+            .border(1.dp, c.menuBorder, cardShape)
             .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -664,7 +743,7 @@ private fun HoverCard(
                 hover.text,
                 color = c.menuForeground,
                 fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = JetBrainsMonoFontFamily,
                 modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
             )
             Spacer(Modifier.width(8.dp))

@@ -92,7 +92,10 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         lineNumberActive = 0xFFCCCCCC.toInt(), indentGuide = 0xFF404040.toInt(), tokens = emptyMap(),
     )
         set(value) {
-            val metricsChanged = field.fontSizeSp != value.fontSizeSp || field.tabSize != value.tabSize
+            val metricsChanged = field.fontSizeSp != value.fontSizeSp ||
+                field.tabSize != value.tabSize ||
+                field.fontFamily != value.fontFamily ||
+                field.lineHeight != value.lineHeight
             val wrapChanged = field.wordWrap != value.wordWrap
             field = value
             if (metricsChanged) updateMetrics()
@@ -198,6 +201,20 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     /** Where selection/extracted-text/cursor-anchor updates go (a recorder in tests). */
     var imeSink: ImeSink = ImmSink { imm }
 
+    private val jetBrainsMonoFaces: Array<Typeface>? by lazy {
+        runCatching {
+            val res = context.resources
+            val regular = res.getFont(dev.ferride.R.font.jetbrains_mono_regular)
+            val italic = res.getFont(dev.ferride.R.font.jetbrains_mono_italic)
+            val bold = res.getFont(dev.ferride.R.font.jetbrains_mono_bold)
+            val boldItalic = res.getFont(dev.ferride.R.font.jetbrains_mono_bold_italic)
+            arrayOf(regular, italic, bold, boldItalic)
+        }.getOrNull()
+    }
+
+    private fun activeTypefaces(): Array<Typeface>? =
+        if (style.fontFamily == "JetBrains Mono") jetBrainsMonoFaces else null
+
     init {
         isFocusable = true
         isFocusableInTouchMode = true
@@ -253,11 +270,15 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     private fun updateMetrics() {
+        val baseFace = activeTypefaces()?.get(0) ?: Typeface.MONOSPACE
+        textPaint.typeface = baseFace
+        gutterPaint.typeface = baseFace
         val px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, style.fontSizeSp, resources.displayMetrics)
         textPaint.textSize = px
         gutterPaint.textSize = px
         val fm = textPaint.fontMetrics
-        lineHeight = ceil((fm.descent - fm.ascent) * 1.35f)
+        val mult = style.lineHeight.coerceIn(1.1f, 2.0f)
+        lineHeight = ceil((fm.descent - fm.ascent) * mult)
         baseline = (lineHeight - (fm.descent - fm.ascent)) / 2f - fm.ascent
         charWidth = textPaint.measureText("M").coerceAtLeast(1f)
         requestLayout()
@@ -768,9 +789,10 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             if (rowX + layout.xs[d1] >= gutterWidth) {
                 textPaint.color = colors[i]
                 val font = fontAt(i)
-                if (font != 0) TokenStyles.apply(textPaint, font)
+                val faces = activeTypefaces()
+                if (font != 0) TokenStyles.apply(textPaint, font, faces)
                 canvas.drawText(layout.display, d0, d1, x0, y, textPaint)
-                if (font != 0) TokenStyles.apply(textPaint, 0)
+                if (font != 0) TokenStyles.apply(textPaint, 0, faces)
             }
             i = j
         }

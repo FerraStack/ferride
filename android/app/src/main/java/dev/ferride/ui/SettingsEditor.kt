@@ -89,6 +89,25 @@ fun settingDefs(themeNames: List<String>): List<SettingDef> = listOf(
         SettingControl.Number({ it.fontSize }, { s, v -> s.copy(fontSize = v) }, 6..48), commonlyUsed = true,
     ),
     SettingDef(
+        Settings.EDITOR_FONT_FAMILY, SettingGroup.TextEditor, "Editor", "Font Family",
+        "Controls the font family used in the editor.",
+        SettingControl.Choice(
+            listOf(Settings.FONT_JETBRAINS_MONO, Settings.FONT_SYSTEM_MONOSPACE),
+            { it.fontFamily },
+            { s, v -> s.copy(fontFamily = v) },
+        ),
+        commonlyUsed = true,
+    ),
+    SettingDef(
+        Settings.EDITOR_LINE_HEIGHT, SettingGroup.TextEditor, "Editor", "Line Height",
+        "Controls the line height multiplier.",
+        SettingControl.Choice(
+            listOf("1.2", "1.3", "1.35", "1.45", "1.6", "1.8"),
+            { it.lineHeight.toString().trimEnd('0').trimEnd('.') },
+            { s, v -> s.copy(lineHeight = v.toFloatOrNull()?.coerceIn(1.1f, 2.0f) ?: s.lineHeight) },
+        ),
+    ),
+    SettingDef(
         Settings.EDITOR_TAB_SIZE, SettingGroup.TextEditor, "Editor", "Tab Size",
         "The number of spaces a tab is equal to.",
         SettingControl.Number({ it.tabSize }, { s, v -> s.copy(tabSize = v) }, 1..16), commonlyUsed = true,
@@ -278,7 +297,7 @@ private fun SettingRow(state: WorkbenchState, def: SettingDef) {
             color = c.editorForeground,
             fontSize = 13.sp,
         )
-        Text(def.key, color = c.descriptionForeground, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        Text(def.key, color = c.descriptionForeground, fontSize = 11.sp, fontFamily = JetBrainsMonoFontFamily)
         Spacer(Modifier.height(4.dp))
         when (val ctl = def.control) {
             is SettingControl.Bool -> Row(

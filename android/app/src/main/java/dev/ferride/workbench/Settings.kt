@@ -9,6 +9,9 @@ import java.io.File
  */
 data class Settings(
     val fontSize: Int = 14,
+    val fontFamily: String = FONT_JETBRAINS_MONO,
+    /** Line-height multiplier (`1.1f..2.0f`). */
+    val lineHeight: Float = 1.35f,
     val tabSize: Int = 4,
     val insertSpaces: Boolean = true,
     /** `null` = default: on for compact (phone) windows, off otherwise. */
@@ -43,6 +46,8 @@ data class Settings(
     /** Known keys → JSON-ready values (`null` = leave the key out). */
     fun values(): Map<String, Any?> = mapOf(
         EDITOR_FONT_SIZE to fontSize,
+        EDITOR_FONT_FAMILY to fontFamily,
+        EDITOR_LINE_HEIGHT to lineHeight,
         EDITOR_TAB_SIZE to tabSize,
         EDITOR_INSERT_SPACES to insertSpaces,
         EDITOR_WORD_WRAP to wordWrap?.let { if (it) "on" else "off" },
@@ -81,6 +86,8 @@ data class Settings(
         val o = JSONObject()
         unknown.forEach { (k, v) -> o.put(k, v) }
         o.put(EDITOR_FONT_SIZE, fontSize)
+        o.put(EDITOR_FONT_FAMILY, fontFamily)
+        o.put(EDITOR_LINE_HEIGHT, lineHeight.toDouble())
         o.put(EDITOR_TAB_SIZE, tabSize)
         o.put(EDITOR_INSERT_SPACES, insertSpaces)
         wordWrap?.let { o.put(EDITOR_WORD_WRAP, if (it) "on" else "off") }
@@ -105,6 +112,10 @@ data class Settings(
 
     companion object {
         const val EDITOR_FONT_SIZE = "editor.fontSize"
+        const val EDITOR_FONT_FAMILY = "editor.fontFamily"
+        const val EDITOR_LINE_HEIGHT = "editor.lineHeight"
+        const val FONT_JETBRAINS_MONO = "JetBrains Mono"
+        const val FONT_SYSTEM_MONOSPACE = "System Monospace"
         const val EDITOR_TAB_SIZE = "editor.tabSize"
         const val EDITOR_INSERT_SPACES = "editor.insertSpaces"
         const val EDITOR_WORD_WRAP = "editor.wordWrap"
@@ -126,7 +137,7 @@ data class Settings(
         const val FERRIDE_LSP_SERVERS = "ferride.lsp.servers"
 
         private val KNOWN = setOf(
-            EDITOR_FONT_SIZE, EDITOR_TAB_SIZE, EDITOR_INSERT_SPACES, EDITOR_WORD_WRAP, EDITOR_LINE_NUMBERS,
+            EDITOR_FONT_SIZE, EDITOR_FONT_FAMILY, EDITOR_LINE_HEIGHT, EDITOR_TAB_SIZE, EDITOR_INSERT_SPACES, EDITOR_WORD_WRAP, EDITOR_LINE_NUMBERS,
             EDITOR_MINIMAP, EDITOR_STICKY_SCROLL, EDITOR_INDENT_GUIDES, EDITOR_LINE_HIGHLIGHT, EDITOR_BRACKET_PAIRS, FILES_AUTO_SAVE,
             WORKBENCH_COLOR_THEME, WINDOW_AUTO_DETECT, FERRIDE_EXTRA_KEYS, WORKBENCH_STARTUP_EDITOR,
             GIT_USER_NAME, GIT_USER_EMAIL, GIT_SMART_COMMIT, FERRIDE_LSP_ENABLED, FERRIDE_LSP_SERVERS,
@@ -147,6 +158,8 @@ data class Settings(
             val unknown = o.keys().asSequence().filter { it !in KNOWN }.associateWith { o.opt(it) }
             return Settings(
                 fontSize = o.optInt(EDITOR_FONT_SIZE, d.fontSize).coerceIn(6, 48),
+                fontFamily = o.optString(EDITOR_FONT_FAMILY, d.fontFamily).ifBlank { d.fontFamily },
+                lineHeight = o.optDouble(EDITOR_LINE_HEIGHT, d.lineHeight.toDouble()).toFloat().takeIf { it.isFinite() }?.coerceIn(1.1f, 2.0f) ?: d.lineHeight,
                 tabSize = o.optInt(EDITOR_TAB_SIZE, d.tabSize).coerceIn(1, 16),
                 insertSpaces = o.optBoolean(EDITOR_INSERT_SPACES, d.insertSpaces),
                 wordWrap = if (o.has(EDITOR_WORD_WRAP)) o.optString(EDITOR_WORD_WRAP) != "off" else null,

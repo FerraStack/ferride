@@ -1,19 +1,23 @@
 package dev.ferride.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -144,6 +148,7 @@ private fun explorerRows(state: WorkbenchState): List<ExplorerRow> {
 @Composable
 private fun ColumnScope.Explorer(state: WorkbenchState) {
     val c = LocalWorkbenchColors.current
+    val haptics = LocalHapticFeedback.current
     val headerCoords = remember { CoordsHolder() }
     // Section header with VS Code's title actions (always visible on touch).
     Row(
@@ -153,6 +158,7 @@ private fun ColumnScope.Explorer(state: WorkbenchState) {
             .onGloballyPositioned { headerCoords.value = it }
             .pointerInput(state.backend.root) {
                 detectTapGestures(onLongPress = { at ->
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     val p = headerCoords.value?.localToRoot(at) ?: at
                     state.openExplorerMenu(FileNode(state.backend.name, state.backend.root, "", true, false), p.x, p.y)
                 })
@@ -213,6 +219,7 @@ private fun ExplorerAction(glyph: Char, description: String, onClick: () -> Unit
 @Composable
 private fun TreeRow(state: WorkbenchState, node: FileNode, depth: Int, active: Boolean) {
     val c = LocalWorkbenchColors.current
+    val haptics = LocalHapticFeedback.current
     val coords = remember { CoordsHolder() }
     fun activate() {
         if (node.isDir) {
@@ -224,18 +231,26 @@ private fun TreeRow(state: WorkbenchState, node: FileNode, depth: Int, active: B
     }
     val expanded = node.path in state.expanded
     val background = explorerRowSurface(c, active)
+    val rowFill by animateColorAsState(
+        if (active) c.listActiveSelectionBackground else Color.Transparent,
+        animationSpec = Motion.ColorTween,
+        label = "explorerRowFill",
+    )
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 30.dp)
+            .padding(horizontal = 6.dp, vertical = 1.dp)
+            .heightIn(min = 32.dp)
+            .clip(RoundedCornerShape(6.dp))
             // Only the selection layer is painted here: the side bar already painted its own layer,
             // so repainting a composited colour would stack the translucent layers twice.
-            .background(if (active) c.listActiveSelectionBackground else Color.Transparent)
+            .background(rowFill)
             .onGloballyPositioned { coords.value = it }
             .pointerInput(node.path) {
                 detectTapGestures(
                     onTap = { activate() },
                     onLongPress = { at ->
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         val p = coords.value?.localToRoot(at) ?: at
                         state.openExplorerMenu(node, p.x, p.y)
                     },
@@ -258,7 +273,7 @@ private fun TreeRow(state: WorkbenchState, node: FileNode, depth: Int, active: B
                     true
                 }
             }
-            .padding(start = (8 + depth * 12).dp),
+            .padding(start = (6 + depth * 12).dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RowIcon(node.isDir, expanded, node.name, background)
@@ -467,12 +482,15 @@ private fun SearchView(state: WorkbenchState) {
                             text,
                             color = c.sideBarForeground,
                             fontSize = 12.sp,
+                            fontFamily = JetBrainsMonoFontFamily,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                .clip(RoundedCornerShape(6.dp))
                                 .clickable { state.openFile(hit.path, preview = true, line = hit.line)
                                     if (!state.sideBarDocked) state.sideBarVisible = false }
-                                .padding(start = 24.dp, top = 3.dp, bottom = 3.dp),
+                                .padding(start = 20.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                         )
                     }
                 }

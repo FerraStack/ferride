@@ -1,7 +1,10 @@
 package dev.ferride.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,8 +39,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -64,17 +71,62 @@ import kotlinx.coroutines.withContext
 
 /** Bottom panel: Problems, Output, Terminal. */
 @Composable
-fun Panel(state: WorkbenchState, modifier: Modifier = Modifier) {
+fun Panel(
+    state: WorkbenchState,
+    modifier: Modifier = Modifier,
+    onResizeByPx: ((Float) -> Unit)? = null,
+    onToggleExpand: (() -> Unit)? = null,
+) {
     val c = LocalWorkbenchColors.current
+    val haptics = LocalHapticFeedback.current
     val liveTerminal = state.panelTab == PanelTab.Terminal && state.ferrux is FerruxStatus.Ready
     Column(modifier.fillMaxWidth().background(c.panelBackground)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.panelBorder))
+        if (onResizeByPx != null) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(14.dp)
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragStart = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+                            onVerticalDrag = { _, dragAmount -> onResizeByPx(dragAmount) },
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures(onDoubleTap = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onToggleExpand?.invoke()
+                        })
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(c.descriptionForeground.copy(alpha = 0.45f)),
+                )
+            }
+        }
         Row(Modifier.fillMaxWidth().height(36.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             PanelTab.entries.forEach { tab ->
                 val active = tab == state.panelTab
+                val labelColor by animateColorAsState(
+                    if (active) c.panelTitleActiveForeground else c.panelTitleInactiveForeground,
+                    animationSpec = Motion.ColorTween,
+                    label = "panelTabLabel",
+                )
+                val underlineColor by animateColorAsState(
+                    if (active) c.panelTitleActiveBorder else c.panelBackground.copy(alpha = 0f),
+                    animationSpec = Motion.ColorTween,
+                    label = "panelTabUnderline",
+                )
                 Column(
                     Modifier
                         .fillMaxHeight()
+                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
                         .semantics { selected = active }
                         .clickable(role = Role.Tab) { state.panelTab = tab }
                         .padding(horizontal = 10.dp),
@@ -85,8 +137,9 @@ fun Panel(state: WorkbenchState, modifier: Modifier = Modifier) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             tab.title.uppercase(),
-                            color = if (active) c.panelTitleActiveForeground else c.panelTitleInactiveForeground,
+                            color = labelColor,
                             fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                             letterSpacing = 0.5.sp,
                         )
                         val count = state.diagnostics.values.sumOf { it.size }
@@ -96,7 +149,7 @@ fun Panel(state: WorkbenchState, modifier: Modifier = Modifier) {
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Box(Modifier.width(28.dp).height(1.dp).background(if (active) c.panelTitleActiveBorder else c.panelBackground))
+                    Box(Modifier.width(28.dp).height(2.dp).clip(RoundedCornerShape(50)).background(underlineColor))
                 }
             }
             Spacer(Modifier.weight(1f))
