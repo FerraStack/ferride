@@ -91,10 +91,15 @@ adb exec-out screencap -p > "$OUT/jedi-languages.png"
 log "Jedi initialized on Android via Ferrux pipes"
 adb shell input keyevent 111
 sleep 1
-run_palette_command "Go%sto%sLine"
-adb shell input keyevent 123 9 66  # Move to end, '2', Enter
+# Pixel 6, default font. Tap the call on the second line, relative to
+# the top of the editor (the tab strip height varies with the build).
+editor_top="$(ui_dump | python3 -c '
+import re, sys, xml.etree.ElementTree as ET
+node = next(n for n in ET.parse(sys.stdin).iter("node") if "double(21)" in n.get("text", ""))
+print(re.findall(r"[0-9]+", node.get("bounds"))[1])
+')"
+adb shell input tap 212 "$((editor_top + 92))"
 sleep 2
-adb shell input keyevent 22 22
 run_palette_command "Show%sHover"
 expect_text "Twice the original quantity" "Jedi resolved a symbol imported from a sibling file"
 adb exec-out screencap -p > "$OUT/jedi-hover.png"
