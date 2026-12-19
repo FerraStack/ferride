@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       lomio_commit:
-        description: "Optional full FerraStack/lomio commit SHA to test Explain on a fresh Android install"
+        description: "Optional full FerraStack/lomio commit SHA to test Explain and Local Chat on Android"
         type: string
         required: false
 
@@ -326,9 +326,9 @@ jobs:
           if-no-files-found: warn
 
   # This optional check uses two debug packages on a clean emulator. Ordinary CI
-  # does not need a Lomio checkout or a second native build. No model is downloaded.
+  # does not need a Lomio checkout or a second native build. Only this job downloads a small GGUF.
   lomio-share:
-    name: Emulator · Explain selection in Lomio
+    name: Emulator · Lomio draft, GGUF import and Local Chat
     needs: android
     if: github.event_name == 'workflow_dispatch' && inputs.lomio_commit != ''
     runs-on: ubuntu-latest
@@ -363,6 +363,14 @@ jobs:
         with:
           name: ferride-debug-apk
           path: apk
+      - name: Pair both debug apps and verify the tiny test model
+        run: |
+          cmp android/app/src/main/java/dev/ferrastack/local/LocalChat.kt lomio/android/app/src/main/kotlin/dev/ferrastack/local/LocalChat.kt
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$bt/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out apk/paired.apk apk/app-play-debug.apk
+          "$bt/apksigner" verify apk/paired.apk
+          curl -fsSL --retry 4 'https://huggingface.co/mradermacher/llama2.c-stories15M-GGUF/resolve/main/llama2.c-stories15M.Q4_K_M.gguf' -o model.gguf
+          echo "212ddc793f14a6f0c90e6c2a8a22dc8138bc6535f4c468fe94954aa4ac7de509  model.gguf" | sha256sum -c -
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -376,7 +384,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash .github/scripts/emulator-screenshots.sh apk/app-play-debug.apk share-screenshots --lomio-only lomio/android/app/build/outputs/apk/debug/app-debug.apk
+          script: bash .github/scripts/emulator-screenshots.sh apk/paired.apk share-screenshots --lomio-only lomio/android/app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v7
         if: always()
         with:

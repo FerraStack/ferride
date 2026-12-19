@@ -157,6 +157,7 @@ if [[ "${3:-}" == --lomio-only ]]; then
   # Reuse the same long press, selection and UI helpers as the regular smoke test.
   source "$(dirname "$0")/emulator-lomio-share.sh"
   verify_lomio_share
+  python3 -I -B "$(dirname "$0")/emulator-local-chat.py" "$out" model.gguf
   exit 0
 fi
 read -r cx cy < <(ui_dump | center_of "Copy") || { echo "::error::Copy has no bounds"; exit 1; }
