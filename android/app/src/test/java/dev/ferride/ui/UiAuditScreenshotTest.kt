@@ -1347,6 +1347,17 @@ class UiAuditScreenshotTest {
     private val hoverMessage = "fn main()"
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun hoverSplitsRealSignatureFromDocumentation() {
+        val state = show(true)
+        val signature = "function double(quantity: number): number"
+        val text = "```typescript\n$signature\n```\n\nTwice the **original** `quantity`."
+        compose.runOnIdle { state.lsp.showHoverForTest(HoverPopupState(state.activeTab!!.path, 0, text)) }
+        compose.onNodeWithText(signature).assertIsDisplayed()
+        compose.onNodeWithText("Twice the original quantity.").assertIsDisplayed()
+        capture("ui_hover_typescript", true)
+    }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
     fun completionLoadingPhoneLight() = popupFrame(false, "ui_completion_loading_phone", false, true, loadingMessage, "Dismiss suggestions")
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)

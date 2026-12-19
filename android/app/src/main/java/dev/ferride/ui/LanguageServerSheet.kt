@@ -15,8 +15,23 @@ import dev.ferride.core.FerruxStatus
 import dev.ferride.core.WorkspaceKind
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.workbench.LanguageInfo
+import dev.ferride.workbench.PanelTab
 import dev.ferride.workbench.LspServerStatus
 import dev.ferride.workbench.WorkbenchState
+
+/** Static instructions only. No user-entered argument is interpolated into a shell command. */
+internal fun serverInstallCommand(id: String): String? {
+    val packages = when (id) {
+        "python" -> return "pkg update && pkg install python python-pip && " +
+            "python -m pip install --only-binary=:all: jedi-language-server==0.47.0"
+        "typescript", "typescriptreact", "javascript" -> "typescript@5.9.3 typescript-language-server@6.1.0"
+        "html", "css", "json" -> "vscode-langservers-extracted@4.10.0"
+        "yaml" -> "yaml-language-server@2.0.0"
+        "shellscript" -> "bash-language-server@5.8.1"
+        else -> return null
+    }
+    return "npm install --prefix \"\$PREFIX\" -g --ignore-scripts --no-audit --no-fund $packages"
+}
 
 @Composable
 internal fun LanguageServerSheet(state: WorkbenchState, language: LanguageInfo, dismiss: () -> Unit) {
@@ -31,9 +46,9 @@ internal fun LanguageServerSheet(state: WorkbenchState, language: LanguageInfo, 
     val valid = automatic || (program.isNotBlank() && program.none { it in "\r\n\u0000" } &&
         '\u0000' !in arguments && arguments.lineSequence().count() <= 64)
     val status = state.lsp.statusForLanguage(id)
+    val custom = if (automatic) null else listOf(program.trim()) + arguments.lines().filter { it.isNotBlank() }
 
     fun apply() {
-        val custom = if (automatic) null else listOf(program.trim()) + arguments.lines().filter { it.isNotBlank() }
         state.updateSettings { settings ->
             val next = settings.lspServers.toMutableMap()
             if (custom == null) next.remove(id) else next[id] = custom
@@ -107,7 +122,7 @@ internal fun LanguageServerSheet(state: WorkbenchState, language: LanguageInfo, 
         SelectionContainer {
             Text(
                 when (id) {
-                    "python" -> "Jedi uses pure Python wheels. To install in Ferrux:\n\npkg update\npkg install python python-pip\npython -m pip install jedi-language-server\n\nSelect Jedi above to prefer it. Other servers may need Node.js or native build tools."
+                    "python" -> "The command below installs Jedi using Python wheels. Other servers may need Node.js or native build tools."
                     "typescript", "typescriptreact", "javascript" -> "Requires a working Node.js installation with TypeScript and typescript-language-server or @vtsls/language-server."
                     "html", "css", "json" -> "These servers come from vscode-langservers-extracted and require Node.js."
                     "yaml", "shellscript" -> "Requires Node.js and the ${language.server} package."
@@ -116,6 +131,32 @@ internal fun LanguageServerSheet(state: WorkbenchState, language: LanguageInfo, 
                     else -> "Install a ${language.server} build for Android and your CPU. The executable must be on PATH or configured above."
                 }, fontSize = 13.sp, lineHeight = 19.sp,
             )
+        }
+        val command = serverInstallCommand(id)
+        if (command != null) {
+            var copied by remember(id) { mutableStateOf(false) }
+            if (id != "python") {
+                Text("Check node and npm are available in Ferrux before using this command.",
+                    fontSize = 12.sp, color = c.descriptionForeground)
+            }
+            SelectionContainer {
+                Text(command, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
+            }
+            TextButton(onClick = {
+                state.setClipboard(command)
+                copied = true
+            }, modifier = Modifier.testTag("copy-server-setup")) {
+                Text(if (copied) "Copied" else "Copy setup command", color = c.textLinkForeground)
+            }
+            Text("Review and paste it in the terminal, then restart the server in Languages.",
+                fontSize = 12.sp, color = c.descriptionForeground)
+        }
+        if (state.ferrux is FerruxStatus.Ready && custom == saved) {
+            TextButton(onClick = {
+                dismiss()
+                if (!state.sideBarDocked) state.sideBarVisible = false
+                if (!state.panelVisible || state.panelTab != PanelTab.Terminal) state.showPanel(PanelTab.Terminal)
+            }) { Text("Open terminal", color = c.textLinkForeground) }
         }
         Text("Server packages and runtimes are separate from Ferride. Availability varies by device and package repository.", fontSize = 12.sp, color = c.descriptionForeground)
         failure?.let { Text(it, color = c.errorForeground) }

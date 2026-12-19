@@ -65,9 +65,9 @@ interface WorkspaceBackend {
     fun refresh(path: String) {}
 }
 
-class RustWorkspaceBackend(private val handle: WorkspaceHandle) : WorkspaceBackend {
+class RustWorkspaceBackend(private val handle: WorkspaceHandle, displayName: String? = null) : WorkspaceBackend {
     override val root: String = handle.root()
-    override val name: String = handle.name()
+    override val name: String = displayName ?: handle.name()
     override val kind: WorkspaceKind = handle.kind()
     override val supportsTextSearch: Boolean = handle.supportsTextSearch()
     override fun listDir(path: String) = handle.listDir(path)
@@ -111,7 +111,8 @@ class RustWorkspaceBackend(private val handle: WorkspaceHandle) : WorkspaceBacke
         fun openSaf(uri: String, tree: SafTree) = RustWorkspaceBackend(WorkspaceHandle.openSaf(uri, tree))
 
         /** Ferrux's `$HOME` directory backed by `FerruxConnection.files`. */
-        fun openFerruxTree(root: String, tree: FerruxTree) = RustWorkspaceBackend(WorkspaceHandle.openFerruxTree(root, tree))
+        fun openFerruxTree(root: String, tree: FerruxTree, displayName: String? = null) =
+            RustWorkspaceBackend(WorkspaceHandle.openFerruxTree(root, tree), displayName)
     }
 }
 

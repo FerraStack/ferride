@@ -329,7 +329,8 @@ private fun ChatTurn(user: Boolean, text: String, state: WorkbenchState) {
                 if (part.language != null) {
                     ChatCode(part.text, part.language.take(24).ifBlank { "Code" }) { state.setClipboard(part.text) }
                 } else {
-                    SelectionContainer { Text(part.text.trim(), color = c.editorForeground, fontSize = 15.sp, lineHeight = 23.sp) }
+                    val body = remember(part.text, c) { formatExplanation(part.text.trim(), c.textLinkForeground) }
+                    SelectionContainer { Text(body, color = c.editorForeground, fontSize = 15.sp, lineHeight = 23.sp) }
                 }
             }
         }
@@ -354,7 +355,7 @@ private fun ChatCode(
             if (copy != null) TextButton(onClick = copy) { Text("Copy", color = c.textLinkForeground) }
         }
         SelectionContainer {
-            AssistantCode(text, language, change, accent)
+            HighlightedCode(text, language, change, accent)
         }
     }
 }

@@ -9,7 +9,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.sp
 import dev.ferride.core.Document
@@ -54,8 +57,36 @@ internal fun chatSyntax(text: String, language: String): List<ViewLine> {
     }
 }
 
+// Passive text only. Keep URLs visible and inert, including in a server's
+// hover response. Limit the amount of work per update while the model streams.
+private val inlineMarkup = Regex("""(?<![`])`([^`\n]{1,256})`(?!`)|\*\*([^*\n]{1,256})\*\*""")
+
+internal fun formatExplanation(text: String, accent: Color): AnnotatedString = buildAnnotatedString {
+    val bold = SpanStyle(fontWeight = FontWeight.SemiBold)
+    val code = SpanStyle(fontFamily = JetBrainsMonoFontFamily, color = accent)
+    var count = 0
+    for ((i, line) in text.lineSequence().withIndex()) {
+        if (i > 0) append('\n')
+        val marks = line.take(7).takeWhile { it == '#' }.length
+        val heading = marks in 1..6 && line.getOrNull(marks) == ' ' && line.length > marks + 1
+        if (heading) pushStyle(bold)
+        var start = if (heading) marks + 1 else 0
+        if (count < 256) {
+            for (match in inlineMarkup.findAll(line, start)) {
+                append(line.substring(start, match.range.first))
+                val literal = match.groups[1]?.value
+                withStyle(if (literal == null) bold else code) { append(literal ?: match.groupValues[2]) }
+                start = match.range.last + 1
+                if (++count == 256) break
+            }
+        }
+        append(line.substring(start))
+        if (heading) pop()
+    }
+}
+
 @Composable
-internal fun AssistantCode(text: String, language: String, change: IntRange?, accent: Color) {
+internal fun HighlightedCode(text: String, language: String, change: IntRange?, accent: Color) {
     val c = LocalWorkbenchColors.current
     var lines by remember(text, language) { mutableStateOf(emptyList<ViewLine>()) }
     LaunchedEffect(text, language) {

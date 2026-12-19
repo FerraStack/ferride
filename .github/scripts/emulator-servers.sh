@@ -66,6 +66,7 @@ if [[ "$1" == web ]]; then
     command -v "$bin"
     head -n1 "$(command -v "$bin")"
   done
+  mkdir "01-sample project" && cd "01-sample project"
   cat > arithmetic.ts <<'TS'
 /** Twice the original quantity from a sibling file. */
 export function double(quantity: number) { return 2 * quantity; }
@@ -86,6 +87,7 @@ python -V
 python -m pip install --only-binary=:all: jedi-language-server==0.47.0
 command -v jedi-language-server
 head -n1 "$(command -v jedi-language-server)"
+mkdir "01-sample project" && cd "01-sample project"
 cat > arithmetic.py <<'PYTHON'
 def double(quantity: int) -> int:
     """Twice the original quantity from a sibling file."""
@@ -117,10 +119,19 @@ sleep 7
 alive "launch"
 run_palette_command "Open%sFerrux%sHome"
 sleep 3
+run_palette_command "Show%sExplorer"
+folder="01-sample project"
+expect_text "$folder" "Ferrux Home lists the project directory"
+read -r x y < <(ui_dump | center_of "$folder") || fail "project folder is missing"
+adb shell input swipe "$x" "$y" "$x" "$y" 920
+expect_text "Open as Project" "folder action in the Explorer"
+tap_text "Open as Project" || fail "project action is missing"
+expect_text "$entry" "Explorer now shows the chosen project"
+adb exec-out screencap -p > "$OUT/project.png"
 check_file() {
   local file="$1" name="$2" state attempt
-  run_palette_command "Show%sExplorer"
-  expect_text "$file" "Ferrux Home lists $file"
+  if [[ "$file" != "$entry" ]]; then run_palette_command "Show%sExplorer"; fi
+  expect_text "$file" "Project lists $file"
   tap_text "$file" || fail "$file is off screen"
   sleep 4
   run_palette_command "Show%sLanguages"
@@ -132,8 +143,9 @@ check_file() {
 import re, sys, xml.etree.ElementTree as ET
 texts = [n.get("text", "") for n in ET.fromstring(sys.stdin.read()).iter("node") if n.get("text")]
 rows = texts[texts.index("Browse Extensions") + 1:]
+if sys.argv[2] == "jedi" and "jedi" not in rows[1].lower(): sys.exit(1)
 sys.exit(0 if rows[0] == sys.argv[1] and re.search(r"Language server: .+ [(]ready[)]", rows[1]) else 1)
-' "$name" <<< "$state"; then
+' "$name" "$suite" <<< "$state"; then
       adb exec-out screencap -p > "$OUT/$file-languages.png"
       log "$name ready through Ferrux for $file"
       adb shell input keyevent 111
@@ -151,7 +163,6 @@ if [[ "$suite" == web ]]; then
   check_file "$entry" TypeScript
 else
   check_file "$entry" Python
-  grep -qi jedi <<< "$(adb exec-out run-as "$FERRUX" cat files/home/.install-log)" || fail "Jedi is missing"
 fi
 # Pixel 6, default font. Tap the call on the second line, relative to
 # the top of the editor (the tab strip height varies with the build).

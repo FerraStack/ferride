@@ -91,6 +91,7 @@ import dev.ferride.workbench.CompletionPopupState
 import dev.ferride.workbench.EditorGroup
 import dev.ferride.workbench.EditorTab
 import dev.ferride.workbench.HoverPopupState
+import dev.ferride.workbench.replySections
 import dev.ferride.workbench.TabKind
 import dev.ferride.workbench.WorkbenchState
 import kotlin.math.roundToInt
@@ -789,13 +790,28 @@ private fun HoverCard(
             .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            Text(
-                hover.text,
-                color = c.menuForeground,
-                fontSize = 12.sp,
-                fontFamily = JetBrainsMonoFontFamily,
-                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-            )
+            key(hover) {
+                val sections = remember(hover.text) { replySections(hover.text.take(16_384)) }
+                Column(
+                    Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    sections.forEach { section ->
+                        val lang = section.language
+                        if (lang != null) {
+                            Box(Modifier.fillMaxWidth().background(c.panelBackground, RoundedCornerShape(5.dp)).padding(7.dp)) {
+                                HighlightedCode(section.text, lang, null, c.descriptionForeground)
+                            }
+                        } else {
+                            val text = remember(section.text, c) { formatExplanation(section.text.trim(), c.textLinkForeground) }
+                            Text(text, color = c.menuForeground, fontSize = 13.sp, lineHeight = 19.sp)
+                        }
+                    }
+                    if (hover.text.length > 16_384) {
+                        Text("Long response shortened", color = c.descriptionForeground, fontSize = 12.sp)
+                    }
+                }
+            }
             Spacer(Modifier.width(8.dp))
             PopupCloseButton("Dismiss hover", c.descriptionForeground, iconSize = 16.dp, onDismiss = onDismiss)
         }

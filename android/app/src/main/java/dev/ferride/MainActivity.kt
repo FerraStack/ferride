@@ -122,6 +122,11 @@ class FerrideViewModel(app: Application) : AndroidViewModel(app) {
             return RustWorkspaceBackend.openFerruxTree(home, tree)
         }
 
+        override fun openFerruxProject(path: String): WorkspaceBackend? {
+            val (root, tree) = runBlocking { connector.openHomeTree(path) } ?: return null
+            return RustWorkspaceBackend.openFerruxTree(root, tree, root.substringAfterLast('/'))
+        }
+
         override fun openRecent(recent: RecentFolder): WorkspaceBackend = when (recent.kind) {
             WorkspaceKind.SAF -> {
                 val uri = Uri.parse(recent.root)

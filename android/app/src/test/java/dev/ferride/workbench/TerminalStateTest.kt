@@ -2,6 +2,7 @@ package dev.ferride.workbench
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ferride.core.FerruxStatus
+import dev.ferride.core.FileNode
 import dev.ferride.core.WorkspaceKind
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -162,6 +163,41 @@ class TerminalStateTest {
             io.close()
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun openSubdirectoryAsProjectUsesItsPathForNewProcesses() {
+        val home = "/data/user/0/dev.ferrux/files/home"
+        val project = "$home/work/my project"
+        fun backendAt(path: String) = FakeWorkspaceBackend(
+            root = path, name = path.substringAfterLast('/'), kind = WorkspaceKind.FERRUX,
+            ferruxProvider = { FerruxStatus.Ready("Ferrux (API v1)") },
+        )
+        val host = object : WorkspaceHost {
+            override val projectsDir = "/tmp"
+            override fun pickFolder() {}
+            override fun openLocal(path: String): WorkspaceBackend = error("Unexpected local path")
+            override fun openFerruxProject(path: String) = backendAt(path)
+            override fun openFerruxHome() = backendAt(home)
+        }
+        val launcher = FakeLauncher()
+        val state = WorkbenchState(
+            backendAt(home), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined,
+            host = host, terminalLauncher = launcher,
+        )
+        state.start(openFirst = null)
+        state.showView(SideView.Explorer)
+        state.openExplorerMenu(FileNode("my project", project, "work/my project", true, false), 10f, 10f)
+        state.contextMenu!!.items.single { it.label == "Open as Project" }.onClick()
+        assertEquals(project, state.backend.root)
+        assertEquals(SideView.Explorer, state.activeView)
+        assertTrue(state.sideBarVisible)
+        state.openExplorerMenu(FileNode("my project", project, "", true, false), 10f, 10f)
+        assertFalse(state.contextMenu!!.items.any { it.label == "Open as Project" })
+        state.showPanel(PanelTab.Terminal)
+        assertEquals(project, launcher.calls.single().cwd)
+        state.openFerruxHome()
+        assertEquals(home, state.backend.root)
     }
 
     @Test

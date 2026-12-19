@@ -685,6 +685,26 @@ class UiAuditTest {
     }
 
     @Test
+    fun serverSetupOnlyCopiesReviewedCommands() {
+        val command = checkNotNull(serverInstallCommand("python"))
+        assertTrue(command.endsWith("jedi-language-server==0.47.0"))
+        assertEquals(serverInstallCommand("typescript"), serverInstallCommand("typescriptreact"))
+        assertTrue(checkNotNull(serverInstallCommand("json")).contains("vscode-langservers-extracted@"))
+        assertNull(serverInstallCommand("python; echo injected"))
+        assertNull(serverInstallCommand("rust"))
+        val state = WorkbenchState(FakeWorkspaceBackend(), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+        val language = checkNotNull(dev.ferride.workbench.Languages.get("python"))
+        var copied: String? = null
+        state.setClipboard = { copied = it }
+        compose.setContent { LanguageServerSheet(state, language) {} }
+        compose.onNodeWithTag("copy-server-setup").performClick()
+        assertEquals(command, copied)
+        assertTrue(state.settings.lspServers.isEmpty())
+        assertFalse(state.panelVisible)
+        assertNull(state.terminalSession)
+    }
+
+    @Test
     fun configureLanguageServerPreservesLiteralPathsAndCanRestoreDefaults() {
         val state = WorkbenchState(FakeWorkspaceBackend(), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
         state.start("src/main.rs")

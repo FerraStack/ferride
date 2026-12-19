@@ -413,6 +413,10 @@ class PhoneEditorScreenshotTest {
     @Test
     fun chatCodeHighlightsTheSameTextTheUserCanCopy() {
         val code = "fn main() {\n    let label = \"🌱\";\n}\n"
+        val note = "## Title\nUse **bold** with `sum()`, `unfinished"
+        val formatted = formatExplanation(note, androidx.compose.ui.graphics.Color.Cyan)
+        assertEquals("Title\nUse bold with sum(), `unfinished", formatted.text)
+        assertEquals(3, formatted.spanStyles.size)
         val lines = chatSyntax(code, "rs")
         assertTrue(lines.any { it.spans.isNotEmpty() })
         for (line in lines) assertTrue(code.startsWith(line.text, line.startOffset))

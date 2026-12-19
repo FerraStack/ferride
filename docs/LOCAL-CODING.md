@@ -82,7 +82,9 @@ snippets have no access to the clipboard.
    python -m pip install --only-binary=:all: jedi-language-server==0.47.0
    ```
 
-2. In Ferride run **Open Ferrux Home**. Open a Python file from this directory.
+2. In Ferride run **Open Ferrux Home**. In Explorer, long-press the directory
+   containing your project and choose **Open as Project**. This sets the root
+   for language servers and new terminals. Open a Python file from there.
    Keeping the project in Ferrux lets the server read sibling files. Android
    can restrict project-wide analysis for files outside Ferrux.
 3. Select **Show Languages**. The current language is listed first. Wait for
@@ -91,7 +93,9 @@ snippets have no access to the clipboard.
 4. Use **Configure** for the launch error, available commands and runtime notes.
    **Try defaults in order** tries the next candidate if startup fails. **Use**
    pins a particular executable. Enter one literal argument per line. Saving can
-   start the program for open files. Use **Restart** after installing a missing tool.
+   start the program for open files. For Python and Node-based servers you can
+   copy a setup command, review it and paste it into the terminal. Ferride never
+   runs an installation automatically. Use **Restart** after installing a missing tool.
 
 The equivalent setting for a custom command is
 

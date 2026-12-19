@@ -186,6 +186,8 @@ interface WorkspaceHost {
     fun openLocal(path: String): WorkspaceBackend
     /** Opens Ferrux's `$HOME` directory when connected (blocks; called on the IO dispatcher). */
     fun openFerruxHome(): WorkspaceBackend? = null
+    /** Absolute path of a selected directory below Ferrux Home. */
+    fun openFerruxProject(path: String): WorkspaceBackend? = null
     /** Reopens a Recent entry (blocks; called on the IO dispatcher). Fails if its grant is gone. */
     fun openRecent(recent: RecentFolder): WorkspaceBackend = openLocal(recent.root)
     fun loadRecents(): List<RecentFolder> = emptyList()
@@ -677,13 +679,25 @@ class WorkbenchState(
     }
 
     /** Opens Ferrux's `$HOME` directory as the workspace when connected. */
-    fun openFerruxHome() {
+    fun openFerruxHome() = openFerruxFolder(null)
+
+    private fun openFerruxFolder(project: String?) {
         val h = host ?: return
+        val previous = backend
+        if (project != null && (previous.kind != WorkspaceKind.FERRUX ||
+                !project.startsWith(previous.root.trimEnd('/') + "/"))) return
         scope.launch {
-            val r = withContext(io) { runCatching { h.openFerruxHome() } }
+            val r = withContext(io) {
+                runCatching { if (project == null) h.openFerruxHome() else h.openFerruxProject(project) }
+            }
+            if (backend !== previous) return@launch
             r.onSuccess { b ->
-                if (b != null) openWorkspace(b) else message = "Couldn't connect to Ferrux"
-            }.onFailure { message = "Couldn't open Ferrux home: ${it.message}" }
+                if (b == null) message = "Couldn't connect to Ferrux"
+                else if (openWorkspace(b) && project != null) {
+                    activeView = SideView.Explorer
+                    sideBarVisible = true
+                }
+            }.onFailure { message = "Couldn't open Ferrux folder: ${it.message}" }
         }
     }
 
@@ -1072,6 +1086,9 @@ class WorkbenchState(
             if (node.isDir) {
                 add(ContextMenuItem("New File…") { startNewFile(dir) })
                 add(ContextMenuItem("New Folder…") { startNewFolder(dir) })
+                if (host != null && backend.kind == WorkspaceKind.FERRUX && dir != backend.root) {
+                    add(ContextMenuItem("Open as Project") { openFerruxFolder(dir) })
+                }
             }
             add(ContextMenuItem("Copy Path", keybinding = "Shift+Alt+C", separatorBefore = node.isDir) { copyPath(node, relative = false) })
             add(ContextMenuItem("Copy Relative Path") { copyPath(node, relative = true) })
