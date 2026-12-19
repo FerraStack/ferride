@@ -305,12 +305,13 @@ class LspManager(
 
     private class ServerSlot(
         val spec: LspServerSpec,
-        var generation: Int,
-        var channel: Channel<suspend () -> Unit>,
+        @Volatile var generation: Int,
+        val channel: Channel<suspend () -> Unit>,
+        val stopped: CompletableDeferred<Unit> = CompletableDeferred(),
         var worker: Job? = null,
-        var session: LspSessionHandle? = null,
-        var triggerChars: Set<String> = emptySet(),
-        var supportsFormatting: Boolean = false,
+        @Volatile var session: LspSessionHandle? = null,
+        @Volatile var triggerChars: Set<String> = emptySet(),
+        @Volatile var supportsFormatting: Boolean = false,
     )
 
     val statuses = mutableStateMapOf<String, LspServerStatus>()
@@ -332,6 +333,8 @@ class LspManager(
     private var formatCancel: LspCancellationToken? = null
     private var formatGen = 0
     private var nextGeneration = 1
+    private val paused = mutableSetOf<String>()
+    private val retried = mutableSetOf<String>()
     /** Each open file's length at the last edit, to tell typing from deleting. */
     private val lastLengths = HashMap<String, Int>()
     private var suppressSnippetSuggest = false
@@ -381,7 +384,7 @@ class LspManager(
         val model = tab.model?.takeIf { !it.isClosed } ?: return
         val lang = model.language ?: return
         val spec = serverSpecFor(lang) ?: return
-        if (statuses[spec.key] is LspServerStatus.Unavailable) return
+        if (spec.key in paused || statuses[spec.key] is LspServerStatus.Unavailable) return
 
         val prev = openDocs[tab.path]
         if (prev != null && prev.serverKey == spec.key && prev.languageId == lang) return
@@ -406,7 +409,9 @@ class LspManager(
         if (prev?.languageId == newLang && prev?.serverKey == newSpec?.key) return
 
         if (prev != null) closeTrackedDoc(tab.path, model)
-        if (canRun() && newLang != null && newSpec != null && statuses[newSpec.key] !is LspServerStatus.Unavailable) {
+        if (canRun() && newLang != null && newSpec != null && newSpec.key !in paused &&
+            statuses[newSpec.key] !is LspServerStatus.Unavailable
+        ) {
             openTrackedDoc(tab, model, newLang, newSpec)
         }
     }
@@ -562,6 +567,16 @@ class LspManager(
                 closeTrackedDoc(path, model)
             }
         }
+        // A custom command can be replaced while the previous process is still
+        // initializing. Retire the old key, retaining servers shared by other languages.
+        val ids = Languages.all.map { it.id } + state.settings.lspServers.keys
+        val valid = ids.mapNotNull { serverSpecFor(it)?.key }.toSet()
+        (statuses.keys.toSet() - valid).forEach { key ->
+            stopServerKey(key)
+            statuses.remove(key)
+            paused.remove(key)
+            retried.remove(key)
+        }
         tabs.forEach { onTabOpened(it) }
     }
 
@@ -569,11 +584,18 @@ class LspManager(
         val spec = serverSpecFor(languageId) ?: return
         stopServerKey(spec.key)
         statuses.remove(spec.key)
-        syncEnvironment(tabs)
+        paused.remove(spec.key)
+        retried.remove(spec.key)
+        if (!canRun()) return
+        // Start from Languages also probes a server before a file of its type
+        // has been opened. Subsequent tabs reuse this session.
+        getOrCreateSlot(spec)
+        tabs.forEach(::onTabOpened)
     }
 
     fun stopLanguage(languageId: String?) {
         val spec = serverSpecFor(languageId) ?: return
+        paused.add(spec.key)
         stopServerKey(spec.key)
     }
 
@@ -583,7 +605,9 @@ class LspManager(
             restartLanguage(lang, tabs)
         } else {
             val keys = slots.keys.toList()
-            keys.forEach(::stopServerKey)
+            keys.forEach { stopServerKey(it) }
+            paused.clear()
+            retried.clear()
             statuses.clear()
             syncEnvironment(tabs)
         }
@@ -845,7 +869,9 @@ class LspManager(
             if (gen != hoverGen) return@launch
             result.onSuccess { text ->
                 val clean = text?.trim()?.takeIf { it.isNotEmpty() }
-                if (clean != null && state.activeTab === active) {
+                if (clean != null && state.activeTab === active && active.model === model &&
+                    !model.isClosed && model.selection.head == offset && openDocs[active.path] === doc
+                ) {
                     hoverPopup = HoverPopupState(active.path, offset, clean)
                 } else {
                     hoverPopup = null
@@ -909,7 +935,7 @@ class LspManager(
             state.message = "LSP is disabled in Settings"
             return
         }
-        if (state.ferrux !is FerruxStatus.Ready) {
+        if (!canRun()) {
             state.message = "Formatting needs a language server (requires Ferrux)"
             return
         }
@@ -944,7 +970,7 @@ class LspManager(
             }
             if (gen != formatGen) return@launch
             result.onSuccess { edits ->
-                if (model.isClosed || model.version != startVersion) return@onSuccess
+                if (model.isClosed || model.version != startVersion || openDocs[active.path] !== doc) return@onSuccess
                 if (edits.isEmpty()) return@onSuccess
                 applyFormattingEdits(active, model, edits)
             }.onFailure { err ->
@@ -990,20 +1016,9 @@ class LspManager(
         statuses.clear()
         state.diagnostics.clear()
         lspRevision++
-        if (existing.isEmpty()) return
-        scope.launch(io) {
-            existing.forEach { slot ->
-                slot.generation++
-                slot.channel.close()
-                slot.worker?.cancel()
-                val s = slot.session
-                slot.session = null
-                if (s != null) {
-                    runCatching { s.shutdown() }
-                    runCatching { s.close() }
-                }
-            }
-        }
+        paused.clear()
+        retried.clear()
+        existing.forEach { retire(it, graceful = true) }
     }
 
     /** Synchronous teardown when lifecycle [scope] is being cancelled. */
@@ -1020,56 +1035,64 @@ class LspManager(
         val existing = slots.values.toList()
         slots.clear()
         statuses.clear()
-        existing.forEach { slot ->
+        paused.clear()
+        retried.clear()
+        existing.forEach { retire(it, graceful = false) }
+    }
+
+    private fun retire(slot: ServerSlot, graceful: Boolean) {
+        val session = synchronized(slot) {
             slot.generation++
-            slot.channel.close()
-            slot.worker?.cancel()
-            val s = slot.session
-            slot.session = null
-            if (s != null) {
-                runCatching { s.close() }
-            }
+            slot.session.also { slot.session = null }
+        }
+        slot.stopped.complete(Unit)
+        slot.channel.cancel()
+        slot.worker?.cancel()
+        session ?: return
+        if (graceful) {
+            scope.launch(io) { runCatching { session.shutdown() } }
+                .invokeOnCompletion { runCatching { session.close() } }
+        } else {
+            runCatching { session.close() }
         }
     }
 
-    private fun stopServerKey(key: String) {
+    private fun stopServerKey(key: String, failure: String? = null) {
+        val slot = slots.remove(key)
         val docs = openDocs.values.filter { it.serverKey == key }.map { it.path }
         docs.forEach { path ->
             changeJobs.remove(path)?.cancel()
             openDocs.remove(path)
+            if (completionPopup?.path == path) dismissCompletion()
+            if (hoverPopup?.path == path) dismissHover()
             state.diagnostics.remove(path)
             state.allTabs.filter { it.path == path }.forEach { it.model?.takeIf { m -> !m.isClosed }?.enableLspSync(false) }
         }
-        val slot = slots.remove(key) ?: return
-        statuses[key] = LspServerStatus.Stopped
-        lspRevision++
-        scope.launch(io) {
-            slot.generation++
-            slot.channel.close()
-            slot.worker?.cancel()
-            val s = slot.session
-            slot.session = null
-            if (s != null) {
-                runCatching { s.shutdown() }
-                runCatching { s.close() }
-            }
+        if (slot != null) {
+            val generation = slot.generation
+            state.diagnostics.filterValues { items -> items.any { it.serverGeneration == generation } }.keys
+                .forEach { state.diagnostics.remove(it) }
+            retire(slot, graceful = failure == null)
         }
+        statuses[key] = if (failure == null) LspServerStatus.Stopped else LspServerStatus.Unavailable(failure)
+        lspRevision++
     }
 
     private fun ensureTracked(tab: EditorTab, model: EditorModel): OpenDoc? {
         openDocs[tab.path]?.let { return it }
         val lang = model.language ?: return null
         val spec = serverSpecFor(lang) ?: return null
+        if (spec.key in paused || statuses[spec.key] is LspServerStatus.Unavailable) return null
         return openTrackedDoc(tab, model, lang, spec)
     }
 
     private fun openTrackedDoc(tab: EditorTab, model: EditorModel, languageId: String, spec: LspServerSpec): OpenDoc {
-        val slot = getOrCreateSlot(spec)
         val text = model.text()
         val version = model.version.toInt()
         model.enableLspSync(true)
         val doc = OpenDoc(tab.path, spec.key, languageId)
         openDocs[tab.path] = doc
+        val slot = getOrCreateSlot(spec)
         enqueue(slot) { session ->
             runCatching { session.didOpen(tab.path, languageId, version, text) }
         }
@@ -1121,10 +1144,12 @@ class LspManager(
     private fun flushAndBarrier(tab: EditorTab, doc: OpenDoc, slot: ServerSlot): CompletableDeferred<LspSessionHandle?> {
         flushDidChange(tab, doc, slot)
         val deferred = CompletableDeferred<LspSessionHandle?>()
-        val sent = slot.channel.trySend {
-            deferred.complete(slot.session)
-        }
-        if (sent.isFailure) deferred.complete(slot.session)
+        // The worker may exit before draining its channel (failed initialize,
+        // process death, Stop, workspace change). Never strand a pending request.
+        val cleanup = slot.stopped.invokeOnCompletion { deferred.complete(null) }
+        deferred.invokeOnCompletion { cleanup.dispose() }
+        val sent = slot.channel.trySend { deferred.complete(slot.session) }
+        if (sent.isFailure) deferred.complete(null)
         return deferred
     }
 
@@ -1144,21 +1169,37 @@ class LspManager(
         }
         val rootPath = state.backend.root.takeIf { it.startsWith('/') }
         val l = launcher!!
-        val callbacks = object : LspCallbacks {
+        // Each candidate owns its callbacks. A dying primary (for example
+        // pyright without Node) cannot tear down the next successful process.
+        class Attempt : LspCallbacks {
+            private var closed = false
+            @Volatile private var selected = false
+
+            fun claim(session: LspSessionHandle): Boolean = synchronized(slot) {
+                if (closed || slot.generation != gen || session.isClosed()) return@synchronized false
+                slot.session = session
+                selected = true
+                true
+            }
+
+            private fun current() = slots[spec.key] === slot && slot.generation == gen
+
             override fun onDiagnostics(path: String, version: Int?, diagnostics: List<Diagnostic>) {
+                if (!selected) return
                 scope.launch {
-                    if (slots[spec.key] !== slot || slot.generation != gen) return@launch
+                    if (!current()) return@launch
+                    val tracked = openDocs[path]
+                    if (tracked != null && tracked.serverKey != spec.key) return@launch
+                    val localVersion = state.allTabs.firstOrNull { it.path == path && it.kind == TabKind.File }
+                        ?.model?.takeUnless { it.isClosed }?.version?.toInt()
+                    if (version != null && localVersion != null && version < localVersion) return@launch
                     if (diagnostics.isEmpty()) {
-                        state.diagnostics.remove(path)
+                        if (state.diagnostics[path].orEmpty().all { it.serverGeneration == gen }) {
+                            state.diagnostics.remove(path)
+                        }
                     } else {
-                        // An unrelated server can also publish diagnostics for this path.
-                        // Keep the opaque code-action context tied to the issuing session.
-                        // Optional LSP versions still need a local revision guard. An edit after
-                        // publication must not resurrect a suggestion for an old range.
-                        val revision = version ?: state.allTabs.firstOrNull { it.path == path && it.kind == TabKind.File }
-                            ?.model?.takeUnless { it.isClosed }?.version?.toInt()
                         state.diagnostics[path] = diagnostics.map { d ->
-                            if (d.lspContext == null) d else d.copy(documentVersion = revision, serverGeneration = gen)
+                            d.copy(documentVersion = version ?: localVersion, serverGeneration = gen)
                         }
                     }
                 }
@@ -1166,83 +1207,75 @@ class LspManager(
 
             override fun onMessage(level: Int, message: String, show: Boolean) {
                 scope.launch {
-                    if (slots[spec.key] !== slot || slot.generation != gen) return@launch
+                    if (!current()) return@launch
                     state.log("[LSP ${spec.displayName}] $message")
-                    if (show && level <= 2) state.message = "${spec.displayName}: $message"
+                    if (selected && show && level <= 2) state.message = "${spec.displayName}: $message"
                 }
             }
 
             override fun onClosed() {
+                val active = synchronized(slot) {
+                    closed = true
+                    selected
+                }
+                if (!active) return
                 scope.launch {
-                    if (slots[spec.key] !== slot || slot.generation != gen) return@launch
-                    slot.session = null
-                    slots.remove(spec.key)
-                    if (statuses[spec.key] !is LspServerStatus.Unavailable) {
-                        statuses[spec.key] = LspServerStatus.Stopped
-                    }
-                    lspRevision++
+                    if (!current()) return@launch
+                    val retry = openDocs.values.any { it.serverKey == spec.key } && retried.add(spec.key)
+                    stopServerKey(spec.key, "Server exited. Check Output or restart.")
                     state.log("[LSP ${spec.displayName}] server closed")
+                    if (retry && canRun()) {
+                        statuses.remove(spec.key)
+                        state.allTabs.forEach(::onTabOpened)
+                    }
                 }
             }
         }
 
         slot.worker = scope.launch(io) {
-            var startedSession: LspSessionHandle? = null
-            var serverName = ""
-            var lastError: String? = null
+            val errors = mutableListOf<String>()
             for (argv in spec.commands) {
-                val attempt = runCatching {
-                    val s = l.spawn(argv, emptyMap(), cwd, callbacks)
-                    try {
-                        val name = s.initialize(rootPath)
-                        s to name
-                    } catch (t: Throwable) {
-                        runCatching { s.close() }
-                        throw t
-                    }
+                if (slot.generation != gen) return@launch
+                val attempt = Attempt()
+                val session = try {
+                    l.spawn(argv, emptyMap(), cwd, attempt)
+                } catch (e: Exception) {
+                    errors += "${argv.first()}: ${e.message.orEmpty().take(180)}"
+                    continue
                 }
-                attempt.onSuccess { (s, name) ->
-                    startedSession = s
-                    serverName = name
-                }.onFailure { err ->
-                    lastError = err.message ?: "Failed to start ${argv.firstOrNull().orEmpty()}"
+                val name = try {
+                    val initialized = session.initialize(rootPath)
+                    check(attempt.claim(session)) { "Exited during startup" }
+                    initialized.ifBlank { argv.first().substringAfterLast('/') }
+                } catch (e: Exception) {
+                    runCatching { session.close() }
+                    errors += "${argv.first()}: ${e.message.orEmpty().take(180)}"
+                    continue
                 }
-                if (startedSession != null) break
-            }
-
-            val s = startedSession
-            if (s == null || slot.generation != gen) {
-                if (s != null) runCatching { s.close() }
-                val reason = lastError ?: "${spec.displayName} unavailable"
+                slot.triggerChars = runCatching { session.completionTriggerCharacters().toSet() }.getOrDefault(emptySet())
+                slot.supportsFormatting = runCatching { session.supportsFormatting() }.getOrDefault(false)
                 scope.launch {
                     if (slots[spec.key] === slot && slot.generation == gen) {
-                        slots.remove(spec.key)
-                        statuses[spec.key] = LspServerStatus.Unavailable(reason)
+                        statuses[spec.key] = LspServerStatus.Ready(name)
                         lspRevision++
-                        state.log("[LSP ${spec.displayName}] unavailable: $reason")
-                        // Drain openDocs pointing to this failed key so restarting later can re-open them.
-                        openDocs.values.removeAll { it.serverKey == spec.key }
+                        state.log("[LSP ${spec.displayName}] ready ($name)")
                     }
                 }
-                channel.close()
+                for (task in channel) {
+                    if (slot.generation != gen || session.isClosed()) break
+                    task()
+                }
                 return@launch
             }
-
-            slot.session = s
-            slot.triggerChars = runCatching { s.completionTriggerCharacters().toSet() }.getOrDefault(emptySet())
-            slot.supportsFormatting = runCatching { s.supportsFormatting() }.getOrDefault(false)
+            val reason = errors.joinToString("\n").ifBlank { "${spec.displayName} unavailable" }
             scope.launch {
                 if (slots[spec.key] === slot && slot.generation == gen) {
-                    statuses[spec.key] = LspServerStatus.Ready(serverName.ifBlank { spec.displayName })
-                    lspRevision++
-                    state.log("[LSP ${spec.displayName}] ready (${serverName.ifBlank { spec.displayName }})")
+                    stopServerKey(spec.key, reason)
+                    state.log("[LSP ${spec.displayName}] unavailable: $reason")
                 }
             }
-
-            for (task in channel) {
-                if (slot.generation != gen || s.isClosed()) break
-                task()
-            }
+        }.also { worker ->
+            worker.invokeOnCompletion { slot.stopped.complete(Unit) }
         }
 
         return slot

@@ -58,6 +58,7 @@ mod tests {
         assert!(file_uri("rel/path").is_err());
         let kotlin = server_file_uri("/моя папка/App.kt", "/bin/kotlin-language-server").unwrap();
         assert!(kotlin.as_str().starts_with("file:/%D0%BC"));
-        assert_eq!(kotlin.path(), file_uri("/моя папка/App.kt").unwrap().path());
+        let standard = file_uri("/моя папка/App.kt").unwrap();
+        assert_eq!(kotlin.path().as_str(), standard.path().as_str());
     }
 }

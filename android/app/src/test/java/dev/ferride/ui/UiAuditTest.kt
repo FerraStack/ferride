@@ -685,6 +685,31 @@ class UiAuditTest {
     }
 
     @Test
+    fun configureLanguageServerPreservesLiteralPathsAndCanRestoreDefaults() {
+        val state = WorkbenchState(FakeWorkspaceBackend(), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+        state.start("src/main.rs")
+        state.showView(SideView.Languages)
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        fun save() {
+            compose.onNode(hasText("Save") and hasAnyAncestor(hasTestTag("language-server-settings"))).performClick()
+            compose.waitForIdle()
+        }
+        compose.onNodeWithTag("configure-server-rust").performClick()
+        compose.onNodeWithTag("lsp-automatic").performClick()
+        compose.onNodeWithTag("lsp-program").performTextReplacement("/opt/Server Folder/rust-analyzer")
+        compose.onNodeWithTag("lsp-arguments").performTextReplacement("--log-file\n/folder with spaces/output")
+        save()
+        assertEquals(
+            listOf("/opt/Server Folder/rust-analyzer", "--log-file", "/folder with spaces/output"),
+            state.settings.lspServers["rust"],
+        )
+        compose.onNodeWithTag("configure-server-rust").performClick()
+        compose.onNodeWithTag("lsp-automatic").performClick()
+        save()
+        assertEquals(null, state.settings.lspServers["rust"])
+    }
+
+    @Test
     fun languageServerStopAndRestartAreButtonsWhileReady() =
         languageServerActionsWhile(dev.ferride.workbench.LspServerStatus.Ready("rust-analyzer"))
 

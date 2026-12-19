@@ -83,6 +83,7 @@ import dev.ferride.core.FerruxStatus
 import dev.ferride.core.FileNode
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.theme.WorkbenchColors
+import dev.ferride.workbench.LanguageInfo
 import dev.ferride.workbench.Languages
 import dev.ferride.workbench.LspServerStatus
 import dev.ferride.workbench.SideView
@@ -521,6 +522,8 @@ private fun Toggle(label: String, description: String, on: Boolean, onChange: (B
 @Composable
 private fun LanguagesView(state: WorkbenchState) {
     val c = LocalWorkbenchColors.current
+    var configuring by remember { mutableStateOf<LanguageInfo?>(null) }
+    configuring?.let { lang -> LanguageServerSheet(state, lang) { configuring = null } }
     state.lsp.lspRevision // observe server status transitions
     val ferruxReady = state.ferrux is FerruxStatus.Ready
     val activeLang = state.activeTab?.model?.takeIf { !it.isClosed }?.language
@@ -545,7 +548,6 @@ private fun LanguagesView(state: WorkbenchState) {
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(lang.name, color = c.sideBarForeground, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Syntax highlighting: built in (tree-sitter)", color = c.descriptionForeground, fontSize = 11.sp)
                     val (statusText, statusColor) = when {
                         !state.settings.lspEnabled -> "Language server: $serverName (disabled)" to c.descriptionForeground
                         !ferruxReady -> "Language server: $serverName — requires Ferrux" to c.descriptionForeground
@@ -554,10 +556,15 @@ private fun LanguagesView(state: WorkbenchState) {
                             LspServerStatus.Stopped -> "Language server: $serverName (idle)" to c.descriptionForeground
                             LspServerStatus.Starting -> "Language server: $serverName (starting…)" to c.focusBorder
                             is LspServerStatus.Ready -> "Language server: ${status.serverName} (ready)" to c.sideBarForeground
-                            is LspServerStatus.Unavailable -> "Language server: $serverName (unavailable: ${status.reason})" to c.errorForeground
+                            is LspServerStatus.Unavailable -> "$serverName (unavailable)" to c.errorForeground
                         }
                     }
-                    Text(statusText, color = statusColor, fontSize = 11.sp)
+                    Text(statusText, color = statusColor, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "Configure", color = c.textLinkForeground, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable(role = Role.Button) { configuring = lang }
+                            .testTag("configure-server-${lang.id}").padding(vertical = 8.dp),
+                    )
                 }
                 if (ferruxReady && state.settings.lspEnabled && spec != null) {
                     if (status is LspServerStatus.Ready || status is LspServerStatus.Starting) {
@@ -567,17 +574,17 @@ private fun LanguagesView(state: WorkbenchState) {
                             fontSize = 11.sp,
                             modifier = Modifier
                                 .clickable(role = Role.Button) { state.lsp.stopLanguage(lang.id) }
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                .padding(horizontal = 8.dp, vertical = 14.dp),
                         )
                     }
                     Text(
                         if (status is LspServerStatus.Ready || status is LspServerStatus.Starting) "Restart" else "Start",
-                        color = c.focusBorder,
-                        fontSize = 11.sp,
+                        color = c.textLinkForeground,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier
                             .clickable(role = Role.Button) { state.lsp.restartLanguage(lang.id, state.allTabs) }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .padding(horizontal = 8.dp, vertical = 14.dp),
                     )
                 }
             }

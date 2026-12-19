@@ -1,0 +1,123 @@
+package dev.ferride.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.ferride.core.FerruxStatus
+import dev.ferride.core.WorkspaceKind
+import dev.ferride.theme.LocalWorkbenchColors
+import dev.ferride.workbench.LanguageInfo
+import dev.ferride.workbench.LspServerStatus
+import dev.ferride.workbench.WorkbenchState
+
+@Composable
+internal fun LanguageServerSheet(state: WorkbenchState, language: LanguageInfo, dismiss: () -> Unit) {
+    val c = LocalWorkbenchColors.current
+    val id = language.id
+    val saved = state.settings.lspServers[id]
+    val initial = saved ?: language.serverCommands.first()
+    var automatic by remember(id) { mutableStateOf(saved == null) }
+    var program by remember(id) { mutableStateOf(initial.first()) }
+    var arguments by remember(id) { mutableStateOf(initial.drop(1).joinToString("\n")) }
+    var failure by remember(id) { mutableStateOf<String?>(null) }
+    val valid = automatic || (program.isNotBlank() && program.none { it in "\r\n\u0000" } &&
+        '\u0000' !in arguments && arguments.lineSequence().count() <= 64)
+    val status = state.lsp.statusForLanguage(id)
+
+    fun apply() {
+        val custom = if (automatic) null else listOf(program.trim()) + arguments.lines().filter { it.isNotBlank() }
+        state.updateSettings { settings ->
+            val next = settings.lspServers.toMutableMap()
+            if (custom == null) next.remove(id) else next[id] = custom
+            settings.copy(lspServers = next)
+        }
+        if (state.settings.lspServers[id] == custom) dismiss()
+        else failure = state.message ?: "Could not save the command"
+    }
+
+    ReviewSheet(
+        tag = "language-server-settings", dismiss = dismiss, reservedHeight = 544.dp,
+        actions = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = dismiss) { Text("Cancel", color = c.inputForeground) }
+                Button(onClick = ::apply, enabled = valid, colors = ButtonDefaults.buttonColors(
+                    containerColor = c.buttonBackground, contentColor = c.buttonForeground,
+                )) { Text("Save") }
+            }
+        },
+    ) {
+        Text("${language.name} language server", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+        val note = when {
+            !state.settings.lspEnabled -> "Enable LSP in Settings to start a server."
+            state.ferrux !is FerruxStatus.Ready -> "Connect Ferrux to run a server. You can configure the command now."
+            status is LspServerStatus.Unavailable -> status.reason
+            status is LspServerStatus.Ready -> "Connected to ${status.serverName}"
+            status is LspServerStatus.Starting -> "Starting the server…"
+            else -> "Open a ${language.name} file or press Start in Languages to check the server."
+        }
+        SelectionContainer {
+            Text(note, color = if (status is LspServerStatus.Unavailable) c.errorForeground else c.descriptionForeground, fontSize = 13.sp)
+        }
+        if (state.backend.kind != WorkspaceKind.FERRUX) {
+            Text("Use Ferrux Home for project-wide analysis. Android limits access to other apps’ files.", fontSize = 13.sp)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Try defaults in order", Modifier.weight(1f), fontWeight = FontWeight.Medium)
+            Switch(checked = automatic, onCheckedChange = { automatic = it }, modifier = Modifier.testTag("lsp-automatic"))
+        }
+        for (command in language.serverCommands) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                SelectionContainer(Modifier.weight(1f)) {
+                    Text(command.joinToString(" "), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                }
+                TextButton(onClick = {
+                    program = command.first()
+                    arguments = command.drop(1).joinToString("\n")
+                    automatic = false
+                }) { Text("Use", color = c.textLinkForeground) }
+            }
+        }
+        if (!automatic) {
+            val colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = c.inputForeground, unfocusedTextColor = c.inputForeground,
+                focusedBorderColor = c.focusBorder, unfocusedBorderColor = c.inputBorder,
+                focusedContainerColor = c.inputBackground, unfocusedContainerColor = c.inputBackground,
+                focusedLabelColor = c.textLinkForeground, unfocusedLabelColor = c.descriptionForeground,
+            )
+            OutlinedTextField(
+                program, { if (it.length <= 2048) program = it }, singleLine = true, colors = colors,
+                label = { Text("Executable or absolute path") }, isError = !valid,
+                modifier = Modifier.fillMaxWidth().testTag("lsp-program"),
+            )
+            OutlinedTextField(
+                arguments, { if (it.length <= 8192) arguments = it }, minLines = 2, maxLines = 5, colors = colors,
+                label = { Text("Arguments, one per line") }, modifier = Modifier.fillMaxWidth().testTag("lsp-arguments"),
+            )
+            Text("Use a trusted stdio server. Saving can start it for open files. Each line is passed literally, without shell expansion.", fontSize = 13.sp)
+        }
+        Text("Installation in Ferrux", fontWeight = FontWeight.Medium)
+        SelectionContainer {
+            Text(
+                when (id) {
+                    "python" -> "For pylsp, install Python and pip, then the Python language server.\n\npkg install python python-pip\npython -m pip install python-lsp-server"
+                    "typescript", "typescriptreact", "javascript" -> "Requires a working Node.js installation with TypeScript and typescript-language-server or @vtsls/language-server."
+                    "html", "css", "json" -> "These servers come from vscode-langservers-extracted and require Node.js."
+                    "yaml", "shellscript" -> "Requires Node.js and the ${language.server} package."
+                    "java" -> "Requires Eclipse JDT LS and a compatible JDK. JDT LS 1.64 requires JDK 25."
+                    "kotlin" -> "Install kotlin-language-server with a compatible JDK. Version 1.3.13 works with JDK 21."
+                    else -> "Install a ${language.server} build for Android and your CPU. The executable must be on PATH or configured above."
+                }, fontSize = 13.sp, lineHeight = 19.sp,
+            )
+        }
+        Text("Server packages and runtimes are separate from Ferride. Availability varies by device and package repository.", fontSize = 12.sp, color = c.descriptionForeground)
+        failure?.let { Text(it, color = c.errorForeground) }
+    }
+}

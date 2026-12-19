@@ -63,12 +63,15 @@ class LspManagerTest {
         var nextFixes: List<LspQuickFix> = emptyList()
         var closed = false
         var shutdownCalled = false
+        var onInitialize: () -> Unit = {}
+        var savedText: String? = null
         val openedLatch = CountDownLatch(1)
         val changeLatch = CountDownLatch(1)
         val saveLatch = CountDownLatch(1)
         val closeDocLatch = CountDownLatch(1)
 
         override fun initialize(rootPath: String?): String {
+            onInitialize()
             initializedRoot = rootPath
             events += "initialize:$rootPath"
             return serverName
@@ -91,6 +94,7 @@ class LspManagerTest {
         }
 
         override fun didSave(path: String, text: String) {
+            savedText = text
             events += "didSave:$path"
             saveLatch.countDown()
         }
@@ -441,6 +445,92 @@ class LspManagerTest {
         assertEquals("the server was started once", 1, launcher.spawns.size)
         assertEquals("the document was opened on it", 0L, launcher.spawns[0].session.openedLatch.count)
         return state
+    }
+
+    @Test
+    fun aDeadCandidateCannotUnregisterItsSuccessfulFallback() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { argv, listener ->
+            FakeLspSession(serverName = argv.first()).apply {
+                if (argv.first() == "basedpyright-langserver") {
+                    onInitialize = { listener.onClosed(); error("early EOF") }
+                }
+            }
+        }
+        val state = rustStateWithServer(launcher, io)
+        // The Languages button can probe a language that has no open file.
+        state.lsp.restartLanguage("python", state.allTabs)
+        io.runPending()
+        assertEquals(3, launcher.spawns.size)
+        val failed = launcher.spawns[1]
+        assertTrue(failed.session.closed)
+        failed.callbacks.onClosed()
+        failed.callbacks.onMessage(1, "from a failed candidate", true)
+        io.runPending()
+        assertEquals(LspServerStatus.Ready("pyright-langserver"), state.lsp.statusForLanguage("python"))
+        assertFalse(state.message == "from a failed candidate")
+        assertFalse(launcher.spawns[2].session.closed)
+        state.closeLspNow()
+    }
+
+    @Test
+    fun unexpectedExitClearsOldDiagnosticsAndReopensOnceButStopSticks() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ -> FakeLspSession() }
+        val state = rustStateWithServer(launcher, io)
+        val first = launcher.spawns.single()
+        val path = state.activeTab!!.path
+        val problem = Diagnostic(0, 0, 0, 1, 1, "late")
+        first.callbacks.onDiagnostics(path, null, listOf(problem))
+        first.callbacks.onClosed()
+        io.runPending()
+        assertEquals(2, launcher.spawns.size)
+        assertTrue(first.session.closed)
+        val second = launcher.spawns.last()
+        assertTrue(second.session.events.any { it.startsWith("didOpen:") })
+        first.callbacks.onDiagnostics(path, null, listOf(problem))
+        second.callbacks.onDiagnostics(path, state.activeModel!!.version.toInt() - 1, listOf(problem))
+        assertNull(state.diagnostics[path])
+        second.callbacks.onClosed()
+        io.runPending()
+        assertEquals(2, launcher.spawns.size)
+        assertTrue(state.lsp.statusForLanguage("rust") is LspServerStatus.Unavailable)
+        state.lsp.restartLanguage("rust", state.allTabs)
+        io.runPending()
+        assertEquals(3, launcher.spawns.size)
+        state.lsp.stopLanguage("rust")
+        state.lsp.syncEnvironment(state.allTabs)
+        state.lsp.triggerCompletion()
+        io.runPending()
+        assertEquals(3, launcher.spawns.size)
+        assertEquals(LspServerStatus.Stopped, state.lsp.statusForLanguage("rust"))
+        state.closeLspNow()
+    }
+
+    @Test
+    fun aFailedInitializationReleasesCompletionAndAnOverrideRetiresTheOldProcess() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { argv, _ ->
+            FakeLspSession().apply { if (argv.first() == "broken") onInitialize = { error("absent") } }
+        }
+        val state = rustStateWithServer(launcher, io)
+        val first = launcher.spawns.single()
+        state.updateSettings { it.copy(lspServers = mapOf("rust" to listOf("broken"))) }
+        state.lsp.triggerCompletion()
+        io.runPending()
+        assertTrue(first.session.closed)
+        assertTrue(first.session.shutdownCalled)
+        assertFalse(state.lsp.completionPopup?.loading == true)
+        assertTrue(state.lsp.statusForLanguage("rust") is LspServerStatus.Unavailable)
+        state.updateSettings { it.copy(lspServers = emptyMap()) }
+        io.runPending()
+        assertEquals(3, launcher.spawns.size)
+        val text = state.activeModel!!.text()
+        state.save()
+        state.activeModel!!.insert("another edit", true)
+        io.runPending()
+        assertEquals(text, launcher.spawns.last().session.savedText)
+        state.closeLspNow()
     }
 
     /** Types [text] at the end of the active file one character at a time, as the keyboard would. */
