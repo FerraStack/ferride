@@ -21,6 +21,8 @@ import dev.ferride.core.TerminalSession
 import dev.ferride.core.WorkspaceKind
 import dev.ferride.core.markdownBlocks
 import dev.ferride.editor.CodeEditorView
+import dev.ferride.editor.Cursors
+import dev.ferride.editor.cursors
 import dev.ferride.editor.EditorActions
 import dev.ferride.editor.EditorModel
 import dev.ferride.editor.Sel
@@ -114,7 +116,16 @@ class EditorTab(val path: String, val model: EditorModel?, val kind: TabKind = T
     var contentRevision by mutableIntStateOf(0)
     // A pending jump belongs to this tab, never the view still showing the preceding tab.
     internal var pendingProblem by mutableStateOf<Diagnostic?>(null)
+    internal var pendingLine by mutableStateOf<Int?>(null)
+    internal var pendingReturn by mutableStateOf<EditPosition?>(null)
 }
+
+internal class EditPosition(
+    val tab: EditorTab,
+    val version: Long,
+    val cursors: Cursors,
+    val anchor: TopAnchor?,
+)
 
 /**
  * The Explorer's inline name box (VS Code edits names in the tree itself):
@@ -290,8 +301,36 @@ class WorkbenchState(
         }
     }
 
+    private var previousFile: EditorTab? = null
+    private var lastEdit by mutableStateOf<EditPosition?>(null)
+
+    // The same document can stay open in another group after the original tab closes.
+    internal val lastEditedTab: EditorTab?
+        get() {
+            val position = lastEdit ?: return null
+            val model = position.tab.model?.takeUnless { it.isClosed } ?: return null
+            if (model.version != position.version) return null
+            return allTabs.firstOrNull { it === position.tab } ?: allTabs.firstOrNull { it.model === model }
+        }
+
+    internal val resumeTab: EditorTab?
+        get() = lastEditedTab ?: tabs.firstOrNull { it === previousFile } ?: tabs.lastOrNull { it.kind == TabKind.File }
+
+    internal fun resumeEditing(tab: EditorTab) {
+        val group = groups.firstOrNull { tab in it.tabs } ?: return
+        val index = group.tabs.indexOf(tab)
+        if (tab === lastEditedTab) {
+            tab.pendingProblem = null
+            tab.pendingLine = null
+            tab.pendingReturn = lastEdit
+        }
+        if (!sideBarDocked) sideBarVisible = false
+        selectTab(index, group)
+    }
+
     /** Help: Welcome — the Get Started page as an editor tab. */
     fun openWelcome() {
+        activeTab?.takeIf { it.kind == TabKind.File }?.let { previousFile = it }
         val i = tabs.indexOfFirst { it.kind == TabKind.Welcome }
         if (i >= 0) activeIndex = i else addTab(EditorTab(WELCOME_PATH, null, TabKind.Welcome).also { it.preview = false })
     }
@@ -388,6 +427,7 @@ class WorkbenchState(
 
     /** File path → problems (from language servers; injected in tests). */
     val diagnostics = mutableStateMapOf<String, List<Diagnostic>>()
+    internal var explanationDraft by mutableStateOf<String?>(null)
     internal var problemReview by mutableStateOf<Pair<EditorTab, Diagnostic>?>(null)
     val errorCount: Int get() = diagnostics.values.sumOf { d -> d.count { it.severity == 1 } }
     val warningCount: Int get() = diagnostics.values.sumOf { d -> d.count { it.severity == 2 } }
@@ -567,6 +607,7 @@ class WorkbenchState(
         searchResult = null
         searchError = null
         diagnostics.clear()
+        explanationDraft = null
         backend = next
         log("Opened workspace ${next.name} (${next.root})")
         rememberRecent(next)
@@ -1108,8 +1149,19 @@ class WorkbenchState(
         if (existing >= 0) {
             selectTab(existing)
             if (!preview) tabs[existing].preview = false
-            if (problem != null) tabs[existing].pendingProblem = problem
-            line?.let { l -> editor?.goToLine(l) }
+            val target = tabs[existing]
+            if (problem != null || line != null) {
+                target.pendingReturn = null
+                target.pendingProblem = problem
+                target.pendingLine = null
+                if (problem == null && line != null) {
+                    // During a tab switch AndroidView may still be showing another document.
+                    val view = editor
+                    if (view is CodeEditorView && view.model !== target.model) target.pendingLine = line
+                    else if (view != null) view.goToLine(line)
+                    else target.pendingLine = line
+                }
+            }
             return
         }
         // The file is open in the other group: a new tab here shares that document (VS Code).
@@ -1216,6 +1268,8 @@ class WorkbenchState(
     }
 
     private fun retire(model: EditorModel?) {
+        if (model != null && lastEdit?.tab?.model === model) lastEdit = null
+        if (model != null && previousFile?.model === model) previousFile = null
         if (model != null && retired.none { it === model }) retired += model
     }
 
@@ -1449,7 +1503,14 @@ class WorkbenchState(
 
     /** Called by the editor view after each edit or cursor move. */
     fun onEditorChanged(tab: EditorTab, contentChanged: Boolean) {
-        if (contentChanged) tab.preview = false
+        if (contentChanged) {
+            tab.preview = false
+            val model = tab.model
+            if (tab.kind == TabKind.File && model != null && !model.isClosed) {
+                val view = activeGroup.editorView?.takeIf { it.model === model }
+                lastEdit = EditPosition(tab, model.version, model.cursors(), view?.captureAnchor())
+            }
+        }
         // Every tab showing this document (split editors) redraws, shows the dirty dot and
         // re-parses a Markdown preview of it.
         for (t in allTabs) {
@@ -1936,6 +1997,9 @@ class WorkbenchState(
             "File",
             enabled = { host != null && ferrux is FerruxStatus.Ready },
         ) { openFerruxHome() }
+        cmd(CommandIds.LAST_EDIT, "Back to Last Edit", "Go", enabled = { lastEditedTab != null }) {
+            lastEditedTab?.let(::resumeEditing)
+        }
         cmd(CommandIds.GOTO_LINE, "Go to Line/Column…", "Go", KeyChord.ctrl(KeyEvent.KEYCODE_G), hasEditor) {
             openPalette(PaletteMode.GotoLine)
         }
@@ -2030,6 +2094,7 @@ class WorkbenchState(
         editCmd(CommandIds.REDO, "Redo", "Edit", KeyChord.ctrl(KeyEvent.KEYCODE_Y)) { editor?.redo() }
         editCmd("redo.alt", "Redo", "Edit", KeyChord.ctrl(KeyEvent.KEYCODE_Z, shift = true), inPalette = false) { editor?.redo() }
         editCmd(CommandIds.SELECT_ALL, "Select All", "Selection", KeyChord.ctrl(KeyEvent.KEYCODE_A)) { editor?.selectAll() }
+        cmd(CommandIds.EXPLAIN_SELECTION, "Explain Selection…", "Lomio", enabled = hasFile) { previewExplanation() }
         editCmd(CommandIds.COPY, "Copy", "Edit", KeyChord.ctrl(KeyEvent.KEYCODE_C)) { editor?.copy() }
         editCmd(CommandIds.ADD_NEXT_MATCH, "Add Selection to Next Find Match", "Selection", KeyChord.ctrl(KeyEvent.KEYCODE_D)) {
             editor?.addSelectionToNextFindMatch()

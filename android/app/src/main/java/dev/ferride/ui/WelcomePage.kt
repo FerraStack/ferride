@@ -68,14 +68,14 @@ fun WelcomePage(state: WorkbenchState, modifier: Modifier = Modifier) {
         ) {
             Text("Ferride", color = c.editorForeground, fontSize = if (wide) 40.sp else 32.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(if (wide) 28.dp else 18.dp))
-            val previous = state.tabs.lastOrNull { it.kind == dev.ferride.workbench.TabKind.File }
+            val previous = state.resumeTab
             if (previous != null) {
                 val interaction = remember { MutableInteractionSource() }
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 64.dp)
                         .tactilePressSurface(interaction, c.listHoverBackground, 14.dp, c.listActiveSelectionBackground)
                         .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
-                            state.selectTab(state.tabs.indexOf(previous))
+                            state.resumeEditing(previous)
                         }.padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

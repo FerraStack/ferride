@@ -202,13 +202,29 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
     var selectionUi by remember { mutableStateOf<SelectionUi?>(null) }
     val viewRef = remember { arrayOfNulls<CodeEditorView>(1) }
     val problem = tab.pendingProblem
-    LaunchedEffect(tab, problem, focusedGroup) {
-        if (problem == null || !focusedGroup || state.activeTab !== tab || model.isClosed) return@LaunchedEffect
+    val line = tab.pendingLine
+    val position = tab.pendingReturn
+    LaunchedEffect(tab, problem, line, position, focusedGroup) {
+        if (!focusedGroup || state.activeTab !== tab || model.isClosed) return@LaunchedEffect
         val view = viewRef[0]?.takeIf { it.model === model } ?: return@LaunchedEffect
-        tab.pendingProblem = null
-        val range = problem.rangeIn(model)
-        view.select(range.start, range.end)
-        state.problemReview = tab to problem
+        when {
+            problem != null -> {
+                tab.pendingProblem = null
+                val range = problem.rangeIn(model)
+                view.select(range.start, range.end)
+                state.problemReview = tab to problem
+            }
+            position != null -> {
+                tab.pendingReturn = null
+                if (position.tab.model === model && position.version == model.version) {
+                    view.returnToEdit(position.cursors, position.anchor)
+                }
+            }
+            line != null -> {
+                tab.pendingLine = null
+                view.goToLine(line)
+            }
+        }
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // The defaults follow this editor's own width, not the window's: half a wide window is a narrow pane.
@@ -305,7 +321,13 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
             BackHandler { state.closeFind() }
         }
         selectionUi?.let { ui ->
-            SelectionToolbar(ui, onAction = { viewRef[0]?.onSelectionToolbarAction(it) })
+            SelectionToolbar(
+                ui, onAction = { viewRef[0]?.onSelectionToolbarAction(it) },
+                onExplain = if (tab.kind == TabKind.File) ({
+                    state.focusGroup(state.groups.indexOf(group))
+                    state.commands.execute(CommandIds.EXPLAIN_SELECTION)
+                }) else null,
+            )
             BackHandler { viewRef[0]?.hideSelectionControls() }
         }
         val completion = state.lsp.completionPopup?.takeIf { it.path == tab.path && focusedGroup }
@@ -342,7 +364,7 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
 }
 
 @Composable
-private fun TabStrip(state: WorkbenchState, group: EditorGroup) {
+internal fun TabStrip(state: WorkbenchState, group: EditorGroup, modifier: Modifier = Modifier) {
     val c = LocalWorkbenchColors.current
     val listState = rememberLazyListState()
     LaunchedEffect(group.activeIndex) {
@@ -351,7 +373,7 @@ private fun TabStrip(state: WorkbenchState, group: EditorGroup) {
     val tab = group.activeTab
     val focusedGroup = group === state.activeGroup
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .height(40.dp)
             .background(c.editorGroupHeaderBackground)

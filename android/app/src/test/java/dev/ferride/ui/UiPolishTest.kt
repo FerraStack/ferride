@@ -42,6 +42,9 @@ class UiPolishTest {
         assertTrue(useFocusHeader("auto", true))
         assertTrue(useFocusHeader("focus", false))
         assertTrue(!useFocusHeader("tabs", true))
+        assertTrue(useFocusHeader("auto", keyboardUp = false, tabCount = 1))
+        assertTrue(!useFocusHeader("classic", keyboardUp = true, tabCount = 1))
+        assertEquals("classic", Settings.parse(Settings(phoneLayout = "classic").toJson()).phoneLayout)
         assertEquals("tabs", Settings.parse(Settings(phoneLayout = "tabs").toJson()).phoneLayout)
         assertEquals("auto", Settings.parse("""{"ferride.phoneLayout":"other"}""").phoneLayout)
     }

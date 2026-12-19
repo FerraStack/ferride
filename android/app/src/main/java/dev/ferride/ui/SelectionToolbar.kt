@@ -3,6 +3,8 @@ package dev.ferride.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -41,22 +43,30 @@ import dev.ferride.theme.LocalWorkbenchColors
  * position the bar; touches outside the bar fall through to the editor.
  */
 @Composable
-fun SelectionToolbar(ui: SelectionUi, onAction: (SelectionAction) -> Unit, modifier: Modifier = Modifier) {
+fun SelectionToolbar(
+    ui: SelectionUi,
+    onAction: (SelectionAction) -> Unit,
+    modifier: Modifier = Modifier,
+    onExplain: (() -> Unit)? = null,
+) {
     Layout(
-        content = { ToolbarBar(ui.actions, onAction) },
+        content = { ToolbarBar(ui.actions, onAction, onExplain.takeIf { ui.hasSelection }) },
         modifier = modifier.fillMaxSize(),
     ) { measurables, constraints ->
-        val bar = measurables.first().measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val margin = 8.dp.roundToPx()
+        val bar = measurables.first().measure(
+            constraints.copy(minWidth = 0, minHeight = 0, maxWidth = (constraints.maxWidth - margin * 2).coerceAtLeast(0)),
+        )
         val (x, y) = placeSelectionToolbar(
             ui, bar.width, bar.height, constraints.maxWidth, constraints.maxHeight,
-            gap = 6.dp.roundToPx(), margin = 8.dp.roundToPx(),
+            gap = 6.dp.roundToPx(), margin = margin,
         )
         layout(constraints.maxWidth, constraints.maxHeight) { bar.place(x, y) }
     }
 }
 
 @Composable
-private fun ToolbarBar(actions: List<SelectionAction>, onAction: (SelectionAction) -> Unit) {
+private fun ToolbarBar(actions: List<SelectionAction>, onAction: (SelectionAction) -> Unit, onExplain: (() -> Unit)?) {
     val c = LocalWorkbenchColors.current
     val shape = RoundedCornerShape(10.dp)
     Row(
@@ -66,7 +76,8 @@ private fun ToolbarBar(actions: List<SelectionAction>, onAction: (SelectionActio
             .shadow(12.dp, shape, ambientColor = c.widgetShadow, spotColor = c.widgetShadow)
             .background(c.menuBackground, shape)
             .border(1.dp, c.menuBorder, shape)
-            .height(44.dp)
+            .height(48.dp)
+            .horizontalScroll(rememberScrollState())
             .padding(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -77,6 +88,7 @@ private fun ToolbarBar(actions: List<SelectionAction>, onAction: (SelectionActio
             }
             ToolbarItem(action.label) { onAction(action) }
         }
+        if (onExplain != null) ToolbarItem("Explain", onExplain)
     }
 }
 

@@ -123,6 +123,7 @@ class ScmState(
     /** Where clones go (`files/projects` in the app). */
     var projectsDir: String? = null,
 ) {
+    internal val reviews = ChangeReviews(wb, scope, io)
     var mode by mutableStateOf(ScmMode.Loading)
         private set
     var repo: ScmRepo? = null
@@ -168,6 +169,7 @@ class ScmState(
 
     /** (Re)reads the repository of the current workspace folder; called on start and after a folder switch. */
     fun start() {
+        reviews.close()
         repo = null
         changes = emptyList()
         head = null
@@ -603,6 +605,9 @@ class ScmState(
         cmd(GitCommandIds.COMMIT, "Commit") { commit() }
         cmd(GitCommandIds.COMMIT_AMEND, "Commit Staged (Amend)") { commit(amend = true) }
         cmd(GitCommandIds.REFRESH, "Refresh") { refresh() }
+        cmd(GitCommandIds.REVIEW, "Review Changes in Active File", enabled = { reviews.forActiveFile() != null }) {
+            reviews.forActiveFile()?.let(reviews::open)
+        }
         cmd(GitCommandIds.STAGE_ALL, "Stage All Changes") { stageAll() }
         cmd(GitCommandIds.UNSTAGE_ALL, "Unstage All Changes") { unstageAll() }
         cmd(GitCommandIds.CLEAN_ALL, "Discard All Changes") { discardAll() }
@@ -634,6 +639,7 @@ object GitCommandIds {
     const val COMMIT = "git.commit"
     const val COMMIT_AMEND = "git.commitStagedAmend"
     const val REFRESH = "git.refresh"
+    const val REVIEW = "git.reviewActiveFile"
     const val STAGE_ALL = "git.stageAll"
     const val UNSTAGE_ALL = "git.unstageAll"
     const val CLEAN_ALL = "git.cleanAll"

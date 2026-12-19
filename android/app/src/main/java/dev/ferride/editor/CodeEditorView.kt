@@ -527,7 +527,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     /** The viewport top as a source position, for [anchors] (null without a model). */
-    private fun captureAnchor(): TopAnchor? {
+    internal fun captureAnchor(): TopAnchor? {
         liveModel ?: return null
         val w = wrapInfo()
         val row = (sy / lineHeight).toInt().coerceIn(0, max(0, totalRows() - 1))
@@ -2428,6 +2428,15 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     private fun onStickyTouch(event: MotionEvent): Boolean = sticky.onTouch(event, lineHeight, ::goToLine)
+
+    /** Restore the viewport as well as the cursors. The keyboard or wrapping may have changed. */
+    internal fun returnToEdit(cursors: Cursors, anchor: TopAnchor?) {
+        val m = beginCursorCommand() ?: return
+        m.setSelections(cursors.all, cursors.primary)
+        pendingAnchor = anchor
+        applyPendingAnchor()
+        afterSelectionChange(fromIme = false)
+    }
 
     override fun goToLine(line: Int) {
         claimSelection()

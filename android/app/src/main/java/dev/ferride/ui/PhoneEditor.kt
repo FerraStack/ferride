@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,8 +51,30 @@ import dev.ferride.workbench.SideView
 import dev.ferride.workbench.TabKind
 import dev.ferride.workbench.WorkbenchState
 
-internal fun useFocusHeader(layout: String, keyboardUp: Boolean): Boolean =
-    layout == "focus" || layout == "auto" && keyboardUp
+internal fun useFocusHeader(layout: String, keyboardUp: Boolean, tabCount: Int = 2): Boolean =
+    layout == "focus" || layout == "auto" && (keyboardUp || tabCount <= 1)
+
+/** Keep the open-editor list and commands fixed while the file strip scrolls between them. */
+@Composable
+internal fun PhoneTabHeader(state: WorkbenchState, onEditors: () -> Unit) {
+    val c = LocalWorkbenchColors.current
+    BoxWithConstraints(Modifier.fillMaxWidth().background(c.activityBarBackground).testTag("phone-tab-header")) {
+        val actionWidth = if (maxWidth >= 336.dp) 48.dp else 40.dp
+        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.width(actionWidth).fillMaxHeight().testTag("phone-open-editors")
+                    .clickable(role = Role.Button, onClickLabel = "Open editors", onClick = onEditors),
+                contentAlignment = Alignment.Center,
+            ) {
+                CodiconIcon(Codicon.FILES, c.activityBarForeground, description = "Open editors")
+            }
+            TabStrip(state, state.activeGroup, Modifier.weight(1f).fillMaxHeight())
+            BarIcon(Icons.Default.MoreHoriz, "Show All Commands", c.activityBarForeground, size = actionWidth) {
+                state.commands.execute(CommandIds.SHOW_COMMANDS)
+            }
+        }
+    }
+}
 
 private fun folderLabel(state: WorkbenchState, tab: EditorTab): String {
     if (tab.kind == TabKind.SettingsJson) return "User"
@@ -130,7 +154,13 @@ internal fun OpenEditorsSheet(state: WorkbenchState, dismiss: () -> Unit) {
             Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Open editors", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text("Open editors", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    state.backend.name, color = readableOn(c.descriptionForeground, c.quickInputBackground),
+                    fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
             BarIcon(Icons.Outlined.Search, "Search files", c.inputForeground, size = 48.dp) {
                 dismiss()
                 state.openPalette(PaletteMode.Files)
@@ -147,6 +177,26 @@ internal fun OpenEditorsSheet(state: WorkbenchState, dismiss: () -> Unit) {
             Modifier.fillMaxWidth().padding(horizontal = 10.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
+            val edited = state.lastEditedTab
+            if (edited != null) {
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.Button) {
+                                dismiss()
+                                state.resumeEditing(edited)
+                            }.heightIn(min = 48.dp).padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Back to last edit", color = c.textLinkForeground, fontSize = 14.sp)
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            edited.name, color = readableOn(c.descriptionForeground, c.quickInputBackground),
+                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
             itemsIndexed(group.tabs) { index, tab ->
                 val current = tab === active
                 val surface = if (current) c.listActiveSelectionBackground else c.quickInputBackground
@@ -183,7 +233,30 @@ internal fun OpenEditorsSheet(state: WorkbenchState, dismiss: () -> Unit) {
                     }
                 }
             }
-            item { Spacer(Modifier.height(16.dp)) }
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ApplicationMenuButton(state, inSheet = true, onCommand = dismiss)
+                    Spacer(Modifier.weight(1f))
+                    val change = state.scm.reviews.forActiveFile()
+                    if (change != null) {
+                        Row(
+                            Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
+                                .clickable(role = Role.Button) {
+                                    dismiss()
+                                    state.scm.reviews.open(change)
+                                }.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Codicons.sourceControl, null, tint = c.textLinkForeground, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Review changes", fontSize = 14.sp, color = c.textLinkForeground)
+                        }
+                    }
+                }
+            }
         }
     }
 }

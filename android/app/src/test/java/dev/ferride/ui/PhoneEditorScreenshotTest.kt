@@ -1,7 +1,13 @@
 package dev.ferride.ui
 
+import android.content.Intent
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -12,6 +18,7 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.ferride.editor.RustEditorModel
 import dev.ferride.editor.Sel
+import dev.ferride.workbench.CommandIds
 import dev.ferride.workbench.Diagnostic
 import dev.ferride.workbench.FakeWorkspaceBackend
 import dev.ferride.workbench.WorkbenchState
@@ -21,7 +28,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -88,6 +97,100 @@ class PhoneEditorScreenshotTest {
         captureScreenRoboImage("build/outputs/roborazzi/phone_open_editors_dark.png")
         compose.onNodeWithText("${state.backend.name} / src").performClick()
         compose.runOnIdle { assertEquals("${state.backend.root}/src/main.rs", state.activeTab!!.path) }
+    }
+
+    @Test
+    fun leftEdgeTapsReachTheFileListAndSwipesStillOpenTheDrawer() {
+        val state = setup()
+        state.openFile("${state.backend.root}/example/main.rs", preview = false)
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.onNodeWithTag("phone-tab-header").assertIsDisplayed()
+        compose.onNodeWithTag("phone-open-editors").performTouchInput { click(Offset(10f, center.y)) }
+        compose.onNodeWithContentDescription("Dismiss open editors").performClick()
+        compose.waitForIdle()
+        compose.onRoot().performTouchInput { swipe(Offset(8f, center.y), Offset(width * 0.7f, center.y), 300L) }
+        compose.runOnIdle { assertTrue(state.sideBarVisible) }
+    }
+
+    @Test
+    fun backToLastEditRestoresTheSelectionEvenFromAnotherFile() {
+        val state = setup()
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        val file = state.activeTab!!
+        val selection = compose.runOnIdle {
+            state.editor!!.insertText("s")
+            file.model!!.selection
+        }
+        compose.runOnIdle {
+            state.editor!!.select(0, 0)
+            state.openFile("${state.backend.root}/example/main.rs", preview = false)
+        }
+        compose.onNodeWithTag("phone-tab-header").assertIsDisplayed()
+        compose.runOnIdle { state.openWelcome() }
+        compose.onNodeWithText("Continue editing").performClick()
+        compose.runOnIdle {
+            assertSame(file, state.activeTab)
+            assertEquals(selection, file.model!!.selection)
+            state.editor!!.select(0, 0)
+            assertTrue(state.commands.execute(CommandIds.LAST_EDIT))
+        }
+        compose.runOnIdle { assertEquals(selection, file.model!!.selection) }
+    }
+
+    @Test
+    fun jumpToLineWaitsUntilTheTargetDocumentIsBound() {
+        val state = setup()
+        val first = state.activeTab!!
+        state.openFile("${state.backend.root}/example/main.rs", preview = false)
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.runOnIdle { state.openFile(first.path, line = 2) }
+        compose.runOnIdle {
+            assertSame(first, state.activeTab)
+            assertEquals(Sel.caret(first.model!!.lineStart(2)), first.model!!.selection)
+        }
+    }
+
+    @Test
+    fun explainOnlyPreviewsTheSelectedCodeAndCancelLeavesTheFileAlone() {
+        val state = setup()
+        val original = state.activeModel!!.text()
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.runOnIdle {
+            state.editor!!.select(0, original.indexOf('\n'))
+            assertTrue(state.commands.execute(CommandIds.EXPLAIN_SELECTION))
+        }
+        compose.onNodeWithText("Open draft in Lomio").assertIsDisplayed()
+        val draft = requireNotNull(state.explanationDraft)
+        assertEquals("Explain this code:\n\nfn word_counts() {}", draft)
+        val intent = lomioIntent(draft, debug = false)
+        assertEquals("dev.lomio", intent.`package`)
+        assertEquals("dev.lomio.debug", lomioIntent(draft, debug = true).`package`)
+        assertEquals("text/plain", intent.type)
+        assertEquals(Intent.ACTION_SEND, intent.action)
+        assertEquals(setOf(Intent.EXTRA_TEXT), intent.extras!!.keySet())
+        assertEquals(draft, intent.getStringExtra(Intent.EXTRA_TEXT))
+        assertNull(intent.data)
+        assertNull(intent.clipData)
+        compose.waitForIdle()
+        captureScreenRoboImage("build/outputs/roborazzi/phone_explain_draft_dark.png")
+        compose.onNodeWithContentDescription("Cancel explanation").performClick()
+        compose.runOnIdle {
+            assertNull(state.explanationDraft)
+            assertEquals(original, state.activeModel!!.text())
+        }
+    }
+
+    @Test
+    fun explainCountsUtf8BytesBeforeOfferingToOpenADraft() {
+        val state = setup()
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.runOnIdle {
+            state.editor!!.insertText("ё".repeat(3_001))
+            state.editor!!.selectAll()
+            state.commands.execute(CommandIds.EXPLAIN_SELECTION)
+            assertNull(state.explanationDraft)
+            assertTrue(state.message!!.contains("smaller"))
+        }
     }
 
     @Test

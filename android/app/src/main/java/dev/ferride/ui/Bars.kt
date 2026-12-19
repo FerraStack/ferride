@@ -183,11 +183,13 @@ private val MENUS: List<Pair<String, List<MenuEntry>>> = listOf(
         MenuEntry("Cut", CommandIds.CUT),
         MenuEntry("Copy", CommandIds.COPY),
         MenuEntry("Paste", CommandIds.PASTE),
+        MenuEntry("Explain with Lomio…", CommandIds.EXPLAIN_SELECTION),
         MenuEntry("Find", CommandIds.FIND),
         MenuEntry("Replace", CommandIds.REPLACE),
     ),
     "View" to listOf(
         MenuEntry("Command Palette…", CommandIds.SHOW_COMMANDS),
+        MenuEntry("Back to Last Edit", CommandIds.LAST_EDIT),
         MenuEntry("Explorer", CommandIds.VIEW_EXPLORER),
         MenuEntry("Search", CommandIds.VIEW_SEARCH),
         MenuEntry("Problems", CommandIds.VIEW_PROBLEMS),
@@ -225,6 +227,45 @@ private fun MenuItems(state: WorkbenchState, entries: List<MenuEntry>, dismiss: 
     }
 }
 
+@Composable
+internal fun ApplicationMenuButton(state: WorkbenchState, inSheet: Boolean = false, onCommand: () -> Unit = {}) {
+    val c = LocalWorkbenchColors.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        if (inSheet) {
+            Row(
+                Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Application Menu") { open = true }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.Menu, null, tint = c.inputForeground, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Menu", color = c.inputForeground, fontSize = 14.sp)
+            }
+        } else {
+            BarIcon(Icons.Default.Menu, "Application Menu", c.activityBarForeground, size = 36.dp, iconSize = 20.dp) {
+                open = true
+            }
+        }
+        DropdownMenu(open, { open = false }, Modifier.background(c.quickInputBackground)) {
+            MENUS.forEachIndexed { i, (title, entries) ->
+                if (i > 0) HorizontalDivider(color = c.panelBorder)
+                Text(
+                    title.uppercase(),
+                    color = c.descriptionForeground,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+                MenuItems(state, entries) {
+                    open = false
+                    onCommand()
+                }
+            }
+        }
+    }
+}
+
 /**
  * Title bar: menus (a "File Edit View" menu bar on wide screens, a hamburger
  * on phones), VS Code's command center pill in the middle, and the palette button.
@@ -251,25 +292,7 @@ fun TitleBar(state: WorkbenchState, wide: Boolean) {
                         }
                     }
                 } else {
-                    var open by remember { mutableStateOf(false) }
-                    Box {
-                        BarIcon(Icons.Default.Menu, "Application Menu", c.activityBarForeground, size = 36.dp, iconSize = 20.dp) {
-                            open = true
-                        }
-                        DropdownMenu(open, { open = false }, Modifier.background(c.quickInputBackground)) {
-                            MENUS.forEachIndexed { i, (title, entries) ->
-                                if (i > 0) HorizontalDivider(color = c.panelBorder)
-                                Text(
-                                    title.uppercase(),
-                                    color = c.descriptionForeground,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                )
-                                MenuItems(state, entries) { open = false }
-                            }
-                        }
-                    }
+                    ApplicationMenuButton(state)
                 }
             }
             // Command center.

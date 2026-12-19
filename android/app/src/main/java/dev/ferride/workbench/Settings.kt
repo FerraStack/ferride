@@ -134,7 +134,7 @@ data class Settings(
         const val WINDOW_AUTO_DETECT = "window.autoDetectColorScheme"
         const val FERRIDE_EXTRA_KEYS = "ferride.extraKeys.enabled"
         const val FERRIDE_PHONE_LAYOUT = "ferride.phoneLayout"
-        val PHONE_LAYOUTS = listOf("auto", "focus", "tabs")
+        val PHONE_LAYOUTS = listOf("auto", "focus", "tabs", "classic")
         const val WORKBENCH_STARTUP_EDITOR = "workbench.startupEditor"
         const val GIT_USER_NAME = "git.user.name"
         const val GIT_USER_EMAIL = "git.user.email"

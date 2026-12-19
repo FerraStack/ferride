@@ -193,7 +193,7 @@ fun settingDefs(themeNames: List<String>): List<SettingDef> = listOf(
     ),
     SettingDef(
         Settings.FERRIDE_PHONE_LAYOUT, SettingGroup.Ferride, "Ferride", "Phone Layout",
-        "Auto hides the tab strip while typing. Choose focus for a single header or tabs to keep the tab strip.",
+        "Auto shows tabs for multiple files and focuses on one file while typing. Focus and tabs keep one layout. Classic keeps the menu, tabs and breadcrumbs.",
         SettingControl.Choice(Settings.PHONE_LAYOUTS, { it.phoneLayout }, { s, v -> s.copy(phoneLayout = v) }),
         commonlyUsed = true,
     ),

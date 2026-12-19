@@ -14,6 +14,8 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -54,6 +56,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -70,6 +73,43 @@ import dev.ferride.workbench.WorkbenchState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+
+/** Observe the edge on the parent. A transparent strip above the editor steals ordinary taps. */
+private fun Modifier.drawerEdge(width: Float, onMove: (Float) -> Unit, onFinish: (Boolean) -> Unit) =
+    pointerInput(width) {
+        val edge = 20.dp.toPx()
+        val slop = viewConfiguration.touchSlop
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (down.position.x > edge) return@awaitEachGesture
+            var dragging = false
+            var progress = 0f
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.singleOrNull()
+                if (change == null || change.id != down.id) {
+                    if (dragging) onFinish(false)
+                    break
+                }
+                if (!change.pressed) {
+                    if (dragging) {
+                        change.consume()
+                        onFinish(progress > 0.35f)
+                    }
+                    break
+                }
+                val delta = change.position - down.position
+                if (!dragging) {
+                    if (abs(delta.y) > slop || delta.x < -slop) break
+                    if (delta.x <= slop) continue
+                    dragging = true
+                }
+                change.consume()
+                progress = ((delta.x - slop) / width).coerceIn(0f, 1f)
+                onMove(progress)
+            }
+        }
+    }
 
 /** Window size classes, by width (Material breakpoints). */
 enum class WidthClass { Compact, Medium, Expanded }
@@ -164,9 +204,10 @@ fun FerrideWorkbench(
                     // Leaving the phone layout closes the status panel: its sheet is not part of the wide layout.
                     if (!compact) phoneSheetOpen = false
                 }
-                val focusTab = state.activeTab?.takeIf {
-                    compact && it.model?.isClosed == false && useFocusHeader(state.settings.phoneLayout, keyboardUp)
+                val phoneTab = state.activeTab?.takeIf {
+                    compact && state.groups.size == 1 && it.model?.isClosed == false && state.settings.phoneLayout != "classic"
                 }
+                val focusHeader = useFocusHeader(state.settings.phoneLayout, keyboardUp, state.tabs.size)
                 var editorsOpen by remember(compact, state.backend) { mutableStateOf(false) }
                 val density = LocalDensity.current
                 // Measured here: the inner Box below is a different layout scope and cannot read this one's maxWidth.
@@ -192,11 +233,21 @@ fun FerrideWorkbench(
                     Modifier.fillMaxSize()
                         .then(if (state.contextMenu != null) Modifier.clearAndSetSemantics {} else Modifier),
                 ) {
-                    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                        if (focusTab != null) {
-                            PhoneEditorHeader(state, focusTab) { editorsOpen = true }
-                        } else {
-                            TitleBar(state, wide = widthClass == WidthClass.Expanded)
+                    val swipeEnabled = widthClass != WidthClass.Expanded && !state.sideBarVisible &&
+                        scrimCount == 0 && state.contextMenu == null
+                    val swipe = if (!swipeEnabled) Modifier else Modifier.drawerEdge(
+                        drawerWidthPx,
+                        onMove = { progress -> scope.launch { drawerProgress.snapTo(progress) } },
+                        onFinish = { open ->
+                            state.sideBarVisible = open
+                            scope.launch { drawerProgress.animateTo(if (open) 1f else 0f, Motion.DrawerSpring) }
+                        },
+                    )
+                    Column(Modifier.fillMaxSize().safeDrawingPadding().then(swipe)) {
+                        when {
+                            phoneTab == null -> TitleBar(state, wide = widthClass == WidthClass.Expanded)
+                            focusHeader -> PhoneEditorHeader(state, phoneTab) { editorsOpen = true }
+                            else -> PhoneTabHeader(state) { editorsOpen = true }
                         }
                         Row(Modifier.weight(1f).fillMaxWidth()) {
                             if (!compact) ActivityBar(state)
@@ -213,7 +264,7 @@ fun FerrideWorkbench(
                                 }
                             }
                             Column(Modifier.weight(1f).fillMaxHeight().background(colors.editorBackground)) {
-                                EditorArea(state, Modifier.weight(1f), focusMode = focusTab != null)
+                                EditorArea(state, Modifier.weight(1f), focusMode = phoneTab != null)
                                 // The message has a row of its own: the editor shrinks instead of being covered. Under a
                                 // scrim it is drawn over the workbench instead (below).
                                 val msg = state.message
@@ -255,37 +306,6 @@ fun FerrideWorkbench(
                             if (showSymbols) SymbolsRow(state)
                             StatusBar(state, wide = widthClass == WidthClass.Expanded)
                         }
-                    }
-
-                    // Interactive left-edge swipe strip to drag the Side Bar drawer open on phones & tablets.
-                    if (widthClass != WidthClass.Expanded && !state.sideBarVisible && scrimCount == 0 && state.contextMenu == null) {
-                        Box(
-                            Modifier
-                                .safeDrawingPadding()
-                                .align(Alignment.CenterStart)
-                                .width(20.dp)
-                                .fillMaxHeight()
-                                .pointerInput(drawerWidthPx) {
-                                    var totalDrag = 0f
-                                    detectHorizontalDragGestures(
-                                        onDragStart = { totalDrag = 0f },
-                                        onHorizontalDrag = { _, dragAmount ->
-                                            totalDrag = (totalDrag + dragAmount).coerceIn(0f, drawerWidthPx)
-                                            scope.launch { drawerProgress.snapTo(totalDrag / drawerWidthPx) }
-                                        },
-                                        onDragEnd = {
-                                            val shouldOpen = drawerProgress.value > 0.35f
-                                            state.sideBarVisible = shouldOpen
-                                            scope.launch {
-                                                drawerProgress.animateTo(if (shouldOpen) 1f else 0f, Motion.DrawerSpring)
-                                            }
-                                        },
-                                        onDragCancel = {
-                                            scope.launch { drawerProgress.animateTo(0f, Motion.DrawerSpring) }
-                                        },
-                                    )
-                                },
-                        )
                     }
 
                     if (widthClass != WidthClass.Expanded && (state.sideBarVisible || drawerProgress.value > 0.001f)) {
@@ -358,6 +378,8 @@ fun FerrideWorkbench(
                 }
 
                 // The status panel (phones): a modal bottom sheet, a dialog window of its own that takes Back and a tap outside.
+                state.explanationDraft?.let { LomioDraftSheet(state, it) }
+                state.scm.reviews.current?.let { GitChangeSheet(state, it) }
                 state.problemReview?.let { (tab, problem) ->
                     if (tab === state.activeTab && tab.model?.isClosed == false) {
                         ProblemReviewSheet(state, tab, problem) { state.problemReview = null }

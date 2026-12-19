@@ -156,6 +156,7 @@ fun fuzzyPositions(query: String, text: String): List<Int> {
 object CommandIds {
     const val SHOW_COMMANDS = "workbench.action.showCommands"
     const val QUICK_OPEN = "workbench.action.quickOpen"
+    const val LAST_EDIT = "workbench.action.navigateToLastEditLocation"
     const val GOTO_LINE = "workbench.action.gotoLine"
     const val GOTO_SYMBOL = "workbench.action.gotoSymbol"
     const val SHOW_ALL_SYMBOLS = "workbench.action.showAllSymbols"
@@ -213,6 +214,7 @@ object CommandIds {
     const val UNDO = "undo"
     const val REDO = "redo"
     const val SELECT_ALL = "editor.action.selectAll"
+    const val EXPLAIN_SELECTION = "ferride.lomio.explainSelection"
     const val COPY = "editor.action.clipboardCopyAction"
     const val CUT = "editor.action.clipboardCutAction"
     const val PASTE = "editor.action.clipboardPasteAction"
