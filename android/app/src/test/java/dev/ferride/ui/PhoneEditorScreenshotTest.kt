@@ -1,7 +1,11 @@
 package dev.ferride.ui
 
 import android.content.Intent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -81,6 +85,26 @@ class PhoneEditorScreenshotTest {
         compose.runOnIdle { assertEquals(before.replace("word_count()", "word_counts()"), state.activeModel!!.text()) }
         compose.onNodeWithContentDescription("Undo").performClick()
         compose.runOnIdle { assertEquals(before, state.activeModel!!.text()) }
+    }
+
+    @Test
+    fun movingOutOfAProblemKeepsUndoAndTheCursorKeysInPlace() {
+        val state = setup()
+        compose.setContent {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f)) { FerrideWorkbench(state, imeVisible = true, hardwareKeyboard = false) }
+                FakeKeyboard(dark = true)
+            }
+        }
+        fun keys() = listOf("Undo", "Redo", "Cursor left", "Cursor right").map {
+            compose.onNodeWithContentDescription(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+        compose.onNodeWithContentDescription("Review problem").assertIsDisplayed()
+        val before = keys()
+        captureScreenRoboImage("build/outputs/roborazzi/phone_fix_key_dark.png")
+        compose.runOnIdle { state.editor!!.select(0, 0) }
+        compose.onNodeWithContentDescription("Review problem").assertDoesNotExist()
+        assertEquals(before, keys())
     }
 
     @Test

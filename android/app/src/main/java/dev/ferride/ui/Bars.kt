@@ -649,6 +649,7 @@ fun SymbolsRow(state: WorkbenchState, leading: (@Composable () -> Unit)? = null)
                     }
                 }
             }
+            ReviewAtCaret(state)
         }
     }
 }
@@ -678,12 +679,6 @@ private fun EditingActions(state: WorkbenchState) {
     val tab = state.activeTab ?: return
     tab.revision
     val model = tab.model?.takeUnless { it.isClosed } ?: return
-    val problem = state.problemAtCaret()
-    if (problem != null) {
-        BarIcon(Icons.Outlined.Lightbulb, "Review problem", c.textLinkForeground, size = KEY_SIZE, iconSize = 21.dp) {
-            state.problemReview = tab to problem
-        }
-    }
     BarIcon(Icons.AutoMirrored.Filled.Undo, "Undo", c.sideBarForeground, size = KEY_SIZE, iconSize = 20.dp, enabled = model.canUndo) {
         state.editor?.undo()
     }
@@ -691,4 +686,18 @@ private fun EditingActions(state: WorkbenchState) {
         state.editor?.redo()
     }
     Box(Modifier.width(1.dp).height(24.dp).background(c.panelBorder))
+}
+
+/** The trailing edge is free. Inserting this before Undo would move the keys under a typing thumb. */
+@Composable
+private fun ReviewAtCaret(state: WorkbenchState) {
+    val tab = state.activeTab ?: return
+    val problem = state.problemAtCaret() ?: return
+    val c = LocalWorkbenchColors.current
+    Box(Modifier.size(KEY_SIZE), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(38.dp).background(c.buttonBackground, RoundedCornerShape(10.dp)))
+        BarIcon(Icons.Outlined.Lightbulb, "Review problem", c.buttonForeground, size = KEY_SIZE, iconSize = 22.dp) {
+            state.problemReview = tab to problem
+        }
+    }
 }
