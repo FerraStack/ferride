@@ -105,6 +105,7 @@ class PhoneEditorScreenshotTest {
         state.openFile("${state.backend.root}/example/main.rs", preview = false)
         compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
         compose.onNodeWithTag("phone-tab-header").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Open editors in ${state.backend.name}").assertIsDisplayed()
         compose.onNodeWithTag("phone-open-editors").performTouchInput { click(Offset(10f, center.y)) }
         compose.onNodeWithContentDescription("Dismiss open editors").performClick()
         compose.waitForIdle()

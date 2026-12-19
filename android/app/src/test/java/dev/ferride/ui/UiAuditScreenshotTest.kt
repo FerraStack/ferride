@@ -876,7 +876,7 @@ class UiAuditScreenshotTest {
 
     private fun longCommandCenter(dark: Boolean) {
         val name = "a-very-long-project-folder-name-that-cannot-fit-in-the-command-center"
-        show(dark, backend = FakeWorkspaceBackend(name = name))
+        show(dark, backend = FakeWorkspaceBackend(name = name), settings = """{"ferride.phoneLayout":"classic"}""")
         val title = compose.onAllNodesWithText(name, useUnmergedTree = true).onFirst()
         val bounds = title.assertWholeText(allowEllipsis = true)
         val pill = compose.onNode(hasClickAction() and hasAnyDescendant(hasText(name)), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
@@ -889,6 +889,33 @@ class UiAuditScreenshotTest {
 
     @Test @Config(qualifiers = NARROW)
     fun longCommandCenterDark() = longCommandCenter(true)
+
+    @Test @Config(qualifiers = NARROW)
+    fun longWorkspaceInCompactHeader() {
+        val name = "a-very-long-project-folder-name-that-cannot-fit-in-the-phone-header"
+        show(dark = true, backend = FakeWorkspaceBackend(name = name))
+        val title = text("$name / src").assertWholeText(allowEllipsis = true)
+        val button = compose.onNodeWithTag("phone-open-editors").fetchSemanticsNode().boundsInRoot
+        assertTrue("the path stays within the editor button", title.left >= button.left && title.right <= button.right)
+        text("main.rs").assertWholeText()
+        capture("ui_phone_header_long_title", dark = true)
+    }
+
+    @Test @Config(qualifiers = NARROW)
+    fun narrowMarkdownTabKeepsCloseAndPreviewVisible() {
+        val file = "how-to-configure-the-workbench-from-a-phone.md"
+        val backend = FakeWorkspaceBackend(initialFiles = mapOf("src/main.rs" to "fn main() {}", file to "## Guide"))
+        show(dark = true, backend = backend) { it.openFile("${backend.root}/$file", preview = false) }
+        val tab = hasText(file) and hasRole(Role.Tab)
+        compose.onNode(tab).assertIsSelected()
+        compose.onNode(hasText(file) and hasAnyAncestor(hasRole(Role.Tab)), useUnmergedTree = true)
+            .assertWholeText(allowEllipsis = true)
+        val close = compose.onNode(hasContentDescription("Close") and hasRole(Role.Button) and hasAnyAncestor(tab))
+        val bounds = close.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(compose.activity.resources.displayMetrics.density * 32, bounds.width, 1f)
+        compose.onNode(hasContentDescription("Open Preview to the Side")).assertIsDisplayed()
+        capture("ui_phone_markdown_tab", dark = true)
+    }
 
     private fun longProblems(dark: Boolean) {
         val file = "a-very-long-source-file-name-that-does-not-fit-the-problems-panel.rs"

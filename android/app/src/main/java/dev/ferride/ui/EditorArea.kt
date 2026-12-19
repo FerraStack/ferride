@@ -364,7 +364,7 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
 }
 
 @Composable
-internal fun TabStrip(state: WorkbenchState, group: EditorGroup, modifier: Modifier = Modifier) {
+internal fun TabStrip(state: WorkbenchState, group: EditorGroup, modifier: Modifier = Modifier, maxTabWidth: Dp = 240.dp) {
     val c = LocalWorkbenchColors.current
     val listState = rememberLazyListState()
     LaunchedEffect(group.activeIndex) {
@@ -381,6 +381,7 @@ internal fun TabStrip(state: WorkbenchState, group: EditorGroup, modifier: Modif
                 val h = 1.dp.toPx()
                 drawRect(c.tabBorder, topLeft = Offset(0f, size.height - h), size = Size(size.width, h))
             },
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         LazyRow(
             state = listState,
@@ -409,6 +410,7 @@ internal fun TabStrip(state: WorkbenchState, group: EditorGroup, modifier: Modif
                     t,
                     active = index == group.activeIndex,
                     focusedGroup = focusedGroup,
+                    maxWidth = maxTabWidth,
                     onSelect = { state.selectTab(index, group) },
                 ) {
                     state.requestCloseTab(index, group)
@@ -417,21 +419,8 @@ internal fun TabStrip(state: WorkbenchState, group: EditorGroup, modifier: Modif
         }
         // Editor title actions (VS Code shows these at the right of the tab bar).
         // Markdown files get VS Code's "Open Preview to the Side" title action.
-        if (tab?.kind == TabKind.File && tab.model?.takeIf { !it.isClosed }?.language == "markdown") {
-            val label = if (state.sideBarDocked && state.groups.size == 1 && state.sidePreview == tab.path) {
-                "Close Preview to the Side"
-            } else {
-                "Open Preview to the Side"
-            }
-            Box(
-                Modifier.size(38.dp).clickable(role = Role.Button, onClickLabel = label) {
-                    state.focusGroup(state.groups.indexOf(group))
-                    state.commands.execute(CommandIds.MARKDOWN_PREVIEW_SIDE)
-                },
-                contentAlignment = Alignment.Center,
-            ) {
-                CodiconIcon(Codicon.OPEN_PREVIEW, c.tabActiveForeground, description = label)
-            }
+        if (tab.hasMarkdownPreview()) {
+            PreviewTitleAction(state, group, c.tabActiveForeground, 38.dp)
         }
         if (state.canSplit && tab != null) {
             Box(
@@ -454,8 +443,37 @@ internal fun TabStrip(state: WorkbenchState, group: EditorGroup, modifier: Modif
     }
 }
 
+internal fun EditorTab?.hasMarkdownPreview(): Boolean =
+    this?.kind == TabKind.File && model?.takeIf { !it.isClosed }?.language == "markdown"
+
 @Composable
-private fun EditorTabItem(tab: EditorTab, active: Boolean, focusedGroup: Boolean, onSelect: () -> Unit, onClose: () -> Unit) {
+internal fun PreviewTitleAction(state: WorkbenchState, group: EditorGroup, tint: Color, size: Dp) {
+    val tab = group.activeTab ?: return
+    val label = if (state.sideBarDocked && state.groups.size == 1 && state.sidePreview == tab.path) {
+        "Close Preview to the Side"
+    } else {
+        "Open Preview to the Side"
+    }
+    Box(
+        Modifier.size(size).clickable(role = Role.Button, onClickLabel = label) {
+            state.focusGroup(state.groups.indexOf(group))
+            state.commands.execute(CommandIds.MARKDOWN_PREVIEW_SIDE)
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        CodiconIcon(Codicon.OPEN_PREVIEW, tint, description = label)
+    }
+}
+
+@Composable
+private fun EditorTabItem(
+    tab: EditorTab,
+    active: Boolean,
+    focusedGroup: Boolean,
+    maxWidth: Dp,
+    onSelect: () -> Unit,
+    onClose: () -> Unit,
+) {
     val c = LocalWorkbenchColors.current
     // The active tab of an unfocused group has no accent border. Its text is not dimmed
     // (VS Code's tab.unfocused* alpha falls below the 4.5:1 text contrast floor on light themes).
@@ -473,7 +491,7 @@ private fun EditorTabItem(tab: EditorTab, active: Boolean, focusedGroup: Boolean
     Box(
         Modifier
             .fillMaxHeight()
-            .widthIn(max = 240.dp)
+            .widthIn(max = maxWidth)
             .background(bg)
             .semantics { selected = active }
             .clickable(role = Role.Tab, onClick = {

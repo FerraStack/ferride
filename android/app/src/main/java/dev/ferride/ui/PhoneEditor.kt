@@ -66,9 +66,13 @@ internal fun PhoneTabHeader(state: WorkbenchState, onEditors: () -> Unit) {
                     .clickable(role = Role.Button, onClickLabel = "Open editors", onClick = onEditors),
                 contentAlignment = Alignment.Center,
             ) {
-                CodiconIcon(Codicon.FILES, c.activityBarForeground, description = "Open editors")
+                CodiconIcon(Codicon.FILES, c.activityBarForeground, size = 20.dp, description = "Open editors in ${state.backend.name}")
             }
-            TabStrip(state, state.activeGroup, Modifier.weight(1f).fillMaxHeight())
+            val previewWidth = if (state.activeTab.hasMarkdownPreview()) 38.dp else 0.dp
+            TabStrip(
+                state, state.activeGroup, Modifier.weight(1f).fillMaxHeight(),
+                maxTabWidth = (maxWidth - actionWidth * 2 - previewWidth).coerceIn(96.dp, 240.dp),
+            )
             BarIcon(Icons.Default.MoreHoriz, "Show All Commands", c.activityBarForeground, size = actionWidth) {
                 state.commands.execute(CommandIds.SHOW_COMMANDS)
             }
@@ -117,8 +121,12 @@ internal fun PhoneEditorHeader(state: WorkbenchState, tab: EditorTab, onEditors:
                     )
                 }
             }
-            BarIcon(Codicons.sourceControl, "Show Source Control", c.activityBarForeground, size = 48.dp, iconSize = 20.dp) {
-                state.showView(SideView.SourceControl)
+            if (tab.hasMarkdownPreview()) {
+                PreviewTitleAction(state, state.activeGroup, c.activityBarForeground, 48.dp)
+            } else {
+                BarIcon(Codicons.sourceControl, "Show Source Control", c.activityBarForeground, size = 48.dp, iconSize = 20.dp) {
+                    state.showView(SideView.SourceControl)
+                }
             }
             BarIcon(Icons.Default.MoreHoriz, "Show All Commands", c.activityBarForeground, size = 48.dp) {
                 state.commands.execute(CommandIds.SHOW_COMMANDS)
