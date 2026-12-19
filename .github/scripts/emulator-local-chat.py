@@ -190,7 +190,8 @@ def verify_continuation():
         tap("^Open Local Chat$")
     wait("Local Chat · linked")
     # Returning to a saved chat should be enough, without touching Refresh.
-    for _ in range(18):
+    checked_end = False
+    for _ in range(22):
         root = dump()
         texts = [n.get("text", "") for n in root.iter("node") if n.get("package") == fe and n.get("text")]
         if "A blue bird" in texts:
@@ -202,10 +203,13 @@ def verify_continuation():
                 wait("Future messages stay in Ferride")
                 print("Linked chat: continue in Lomio, auto-refresh in Ferride, stop saving OK", flush=True)
                 return
-        if match(root, "^Latest reply$") is not None:
+        # For very long answers, do not jump back to the bottom on every
+        # scroll. Once there, read backwards until the question is visible.
+        if not checked_end and match(root, "^Latest reply$") is not None:
             tap("^Latest reply$")
+            checked_end = True
         elif match(root, r"Generating|Saving|Refreshing|Connecting") is None:
-            shell("input", "swipe", width // 2, int(height * .20), width // 2, int(height * .76), 410)
+            shell("input", "swipe", width // 2, int(height * .20), width // 2, int(height * .62), 480)
         time.sleep(1)
     raise RuntimeError("The new turn from Lomio did not appear")
 
@@ -223,11 +227,6 @@ def verify_pal_lookup():
     path = "/sdcard/Download/" + pal.name
     adb("push", str(pal), path)
     shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + path)
-    launch(lo)
-    if "mInputShown=true" in shell("dumpsys", "input_method"):
-        shell("input", "keyevent", 4)
-    tap("^Open menu$")
-    tap("^Models$")
     wait("^On this device$")
     tap("^Add model$")
     tap("^From PocketPal AI$")
@@ -239,6 +238,12 @@ def verify_pal_lookup():
     wait("PocketPal · matching file name", 75)
     wait("^" + re.escape(gguf) + "$")
     frame("pal-match")
+    for _ in range(3):
+        if match(dump(), "^On this device$") is not None:
+            break
+        shell("input", "keyevent", 4)
+        time.sleep(.8)
+    wait("^On this device$")
     print("PocketPal: Pal JSON through the picker matched the exact file on Hugging Face", flush=True)
 
 
@@ -291,6 +296,7 @@ def verify():
     print("Lomio: system picker and GGUF import OK", flush=True)
     if not coding:
         verify_export()
+        verify_pal_lookup()
 
     launch(fe)
     if match(dump(), "^Open Local Chat$") is not None:
@@ -324,7 +330,6 @@ def verify():
     frame("local-resumed")
     print("Ferride: select model, real inference, link to Lomio and resume after process death OK", flush=True)
     verify_continuation()
-    verify_pal_lookup()
 
 
 try:

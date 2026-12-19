@@ -1354,6 +1354,34 @@ class UiAuditTest {
     // ----- UI-022: the window is painted before Compose has any content ------------------------------
 
     @Test
+    fun fullScreenToolsFollowTheirOwnThemeWithoutChangingTheUnderlyingWindow() {
+        var theme by mutableStateOf(LightModern)
+        var toolWindow: android.view.Window? = null
+        compose.setContent {
+            SystemBarAppearance(Color.Black, Color.Black)
+            CompositionLocalProvider(LocalWorkbenchColors provides theme) {
+                ToolWindow({}) {
+                    val view = androidx.compose.ui.platform.LocalView.current
+                    androidx.compose.runtime.SideEffect { toolWindow = view.appearanceWindow() }
+                }
+            }
+        }
+        fun checkIcons(dark: Boolean) {
+            compose.runOnIdle {
+                val window = checkNotNull(toolWindow)
+                assertTrue(window !== compose.activity.window)
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                assertEquals(dark, controller.isAppearanceLightStatusBars)
+                assertEquals(dark, controller.isAppearanceLightNavigationBars)
+                assertDarkIcons(false)
+            }
+        }
+        checkIcons(true)
+        compose.runOnIdle { theme = DarkModern }
+        checkIcons(false)
+    }
+
+    @Test
     fun coldStartWindowIsPaintedBeforeComposeContentExists() {
         val window = compose.activity.window
         val content = compose.activity.findViewById<android.view.ViewGroup>(android.R.id.content)

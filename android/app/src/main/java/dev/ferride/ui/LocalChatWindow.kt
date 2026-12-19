@@ -56,7 +56,9 @@ import dev.ferride.workbench.replySections
 internal fun ToolWindow(dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalWorkbenchColors.current
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize().background(c.sideBarBackground).safeDrawingPadding().imePadding(), contentAlignment = Alignment.Center) {
+        val chrome = workbenchChrome(c.sideBarBackground)
+        SystemBarAppearance(status = chrome, navigation = chrome)
+        Box(Modifier.fillMaxSize().background(chrome).safeDrawingPadding().imePadding(), contentAlignment = Alignment.Center) {
             Column(
                 Modifier.widthIn(max = 760.dp).fillMaxSize().background(c.editorBackground),
                 content = content,
@@ -240,6 +242,7 @@ private fun ColumnScope.ChatTimeline(state: WorkbenchState, openLomio: () -> Uni
     val count = chat.turns.size + if (hasDraft) 2 else 0
     val dragging by list.interactionSource.collectIsDraggedAsState()
     var follow by remember { mutableStateOf(true) }
+    var previousCount by remember { mutableIntStateOf(count) }
     LaunchedEffect(dragging) {
         if (dragging) follow = false
     }
@@ -252,9 +255,19 @@ private fun ColumnScope.ChatTimeline(state: WorkbenchState, openLomio: () -> Uni
         }
     }
     LaunchedEffect(count, chat.partial.length / 80, hasDraft, follow) {
-        if (count == 0 || !follow || dragging) return@LaunchedEffect
+        val before = previousCount
+        previousCount = count
+        val incomingHistory = !hasDraft && count > before
+        if (count == 0 || dragging || (!follow && !incomingHistory)) return@LaunchedEffect
         withFrameNanos { }
         if (list.isScrollInProgress) return@LaunchedEffect
+        // A resumed thread or an update from Lomio can contain a long reply.
+        // Start at its question. Live generation already reserved both rows.
+        if (incomingHistory) {
+            list.scrollToItem(if (before == 0) (count - 2).coerceAtLeast(0) else before)
+            follow = !list.canScrollForward
+            return@LaunchedEffect
+        }
         if (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index != count - 1) list.scrollToItem(count - 1)
         val layout = list.layoutInfo
         val last = layout.visibleItemsInfo.lastOrNull() ?: return@LaunchedEffect
