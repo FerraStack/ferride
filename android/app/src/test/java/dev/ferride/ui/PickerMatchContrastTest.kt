@@ -10,8 +10,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import dev.ferride.editor.Contrast
-import dev.ferride.theme.DarkModern
-import dev.ferride.theme.LightModern
+import dev.ferride.theme.WorkbenchColors
 import dev.ferride.workbench.CommandIds
 import dev.ferride.workbench.FakeWorkspaceBackend
 import dev.ferride.workbench.InMemorySettingsStore
@@ -39,7 +38,7 @@ class PickerMatchContrastTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private fun filtered(dark: Boolean, query: String) {
+    private fun filtered(dark: Boolean, query: String): WorkbenchColors {
         val assets = ApplicationProvider.getApplicationContext<Context>().assets
         val store = SnippetStore(
             builtIn = { lang -> runCatching { assets.open("snippets/$lang.json").bufferedReader().use { it.readText() } }.getOrNull() },
@@ -62,13 +61,13 @@ class PickerMatchContrastTest {
             state.paletteQuery = query
         }
         compose.waitForIdle()
+        return state.colors
     }
 
     /** The ink the matched letters of row [index] are drawn in, and the fill they sit on, from the rendered pixels. */
     private fun check(dark: Boolean, index: Int) {
-        val c = if (dark) DarkModern else LightModern
+        val c = filtered(dark, "f")
         val selected = index == 0
-        filtered(dark, "f")
         val rows = compose.onAllNodesWithTag("palette-row")
         val count = rows.fetchSemanticsNodes().size
         assertTrue("the filter leaves several rows: $count", count > index)

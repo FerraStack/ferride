@@ -265,6 +265,8 @@ android {
             isIncludeAndroidResources = true
             all {
                 it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+                // Avoid repo1 rate limits on the shared runners when fetching the instrumented SDK.
+                if (System.getenv("GITHUB_ACTIONS") == "true") it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
                 it.maxHeapSize = "2g"
                 // The host build of the Rust core (see cargoHostBuild).
                 it.dependsOn(cargoHostBuild)
