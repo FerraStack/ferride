@@ -427,6 +427,8 @@ class WorkbenchState(
 
     /** File path → problems (from language servers; injected in tests). */
     val diagnostics = mutableStateMapOf<String, List<Diagnostic>>()
+    internal var assistant by mutableStateOf(LocalAssistant())
+        private set
     internal var explanationDraft by mutableStateOf<String?>(null)
     internal var problemReview by mutableStateOf<Pair<EditorTab, Diagnostic>?>(null)
     val errorCount: Int get() = diagnostics.values.sumOf { d -> d.count { it.severity == 1 } }
@@ -607,6 +609,7 @@ class WorkbenchState(
         searchResult = null
         searchError = null
         diagnostics.clear()
+        assistant = LocalAssistant()
         explanationDraft = null
         backend = next
         log("Opened workspace ${next.name} (${next.root})")
@@ -2094,6 +2097,7 @@ class WorkbenchState(
         editCmd(CommandIds.REDO, "Redo", "Edit", KeyChord.ctrl(KeyEvent.KEYCODE_Y)) { editor?.redo() }
         editCmd("redo.alt", "Redo", "Edit", KeyChord.ctrl(KeyEvent.KEYCODE_Z, shift = true), inPalette = false) { editor?.redo() }
         editCmd(CommandIds.SELECT_ALL, "Select All", "Selection", KeyChord.ctrl(KeyEvent.KEYCODE_A)) { editor?.selectAll() }
+        cmd(CommandIds.LOCAL_CHAT, "Open Local Chat", "Lomio") { assistant.open(this) }
         cmd(CommandIds.EXPLAIN_SELECTION, "Explain Selection…", "Lomio", enabled = hasFile) { previewExplanation() }
         editCmd(CommandIds.COPY, "Copy", "Edit", KeyChord.ctrl(KeyEvent.KEYCODE_C)) { editor?.copy() }
         editCmd(CommandIds.ADD_NEXT_MATCH, "Add Selection to Next Find Match", "Selection", KeyChord.ctrl(KeyEvent.KEYCODE_D)) {

@@ -214,6 +214,7 @@ object CommandIds {
     const val UNDO = "undo"
     const val REDO = "redo"
     const val SELECT_ALL = "editor.action.selectAll"
+    const val LOCAL_CHAT = "workbench.action.chat.open"
     const val EXPLAIN_SELECTION = "ferride.lomio.explainSelection"
     const val COPY = "editor.action.clipboardCopyAction"
     const val CUT = "editor.action.clipboardCutAction"

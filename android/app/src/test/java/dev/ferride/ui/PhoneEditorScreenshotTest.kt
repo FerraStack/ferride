@@ -1,6 +1,13 @@
 package dev.ferride.ui
 
 import android.content.Intent
+import android.os.Bundle
+import dev.ferrastack.local.LocalChat as Wire
+import dev.ferride.workbench.ModelConnection
+import dev.ferride.workbench.applyChatEdit
+import dev.ferride.workbench.captureCode
+import dev.ferride.workbench.ChatEdit
+import dev.ferride.workbench.codeProposal
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -277,6 +284,81 @@ class PhoneEditorScreenshotTest {
             val modified = state.activeModel!!.text()
             assertFalse(state.applyFix(preview, problem))
             assertEquals(modified, state.activeModel!!.text())
+        }
+    }
+
+    @Test
+    fun assistantShowsAProposedEditAndAppliesOnlyAfterReview() {
+        val state = setup()
+        val before = state.activeModel!!.text()
+        val chat = state.assistant
+        val sent = mutableListOf<Bundle>()
+        val transport = object : ModelConnection {
+            override fun post(operation: Int, data: Bundle) {
+                when (operation) {
+                    Wire.STATUS -> chat.accept(Wire.MODELS, Bundle().apply {
+                        putStringArrayList("ids", arrayListOf("m1"))
+                        putStringArrayList("names", arrayListOf("Local Coder · Q4_K_M"))
+                        putString("model", "m1")
+                    })
+                    Wire.ASK -> {
+                        sent += data
+                        chat.accept(Wire.PARTIAL, Bundle().apply { putString("text", "writing") })
+                        chat.accept(Wire.RESULT, Bundle().apply { putString("text", "```rust\nfn counts() {}\n```") })
+                    }
+                    else -> error("Unexpected operation $operation")
+                }
+            }
+            override fun stop() = Unit
+        }
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.waitForIdle()
+        compose.runOnIdle { state.editor!!.select(0, before.indexOf('\n')) }
+        compose.onNodeWithContentDescription("Open Local Chat").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle {
+            chat.connection = transport
+            chat.refresh()
+            chat.draft = "Rename to counts"
+        }
+        compose.onNodeWithText("Edit").performClick()
+        compose.onNodeWithContentDescription("Send locally").performClick()
+        compose.runOnIdle {
+            assertTrue(sent.single().getBoolean("edit"))
+            val prompt = sent.single().getStringArrayList("turns")!!.single()
+            assertTrue(prompt.contains(before.substringBefore('\n')))
+            assertFalse(prompt.contains("fn main"))
+            assertFalse(prompt.contains("src/main.rs"))
+            assertEquals(before, state.activeModel!!.text())
+        }
+        compose.onNodeWithText("Review changes").performClick()
+        compose.onNodeWithText("Apply change").assertIsDisplayed()
+        captureScreenRoboImage("build/outputs/roborazzi/phone_local_review_dark.png")
+        compose.onNodeWithText("Apply change").performClick()
+        compose.runOnIdle {
+            assertEquals("fn counts() {}\n" + before.substringAfter('\n'), state.activeModel!!.text())
+            state.editor!!.undo()
+            assertEquals(before, state.activeModel!!.text())
+            assertFalse(state.activeModel!!.isDirty)
+        }
+    }
+
+    @Test
+    fun assistantRejectsAmbiguousAnswersAndExpiredEditorSnapshots() {
+        assertNull(codeProposal("no code block", ""))
+        assertNull(codeProposal("```\na\n```\n```\nb\n```", ""))
+        assertNull(codeProposal("```\nbad\u202etext\n```", ""))
+        assertNull(codeProposal("```diff\n+ x\n```", ""))
+        assertEquals("  ok\n", codeProposal("```ts\n  ok\n```", "before\n"))
+        val state = setup()
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            val target = state.captureCode()!!
+            state.editor!!.insertText("a")
+            val newer = state.activeModel!!.text()
+            assertFalse(state.applyChatEdit(ChatEdit(target, "code")))
+            assertEquals(newer, state.activeModel!!.text())
         }
     }
 }

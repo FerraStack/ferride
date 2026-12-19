@@ -183,6 +183,7 @@ private val MENUS: List<Pair<String, List<MenuEntry>>> = listOf(
         MenuEntry("Cut", CommandIds.CUT),
         MenuEntry("Copy", CommandIds.COPY),
         MenuEntry("Paste", CommandIds.PASTE),
+        MenuEntry("Local Chat…", CommandIds.LOCAL_CHAT),
         MenuEntry("Explain with Lomio…", CommandIds.EXPLAIN_SELECTION),
         MenuEntry("Find", CommandIds.FIND),
         MenuEntry("Replace", CommandIds.REPLACE),

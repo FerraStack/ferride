@@ -210,6 +210,7 @@ private fun HelpSection(state: WorkbenchState) {
     listOf(
         Triple(Codicon.KEYBOARD, "Show All Commands", CommandIds.SHOW_COMMANDS),
         Triple(Codicon.GO_TO_FILE, "Go to File", CommandIds.QUICK_OPEN),
+        Triple(Codicon.EDIT, "Local Chat with Lomio", CommandIds.LOCAL_CHAT),
         Triple(Codicon.SETTINGS_GEAR, "Open Settings", CommandIds.OPEN_SETTINGS),
     ).forEach { (glyph, label, id) ->
         LinkRow(glyph, label, keybinding = state.commands.get(id)?.keybinding) { state.commands.execute(id) }

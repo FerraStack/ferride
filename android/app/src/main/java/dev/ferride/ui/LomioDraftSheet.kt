@@ -81,6 +81,10 @@ internal fun LomioDraftSheet(state: WorkbenchState, draft: String) {
                     .verticalScroll(rememberScrollState()).padding(14.dp),
                 color = c.editorForeground,
             )
+            androidx.compose.material3.OutlinedButton(
+                onClick = { dismiss(); state.assistant.open(state, explain = true) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("Chat or edit in Ferride", color = c.textLinkForeground) }
             Button(
                 onClick = {
                     if (!context.openLomio(draft)) state.message = "Could not open Lomio. Check that it is installed."

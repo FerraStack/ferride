@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,7 +62,8 @@ internal fun PhoneTabHeader(state: WorkbenchState, onEditors: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().background(c.activityBarBackground).testTag("phone-tab-header")) {
         val actionWidth = if (maxWidth >= 336.dp) 48.dp else 40.dp
         val previewWidth = if (state.activeTab.hasMarkdownPreview()) 38.dp else 0.dp
-        val maxTabWidth = (maxWidth - actionWidth * 2 - previewWidth).coerceIn(96.dp, 240.dp)
+        val showChat = maxWidth >= 360.dp && !state.activeTab.hasMarkdownPreview()
+        val maxTabWidth = (maxWidth - actionWidth * (if (showChat) 3 else 2) - previewWidth).coerceIn(96.dp, 240.dp)
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.width(actionWidth).fillMaxHeight().testTag("phone-open-editors")
@@ -71,6 +73,11 @@ internal fun PhoneTabHeader(state: WorkbenchState, onEditors: () -> Unit) {
                 CodiconIcon(Codicon.FILES, c.activityBarForeground, size = 20.dp, description = "Open editors in ${state.backend.name}")
             }
             TabStrip(state, state.activeGroup, Modifier.weight(1f).fillMaxHeight(), maxTabWidth)
+            if (showChat) {
+                BarIcon(Icons.Outlined.ChatBubbleOutline, "Open Local Chat", c.activityBarForeground, size = actionWidth, iconSize = 20.dp) {
+                    state.commands.execute(CommandIds.LOCAL_CHAT)
+                }
+            }
             BarIcon(Icons.Default.MoreHoriz, "Show All Commands", c.activityBarForeground, size = actionWidth) {
                 state.commands.execute(CommandIds.SHOW_COMMANDS)
             }
@@ -118,6 +125,9 @@ internal fun PhoneEditorHeader(state: WorkbenchState, tab: EditorTab, onEditors:
                         fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+            BarIcon(Icons.Outlined.ChatBubbleOutline, "Open Local Chat", c.activityBarForeground, size = 46.dp, iconSize = 20.dp) {
+                state.commands.execute(CommandIds.LOCAL_CHAT)
             }
             if (tab.hasMarkdownPreview()) {
                 PreviewTitleAction(state, state.activeGroup, c.activityBarForeground, 48.dp)
