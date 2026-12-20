@@ -127,8 +127,30 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
                     eprintln!("{operation} fixture response: {sample}");
                 }
             })?;
-        if let Some(hits) = hits {
-            let method = if references { "References" } else { "Definitions" };
+        let method = if references { "References" } else { "Definitions" };
+        // Call sites with a known local target. Some servers only finish
+        // indexing the new workspace after the first request has returned.
+        let target = match language.as_str() {
+            "go" => Some(1),
+            "c" | "cpp" | "java" | "kotlin" | "python" | "rust" => Some(0),
+            "typescript" | "javascript" if *line == 1 => Some(0),
+            _ => None,
+        };
+        if let Some(declaration) = target {
+            let line = if references { *line } else { declaration };
+            let mut rows = hits.ok_or_else(|| format!("{method} unavailable"))?;
+            for _ in 0..30 {
+                if rows.iter().any(|r| r.range.start.line == line) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(400));
+                rows = client.locations_with(uri.clone(), pos, references, None)?.unwrap_or_default();
+            }
+            println!("{method}: {}", rows.len());
+            if !rows.iter().any(|r| r.range.start.line == line) {
+                return Err(format!("{method} missing expected line {line}: {rows:?}").into());
+            }
+        } else if let Some(hits) = hits {
             println!("{method}: {}", hits.len());
         }
     }
