@@ -136,12 +136,23 @@ def test_pal():
     if match(dump(), "^Allow$") is not None:
         tap("^Allow$")
     time.sleep(2)
+    wait("^Added$", 90)
     record("downloading")
-    for _ in range(3):
-        if match(dump(), "^On this device$") is not None:
+    # The share owns a separate activity. Back can return to Chat or the
+    # originating app instead of the previously open model library.
+    for step in range(6):
+        root = record("return-" + str(step))
+        if match(root, "^On this device$") is not None:
             break
-        shell("input", "keyevent", 4)
-        time.sleep(1)
+        if match(root, "^Open menu$") is not None:
+            tap("^Open menu$")
+            tap("^Models$")
+            break
+        if not any(n.get("package") == lo for n in root.iter("node")):
+            launch(lo)
+        else:
+            shell("input", "keyevent", 4)
+            time.sleep(1)
     wait("^On this device$")
     wait("^Load$", 240)
     tree = record("downloaded")
