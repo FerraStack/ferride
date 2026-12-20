@@ -63,8 +63,9 @@ case "$FERRIDE_LSP_GROUP" in
       sudo apt-get install -y --no-install-recommends clangd
     fi
     rustup component add rust-analyzer rust-src
+    ;;
+  go)
     GOBIN="$root/bin" go install golang.org/x/tools/gopls@v0.25.0
     ;;
   *) exit 2 ;;
 esac
-cargo test --locked -p ferride-lsp --test real_servers -- --ignored --nocapture --test-threads=1

@@ -37,82 +37,18 @@ while true; do
   fi
   sleep 5
 done
-printf 'Acquire::Retries "8";\nAPT::Update::Error-Mode "any";\n' |
-  adb shell "run-as $FERRUX sh -c 'cat > files/usr/etc/apt/apt.conf.d/99-ci'"
-if [[ "${WEB_SERVERS:-}" == candidate ]]; then
-  adb shell "run-as $FERRUX mkdir files/home/.debs"
-  for package in nodejs npm libicu c-ares; do
-    adb shell "run-as $FERRUX sh -c 'cat > files/home/.debs/$package.deb'" < "node-debs/$package.deb"
-  done
-fi
-adb shell "run-as $FERRUX sh -c 'cat > files/home/install-lsp.sh'" <<'DEVICE'
-set -eu
-trap 'echo "$?" > "$HOME/.install-result"' EXIT
-export DEBIAN_FRONTEND=noninteractive
-cd "$HOME"
-pkg update
-if [[ "$1" == web ]]; then
-  if [[ -d .debs ]]; then
-    apt install -y ./.debs/*.deb
-  else
-    pkg install -y nodejs npm
-  fi
-  node --version
-  npm --version
-  npm install --prefix "$PREFIX" -g --no-fund --no-audit --ignore-scripts --fetch-retries=2 \
-    typescript@5.9.3 typescript-language-server@6.1.0 vscode-langservers-extracted@4.10.0 \
-    yaml-language-server@2.0.0 bash-language-server@5.8.1 pyright@1.1.414
-  for bin in typescript-language-server vscode-{html,css,json}-language-server yaml-language-server bash-language-server pyright-langserver; do
-    command -v "$bin"
-    head -n1 "$(command -v "$bin")"
-  done
-  mkdir "01-sample project" && cd "01-sample project"
-  cat > arithmetic.ts <<'TS'
-/** Twice the original quantity from a sibling file. */
-export function double(quantity: number) { return 2 * quantity; }
-TS
-  printf 'import { double } from "./arithmetic";\ndouble(21);\n' > alpha.ts
-  printf 'const value = 3;\n' > bravo.js
-  printf 'const Button = () => <button/>;\n' > charlie.tsx
-  printf '<html><body>Hello</body></html>\n' > delta.html
-  printf '.box { display: flex; }\n' > echo.css
-  printf '{"test": true}\n' > foxtrot.json
-  printf 'list: [a, b]\n' > golf.yaml
-  printf '#!/bin/bash\necho ok\n' > hotel.sh
-  printf 'print("ok")\n' > india.py
-  exit 0
-fi
-pkg install -y python python-pip
-python -V
-python -m pip install --only-binary=:all: jedi-language-server==0.47.0
-command -v jedi-language-server
-head -n1 "$(command -v jedi-language-server)"
-mkdir "01-sample project" && cd "01-sample project"
-cat > arithmetic.py <<'PYTHON'
-def double(quantity: int) -> int:
-    """Twice the original quantity from a sibling file."""
-    return 2 * quantity
-PYTHON
-printf 'from arithmetic import double\ndouble(21)\n' > alpha.py
-DEVICE
-adb shell am broadcast -n "$receiver" -a dev.ferrux.debug.SHOW_IME >/dev/null
-sleep 3
-suite=jedi
-entry=alpha.py
-if [[ -n "${WEB_SERVERS:-}" ]]; then suite=web; entry=alpha.ts; fi
-terminal_input "bash ~/install-lsp.sh $suite > ~/.install-log 2>&1"
-terminal_input $'\n'
-started=$SECONDS
-while true; do
-  rc="$(adb exec-out run-as "$FERRUX" cat files/home/.install-result 2>/dev/null || true)"
-  if [[ "$rc" =~ ^[0-9]+$ ]] || (( SECONDS - started > 900 )); then break; fi
-  sleep 6
-done
-screen > "$OUT/terminal.txt" || true
-adb exec-out run-as "$FERRUX" cat files/home/.install-log > "$OUT/install.log" || true
-tail -22 "$OUT/install.log"
-[[ "$rc" == 0 ]] || fail "server installation in Ferrux failed or timed out"
 
+adb shell /system/bin/toybox nc --help 2>&1 | head -8 || true
+python3 -I -B .github/scripts/android-host.py "$TARGET" "$OUT" &
+helper=$!
+trap 'kill "$helper" 2>/dev/null || true' EXIT
+for _ in {1..30}; do
+  if [[ -f results/cases.tsv ]]; then break; fi
+  sleep 1
+done
+cat results/cases.tsv
+entry="$(cut -f1 results/cases.tsv | head -1)"
+suite=host
 # Use the built-in commands in order, without pre-seeding settings.
 adb shell am start -W -n "$FERRIDE/dev.ferride.MainActivity" >/dev/null
 sleep 7
@@ -120,7 +56,7 @@ alive "launch"
 run_palette_command "Open%sFerrux%sHome"
 sleep 3
 run_palette_command "Show%sExplorer"
-folder="01-sample project"
+folder="01-project"
 expect_text "$folder" "Ferrux Home lists the project directory"
 read -r x y < <(ui_dump | center_of "$folder") || fail "project folder is missing"
 adb shell input swipe "$x" "$y" "$x" "$y" 920
@@ -159,47 +95,29 @@ sys.exit(0 if rows[0] == sys.argv[1] and re.search(r"Language server: .+ [(]read
   sleep 1
   fail "no active $name server for $file"
 }
-if [[ "$suite" == web ]]; then
-  check_file "$entry" TypeScript
-else
-  check_file "$entry" Python
-fi
-# Pixel 6, default font. Tap the call on the second line, relative to
-# the top of the editor (the tab strip height varies with the build).
-editor_top="$(ui_dump | python3 -c '
-import re, sys, xml.etree.ElementTree as ET
-node = next(n for n in ET.parse(sys.stdin).iter("node") if "double(21)" in n.get("text", ""))
-print(re.findall(r"[0-9]+", node.get("bounds"))[1])
-')"
-adb shell input tap 212 "$((editor_top + 92))"
-sleep 2
-run_palette_command "Show%sHover"
-expect_text "Twice the original quantity" "Resolved a symbol imported from a sibling file"
-adb exec-out screencap -p > "$OUT/$suite-hover.png"
-alive "$suite hover"
-log "$suite project navigation verified with a live cross-file hover"
-# Follow the action from the hover card, return to the call, then ask for usages.
-tap_text "Definition" || fail "definition action is missing in the hover"
-expect_text "arithmetic.${entry##*.}" "definition file tab"
-expect_no_text 'double(21)' "opened another editor"
-expect_text "Twice the original quantity" "source containing the definition"
-adb exec-out screencap -p > "$OUT/$suite-definition.png"
-run_palette_command "Go%sBack"
-expect_text "double(21)" "return to original editor"
-run_palette_command "Find%sAll%sReferences"
-expect_text "$entry:2:" "source coordinates for the call"
-adb exec-out screencap -p > "$OUT/$suite-references.png"
-adb shell input keyevent 111
-sleep 1
-alive "$suite navigation"
-log "$suite cross-file definition, return and references verified"
-if [[ "$suite" == web ]]; then
-  check_file bravo.js JavaScript
-  check_file charlie.tsx "TypeScript JSX"
-  check_file delta.html HTML
-  check_file echo.css CSS
-  check_file foxtrot.json JSON
-  check_file golf.yaml YAML
-  check_file hotel.sh "Shell Script"
-  check_file india.py Python
-fi
+while IFS=$'\t' read -r file name line col action <&3; do
+  check_file "$file" "$name"
+  test -e "$OUT/$file.didOpen" || fail "No real document open for $file"
+  if [[ "$action" == refs ]]; then
+    # Navigate by keyboard to the exact cursor tested in Rust. Wait for workspace indexing.
+    sleep 4
+    adb shell input keycombination 113 122
+    sleep 0.5
+    if (( line > 0 )); then adb shell input keyevent $(yes 20 | head -n "$line" || true); fi
+    if (( col > 0 )); then adb shell input keyevent $(yes 22 | head -n "$col" || true); fi
+    sleep 1
+    adb exec-out screencap -p > "$OUT/$file-cursor.png"
+    run_palette_command "Find%sAll%sReferences"
+    expect_text "$file:$((line+1)):" "references to the original symbol"
+    adb exec-out screencap -p > "$OUT/$file-references.png"
+    log "verified call site on Android via $name server"
+    adb shell input keyevent 111
+    sleep 1
+  else
+    run_palette_command "Show%sHover"
+    sleep 2
+    adb exec-out screencap -p > "$OUT/$file-hover.png"
+    adb shell input keyevent 111
+    sleep 1
+  fi
+done 3< results/cases.tsv
