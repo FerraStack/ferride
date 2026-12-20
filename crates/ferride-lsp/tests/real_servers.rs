@@ -114,7 +114,18 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
         useful |= hover.is_some_and(|value| !value.trim().is_empty());
     }
     for references in [false, true] {
-        if let Some(hits) = client.locations_with(uri.clone(), pos, references, None)? {
+        let hits = client.locations_with(uri.clone(), pos, references, None).inspect_err(|_| {
+            // Only this synthetic fixture may log the response for diagnosis.
+            let operation = if references { "references" } else { "definition" };
+            let params = json!({
+                "textDocument":{"uri":uri}, "position":pos, "context":{"includeDeclaration":true}
+            });
+            if let Ok(value) = client.request_raw(&format!("textDocument/{operation}"), params) {
+                let sample: String = value.to_string().chars().take(800).collect();
+                eprintln!("{operation} fixture response: {sample}");
+            }
+        })?;
+        if let Some(hits) = hits {
             let method = if references { "References" } else { "Definitions" };
             println!("{method}: {}", hits.len());
         }

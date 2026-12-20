@@ -25,7 +25,8 @@ pub use host::{
     BridgeSpawnSpec, EnvEntry, HostBridge, HostBridgeError, SpawnedFds, TerminalSession, register_host_bridge,
 };
 pub use lsp::{
-    LspCancellation, LspCompletion, LspDiagnostic, LspListener, LspLocation, LspQuickFix, LspSession, LspTextEdit,
+    LspCancellation, LspCompletion, LspDiagnostic, LspListener, LspLocation, LspQuickFix, LspSession,
+    LspTextEdit,
 };
 pub use markdown::{MdAlign, MdBlock, MdKind, MdSpan, markdown_blocks};
 pub use scm::{

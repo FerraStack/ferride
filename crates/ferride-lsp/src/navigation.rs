@@ -1,8 +1,8 @@
 //! Symbol navigation over the same session and document version as hover.
 use lsp_types::request::{GotoDefinition, References};
 use lsp_types::{
-    GotoDefinitionParams, GotoDefinitionResponse, Location, OneOf, Position, ReferenceContext, ReferenceParams,
-    TextDocumentIdentifier, TextDocumentPositionParams, Uri,
+    GotoDefinitionParams, GotoDefinitionResponse, Location, OneOf, Position, ReferenceContext,
+    ReferenceParams, TextDocumentIdentifier, TextDocumentPositionParams, Uri,
 };
 
 use crate::{CancelToken, LspClient, LspError};
@@ -25,7 +25,10 @@ impl LspClient {
             position,
         };
         if references {
-            if !matches!(caps.references_provider, Some(OneOf::Left(true) | OneOf::Right(_))) {
+            if !matches!(
+                caps.references_provider,
+                Some(OneOf::Left(true) | OneOf::Right(_))
+            ) {
                 return Ok(None);
             }
             let params = ReferenceParams {
@@ -36,9 +39,15 @@ impl LspClient {
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            return Ok(Some(self.request_with::<References>(params, cancel)?.unwrap_or_default()));
+            return Ok(Some(
+                self.request_with::<References>(params, cancel)?
+                    .unwrap_or_default(),
+            ));
         }
-        if !matches!(caps.definition_provider, Some(OneOf::Left(true) | OneOf::Right(_))) {
+        if !matches!(
+            caps.definition_provider,
+            Some(OneOf::Left(true) | OneOf::Right(_))
+        ) {
             return Ok(None);
         }
         let params = GotoDefinitionParams {
