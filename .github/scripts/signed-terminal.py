@@ -1,4 +1,5 @@
 """Set up the existing official Ferrux exclusively through its normal terminal UI."""
+from collections import Counter
 import os
 import shlex
 from pathlib import Path
@@ -108,7 +109,20 @@ def setup():
         raise RuntimeError("The terminal did not open")
     time.sleep(4)
     if fresh:
-        return sessions()
+        type_line("echo project-120 > saved")
+        type_line("cat saved")
+        wait(r"^project-120\s*$")
+        before = about("previous")
+        shell("am", "force-stop", pkg)
+        info = adb("install", "-r", "artifacts/updated/ferrux/ferrux-1.2.1.apk")
+        print(info.decode(), flush=True)
+        assert "versionName=1.2.1" in shell("dumpsys", "package", pkg)
+        shell("am", "start", "-W", "-n", "dev.ferrux/dev.ferrux.app.MainActivity")
+        wait(r"~\s*\$\s*$")
+        type_line("cat saved")
+        wait(r"^project-120\s*$")
+        print("1.2.0 to 1.2.1 retained the installed environment and home", flush=True)
+        return sessions(before)
     frame("previous-terminal")
     type_line("pwd")
     wait(r"^/data/(data|user/0)/dev\.ferrux/files/home\s*$")
@@ -134,7 +148,51 @@ def setup():
     shell("am", "force-stop", pkg)
 
 
-def sessions():
+def about(stage):
+    tap("^Manage sessions$")
+    tap("^Settings$")
+    for _ in range(9):
+        if match(dump(), "^Credits and licenses$") is not None:
+            break
+        shell("input", "swipe", width//2, int(height*.78), width//2, int(height*.26), 400)
+        time.sleep(1)
+    label = wait("Independent terminal inspired by Termux")
+    wait("^Termux project")
+    wait("^Ferrux package sources")
+    frame(stage + "-terminal-about")
+    left, top, right, bottom = map(int, re.findall(r"\d+", label.get("bounds")))
+    assert 0 <= left < right <= width and 0 <= top < bottom <= height
+    for attempt in range(3):
+        data = adb("exec-out", "screencap")
+        if len(data) - width * height * 4 in (12, 16):
+            break
+    offset = len(data) - width * height * 4
+    assert offset in (12, 16)
+    colors = Counter()
+    for y in range(top, bottom):
+        start = offset + (y*width + left)*4
+        colors.update(data[i:i+3] for i in range(start, start + 4*(right-left), 4))
+
+    def luminance(rgb):
+        def linear(v):
+            v /= 255
+            return v/12.92 if v <= 0.04045 else ((v + 0.055)/1.055)**2.4
+        return sum(w*linear(v) for w, v in zip((0.2126, 0.7152, 0.0722), rgb))
+
+    bg = colors.most_common(1)[0][0]
+
+    def ratio(rgb):
+        lt, ht = sorted([luminance(bg), luminance(rgb)])
+        return (ht + .05)/(lt + .05)
+    fg = max((rgb for rgb, count in colors.items() if count >= 100), key=ratio)
+    line = f"{stage} #{fg.hex()} on #{bg.hex()} = {ratio(fg):.2f}:1"
+    print(line, flush=True)
+    with (out / "readability.txt").open("a") as f:
+        print(line, file=f)
+    return ratio(fg)
+
+
+def sessions(before):
     wait("^Terminal 1,")
     type_line("x=first")
     type_line("echo $x")
@@ -168,17 +226,8 @@ def sessions():
     type_line("echo cleared-$x")
     wait(r"^cleared-second\s*$")
     frame("terminal-ctrl-done")
-    tap("^Manage sessions$")
-    tap("^Settings$")
-    for _ in range(9):
-        if match(dump(), "^Credits and licenses$") is not None:
-            break
-        shell("input", "swipe", width//2, int(height*.78), width//2, int(height*.26), 400)
-        time.sleep(1)
-    wait("Independent terminal inspired by Termux")
-    wait("^Termux project")
-    wait("^Ferrux package sources")
-    frame("terminal-about")
+    after = about("updated")
+    assert after >= 4.5 and after > before, (before, after)
     tap("^Credits and licenses$")
     wait("github.com/termux/termux-app")
     frame("terminal-notices")

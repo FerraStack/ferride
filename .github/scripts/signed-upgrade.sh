@@ -40,7 +40,7 @@ start() {
   adb shell am force-stop "$pkg"
 }
 if [[ "$TERMINAL_ONLY" == true ]]; then
-  adb install artifacts/updated/ferrux/ferrux-1.2.0.apk
+  adb install artifacts/baseline/ferrux/ferrux-1.2.0.apk
   python3 -I -B .github/scripts/signed-terminal.py results
   check_crashes
   exit 0

@@ -84,7 +84,9 @@ FILES
   done
 }
 if [[ "$TERMINAL_ONLY" == true ]]; then
-  verify_release ferrux 1.2.0 dev.ferrux 69feea703d182ad6190b761c674ed15646a09c63892a87c9ac6908ede658fb83 updated
+  for entry in baseline:1.2.0 updated:1.2.1; do
+    verify_release ferrux "${entry#*:}" dev.ferrux 69feea703d182ad6190b761c674ed15646a09c63892a87c9ac6908ede658fb83 "${entry%:*}"
+  done
   exit 0
 fi
 if [[ "$GITLAB_TABS" == true ]]; then
