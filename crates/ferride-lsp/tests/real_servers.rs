@@ -68,14 +68,10 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
         .stdout(Stdio::piped())
         .stdin(Stdio::piped())
         .spawn()?;
-    let log_kotlin = language == "kotlin";
     let client = LspClient::start_with_closer(
         process.stdout.take().unwrap(),
         process.stdin.take().unwrap(),
-        move |evt| match evt {
-            LspEvent::LogMessage { message, .. } if log_kotlin => {
-                println!("KLS: {}", message.chars().take(250).collect::<String>());
-            }
+        |evt| match evt {
             LspEvent::ShowMessage { message, .. } => println!("Server: {message}"),
             LspEvent::Diagnostics { diagnostics, .. } => {
                 for d in diagnostics.iter().take(3) {
@@ -123,10 +119,16 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
         println!("Hover text: {sample}");
         useful |= hover.is_some_and(|value| !value.trim().is_empty());
     }
+    let mut declaration_position = pos;
     for references in [false, true] {
         // fwcd finds references to the declaration under the cursor.
-        let at = if references && language == "kotlin" { Position::new(0, 5) } else { pos };
-        let query = || match client.locations_with(uri.clone(), at, references, None) {
+        let at = if references && language == "kotlin" {
+            declaration_position
+        } else {
+            pos
+        };
+        let file = path.to_str().unwrap();
+        let query = || match client.file_locations_with(file, command, at, references, None) {
             // rust-analyzer can invalidate a read when its workspace index first arrives.
             Err(LspError::Response { code: -32801, .. }) if language == "rust" => Ok(Some(Vec::new())),
             other => other,
@@ -152,6 +154,9 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
                 rows = query()?.unwrap_or_default();
             }
             println!("{method}: {}", rows.len());
+            if !references && language == "kotlin" && rows.len() == 1 {
+                declaration_position = rows[0].range.start;
+            }
             if !rows.iter().any(|r| r.range.start.line == line) {
                 return Err(format!("{method} missing expected line {line}: {rows:?}").into());
             }

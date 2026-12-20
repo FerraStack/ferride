@@ -439,8 +439,9 @@ impl LspSession {
         references: bool,
         cancel: Arc<LspCancellation>,
     ) -> Result<Option<Vec<LspLocation>>, FerrideError> {
-        let rows = self.client.locations_with(
-            self.uri(&path)?,
+        let rows = self.client.file_locations_with(
+            &path,
+            &self.executable,
             Position::new(line.max(0) as u32, column.max(0) as u32),
             references,
             Some(&cancel.token),
