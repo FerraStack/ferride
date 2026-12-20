@@ -155,6 +155,9 @@ jobs:
         run: |
           [[ "$GITHUB_REF_NAME" == ci/phone-ui-linked-build && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
           set -euo pipefail
+          toolchain="$(rustup show active-toolchain | awk '{print $1}')"
+          export RUSTUP_TOOLCHAIN="$toolchain"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
           root="$RUNNER_TEMP/ferrux"
           git init -q "$root"
           cd "$root"
@@ -332,6 +335,9 @@ jobs:
         run: |
           [[ "$GITHUB_REF_NAME" == ci/phone-ui-linked-build && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
           set -euo pipefail
+          toolchain="$(rustup show active-toolchain | awk '{print $1}')"
+          export RUSTUP_TOOLCHAIN="$toolchain"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
           root="$RUNNER_TEMP/ferrux"
           git init -q "$root"
           cd "$root"
