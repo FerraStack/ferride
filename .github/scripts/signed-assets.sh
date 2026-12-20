@@ -10,6 +10,31 @@ verify_release() {
   jq -e --arg tag "v$version" '.tag_name == $tag and .draft == false and .prerelease == false' \
     "$folder/meta.json" >/dev/null
   gh release download "v$version" -R "FerraStack/$repo" -D "$folder" -p '*.apk'
+  if [[ "$out" == updated ]]; then
+    local prefix target path digest
+    gh release download "v$version" -R "FerraStack/$repo" -D "$folder" -p SHA256SUMS
+    if [[ "$repo" != lomio ]]; then
+      gh release download "v$version" -R "FerraStack/$repo" -D "$folder" -p '*.aab'
+    fi
+    for file in "$folder"/*.apk "$folder"/*.aab; do
+      [[ -f "$file" ]] || continue
+      hash="$(jq -er --arg n "${file##*/}" '.assets[]|select(.name==$n)|.digest' "$folder/meta.json")"
+      [[ "$hash" =~ ^sha256:[a-f0-9]{64}$ ]]
+      grep -Fx "${hash#sha256:}  ${file##*/}" "$folder/SHA256SUMS"
+      echo "${hash#sha256:}  $file" | sha256sum -c -
+      prefix=''
+      if [[ "$file" == *.aab ]]; then
+        prefix=base/
+        jarsigner -verify "$file"
+      fi
+      while IFS=$'\t' read -r target path digest; do
+        if [[ "$repo" != "$target" ]]; then continue; fi
+        echo "Checking ${file##*/} · $prefix$path"
+        unzip -p "$file" "$prefix$path" | sha256sum --check <(printf '%s  -\n' "$digest")
+        printf '%s\t%s\t%s\n' "${file##*/}" "$path" "$digest" >> results/notices.tsv
+      done < .github/scripts/signed-notices.tsv
+    done
+  fi
   for file in "$folder"/*.apk; do
     hash="$(jq -er --arg n "${file##*/}" '.assets[]|select(.name==$n)|.digest' "$folder/meta.json")"
     [[ "$hash" =~ ^sha256:[a-f0-9]{64}$ ]]
