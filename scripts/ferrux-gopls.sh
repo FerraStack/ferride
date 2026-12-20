@@ -58,7 +58,8 @@ go build "${opts[@]}" -o "$root/bin/" cmd/go cmd/gofmt
 go build "${opts[@]}" -o "$tools/" cmd/compile cmd/asm cmd/link cmd/buildid cmd/vet
 ln -s ../lib/go/bin/go "$prefix/bin/go"
 ln -s ../lib/go/bin/gofmt "$prefix/bin/gofmt"
-go install "${opts[@]}" golang.org/x/tools/gopls@v0.25.0
+# The temporary GOPATH, including downloaded modules, is removed on exit.
+go install -modcacherw "${opts[@]}" golang.org/x/tools/gopls@v0.25.0
 cp "$GOPATH/bin/android_$arch/gopls" "$prefix/bin/"
 for program in "$prefix/bin/gopls" "$root"/bin/* "$tools"/*; do
   echo "Checking $program"
