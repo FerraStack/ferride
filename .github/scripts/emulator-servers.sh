@@ -38,7 +38,43 @@ while true; do
   sleep 5
 done
 
-if [[ "$TARGET" == device-* ]]; then
+if [[ "$TARGET" == device-go ]]; then
+  adb shell run-as "$FERRUX" mkdir files/home/01-project
+  for artifact in target/android-servers/x86_64/go-tools.{tar.gz,sha256}; do
+    adb shell -T "run-as dev.ferrux sh -c 'cat > files/home/${artifact##*/}'" < "$artifact"
+  done
+  printf 'package arithmetic\n\nfunc call() int { return double(21) }\n' |
+    adb shell -T "run-as dev.ferrux sh -c 'cat > files/home/01-project/alpha.go'"
+  printf 'package arithmetic\n\n// Twice the quantity from a Go file.\nfunc double(n int) int { return 2 * n }\n' |
+    adb shell -T "run-as dev.ferrux sh -c 'cat > files/home/01-project/arithmetic.go'"
+  printf 'module example.org/arithmetic\n\ngo 1.27\n' |
+    adb shell -T "run-as dev.ferrux sh -c 'cat > files/home/01-project/go.mod'"
+  adb shell -T "run-as dev.ferrux sh -c 'cat > files/home/install-go.sh'" <<'DEVICE'
+set -eu
+trap 'echo "$?" > "$HOME/.go-result"' EXIT
+cd "$HOME"
+sha256sum -c go-tools.sha256
+tar -xzf go-tools.tar.gz -C "$PREFIX"
+cd 01-project
+go version
+go env GOROOT GOARCH GOOS
+go env -w GOTOOLCHAIN=local CGO_ENABLED=0 GOPROXY=off
+go list .
+gopls version
+DEVICE
+  adb shell am broadcast -n "$receiver" -a dev.ferrux.debug.SHOW_IME >/dev/null
+  sleep 3
+  terminal_input 'bash ~/install-go.sh > ~/.go-log 2>&1'
+  terminal_input $'\n'
+  for i in {1..60}; do
+    rc="$(adb exec-out run-as "$FERRUX" cat files/home/.go-result 2>/dev/null || true)"
+    if [[ "$rc" =~ ^[0-9]+$ ]]; then break; fi
+    sleep 3
+  done
+  adb exec-out run-as "$FERRUX" cat files/home/.go-log | tee "$OUT/go-install.log"
+  [[ "$rc" == 0 ]] || fail "Go tooling was not ready"
+  printf 'alpha.go\tGo\t2\t27\trefs\n' > results/cases.tsv
+elif [[ "$TARGET" == device-* ]]; then
   case "$TARGET" in
     device-rust)
       bin=rust-analyzer
@@ -227,7 +263,14 @@ XY
     adb shell input keyevent 111
     sleep 1
   fi
-  if [[ "$TARGET" == device-rust ]]; then
+  if [[ "$TARGET" == device-go ]]; then
+    run_palette_command "Go%sto%sDefinition"
+    expect_text "Twice the quantity from a Go file" "opened the defining Go file"
+    adb exec-out screencap -p > "$OUT/go-definition.png"
+    run_palette_command "Go%sBack"
+    expect_text "return double(21)" "returned to the Go call"
+    log "gopls in Ferrux with go.mod, cross-file definitions, references and return"
+  elif [[ "$TARGET" == device-rust ]]; then
     run_palette_command "Go%sto%sDefinition"
     expect_text "Twice the quantity from a Rust module" "opened the defining Rust module"
     adb exec-out screencap -p > "$OUT/rust-definition.png"

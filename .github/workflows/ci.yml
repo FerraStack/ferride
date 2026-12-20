@@ -66,6 +66,13 @@ jobs:
         if: startsWith(matrix.group, 'device-') && matrix.group != 'device-pylsp'
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370" >/dev/null
+          if [[ "$TARGET" == device-go ]]; then
+            for arch in x86_64 aarch64; do
+              bash scripts/ferrux-gopls.sh "$arch"
+              (cd "target/android-servers/$arch" && sha256sum -c go-tools.sha256)
+            done
+            exit 0
+          fi
           case "$TARGET" in
             device-sql) program=sqls; go version ;;
             device-rust) program=rust-analyzer; rustup toolchain install || rustup show ;;
