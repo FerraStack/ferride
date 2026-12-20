@@ -6,8 +6,8 @@ trap 'adb exec-out screencap -p > results/last.png || true; adb logcat -d -b cra
 adb shell getprop ro.product.cpu.abilist | tee results/abi.txt
 adb shell settings put global hide_error_dialogs 1
 check_crashes() {
-  # The API 30 system image can start an unrelated music app on boot.
-  # All native and unattributed crashes still fail. Save the complete log.
+  # Save the full crash buffer. Only exempt identified system apps on the stock
+  # Google image. Unattributed errors and all app failures must still fail CI.
   adb logcat -d -b crash > results/crash.txt
   python3 - <<'CHECKCRASH'
 from pathlib import Path
@@ -17,6 +17,15 @@ for crash in re.split(r"(?=FATAL EXCEPTION|Fatal signal)", log)[1:]:
     process = re.search(r"Process: ([^,\n]+), PID:", crash)
     if crash.startswith("FATAL EXCEPTION") and process and process[1] == "com.google.android.apps.youtube.music":
         print("Unrelated crash in the bundled YouTube Music app. See results/crash.txt")
+        continue
+    # On the API 34 image Google Search can SIGILL during boot. Require the
+    # matching pid and full process name from its tombstone, never a substring.
+    native = re.match(r"Fatal signal 4 \(SIGILL\),.*?, pid (\d+) \(", crash)
+    tombstone = re.search(r"pid: (\d+), tid: \d+, name: .*?>>> (\S+) <<<", crash)
+    if (native and tombstone and native[1] == tombstone[1]
+            and tombstone[2] == "com.google.android.googlequicksearchbox:search"
+            and "Cmdline: " + tombstone[2] + "\n" in crash):
+        print(f"Google Search SIGILL in emulator system process {native[1]}. See results/crash.txt")
         continue
     raise SystemExit(crash[:2000])
 CHECKCRASH
