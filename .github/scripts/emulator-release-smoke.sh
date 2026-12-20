@@ -37,7 +37,7 @@ expect_text() { ui_dump | grep -q "text=\"$1\"" || fail "expected \"$1\" on scre
 expect_part() {
   local want="$1" i
   for i in 1 2 3; do
-    ui_dump | grep -Fq "$want" && return 0
+    grep -Fq "$want" <<<"$(ui_dump)" && return 0
     sleep 1
   done
   fail "expected \"$want\" on screen: $2"
@@ -95,7 +95,14 @@ adb exec-out screencap -p > "$out/emulator_release_editor_dark.png"
 # Quick Open (Ctrl+P): open web/app.ts. Key codes: CTRL_LEFT=113, SHIFT_LEFT=59, P=44, ENTER=66, ESCAPE=111.
 quick_file() {
   local query=$1 filename=$2
-  adb shell input keycombination 113 44
+  if [[ "$query" == app ]]; then
+    adb shell input keycombination 113 44
+  else
+    # Open Editors is either the file header or a dedicated button on the tab strip.
+    tap_matching 'content-desc="Open editors in ' || tap_matching 'text="app.ts"' || fail "missing editor header"
+    expect_part 'content-desc="Search files"' "phone editor list"
+    tap_matching 'content-desc="Search files"' || fail "missing file search button"
+  fi
   expect_part "Search files by name" "Quick Open is ready before typing"
   adb shell input text "$query"
   expect_part "text=\"$filename\"" "Quick Open found the requested file"
