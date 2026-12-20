@@ -53,6 +53,12 @@ def apply(row):
     coverage = area(row["background"])
     print("Local VSIX", label, row["background"], round(coverage, 3), flush=True)
     assert coverage > .15, "The editor background differs from the VSIX"
+    # All OLED variants share the same background. Check the palette as well.
+    import zipfile
+    with zipfile.ZipFile(pack) as archive:
+        data = json.loads(archive.read("extension/themes/" + label.lower().replace(" ", "-") + "-color-theme.json"))
+        accent = data["colors"]["tab.activeBorderTop"]
+    assert area(accent) * width * height > 150, "Accent is not visible for " + label
     assert editor_text() == original, "Switching a theme changed the editor text"
 
 
@@ -84,8 +90,10 @@ for i, row in enumerate(colors):
         print("Local VSIX survives process restart", flush=True)
 
 installed()
+enabled = wait("^Enabled$")
 switch, = [node for node in dump().iter("node")
-           if node.get("checkable") == "true" and node.get("checked") == "true" and point(node)]
+           if node.get("checkable") == "true" and node.get("checked") == "true" and point(node)
+           and abs(point(node)[1] - point(enabled)[1]) < height * .02]
 shell("input", "tap", *point(switch))
 wait("^Disabled$")
 assert match(dump(), "^Use$") is None
