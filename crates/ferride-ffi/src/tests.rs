@@ -30,7 +30,10 @@ fn formatting_replaces_original_ranges_as_one_undoable_transaction() {
 
 #[test]
 fn formatting_a_whole_document_keeps_the_token_selection_and_carets() {
-    let doc = with_selections("SELECT     1    AS     answer;\r\n", &[(0, 0), (12, 11), (26, 26)]);
+    let doc = with_selections(
+        "SELECT     1    AS     answer;\r\n",
+        &[(0, 0), (12, 11), (26, 26)],
+    );
     doc.set_selections(doc.selections(), 1);
     let before = selections_of(&doc);
     assert!(doc.replace_batch(vec![RangeReplacement {
