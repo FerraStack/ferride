@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.workbench.WorkbenchState
+import dev.ferrux.terminal.TerminalView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -167,7 +168,12 @@ fun FerrideWorkbench(
         )
     val chrome = workbenchChrome(colors.activityBarBackground)
     val textInputFocused: () -> Unit = remember(state) { state::forgetOwedKeyboard }
-    CompositionLocalProvider(LocalWorkbenchColors provides colors, LocalTextInputFocused provides textInputFocused) {
+    val focusedTerminal = remember(state) { mutableStateOf<TerminalView?>(null) }
+    CompositionLocalProvider(
+        LocalWorkbenchColors provides colors,
+        LocalTextInputFocused provides textInputFocused,
+        LocalFocusedTerminal provides focusedTerminal,
+    ) {
         MaterialTheme(colorScheme = scheme, typography = FerrideTypography) {
             BoxWithConstraints(modifier.fillMaxSize().background(chrome)) {
                 val widthClass = when {
@@ -224,7 +230,7 @@ fun FerrideWorkbench(
                 }
                 // A phone shows the keys only above the keyboard: its bottom row replaces the second row it had with the
                 // keyboard down. Medium and expanded keep the keys row as it was.
-                val showSymbols = state.settings.extraKeys && state.activeModel != null &&
+                val showSymbols = state.settings.extraKeys && (state.activeModel != null || focusedTerminal.value != null) &&
                     widthClass != WidthClass.Expanded && (if (compact) keyboardUp else keyboardUp || !hasHardwareKeyboard)
 
                 // A context menu is modal: the whole workbench behind it (the main column, the drawer with its

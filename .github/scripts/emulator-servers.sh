@@ -232,7 +232,15 @@ if [[ "$suite" == jedi ]]; then
   expect_text "Saved" "reviewing the saved command"
   tap_text "Paste into terminal" || fail "paste action is absent"
   expect_no_text "Paste into terminal" "Pasted in the current project"
+  expect_text 'content-desc="Terminal slash"' "the keyboard row controls the shell"
+  expect_no_text 'content-desc="Undo"' "editor actions are hidden while typing in the terminal"
   adb exec-out screencap -p > "$OUT/terminal-paste.png"
+  read -r tx ty < <(ui_dump | center_of_desc "Terminal slash") || fail "terminal punctuation missing"
+  adb shell input tap "$tx" "$ty"
+  expect_text "sh check.sh/" "punctuation went to the terminal prompt"
+  expect_text "double(21)" "the editor was untouched"
+  adb shell input keyevent 67
+  expect_no_text "sh check.sh/" "backspace undid the extra character in the shell"
   marker() {
     adb exec-out run-as "$FERRUX" cat files/home/command-entered 2>/dev/null || true
   }

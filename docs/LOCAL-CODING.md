@@ -146,6 +146,11 @@ choose **Paste into terminal**. Check the active program and working directory
 before pasting. In a shell, press Enter yourself to run the command. Changing
 folders leaves the old session alive and disables pasting into that session.
 
+After a paste the keyboard follows the terminal. If you use the extra keys
+above the phone keyboard, they now send shell keys such as Tab and the arrows.
+Swipe the row for Ctrl+C, Home, End and more symbols. Tap the editor to return
+to editing keys and Undo.
+
 The sheet also lists common file locations from visible terminal output, such as
 error lines from a compiler and Python tracebacks. Tap a location to open the
 source. Relative paths are interpreted from the project root. For older output

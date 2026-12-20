@@ -35,6 +35,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -265,9 +267,13 @@ private fun TerminalPanel(state: WorkbenchState) {
     }
 }
 
+// Scope the focused view to the current workbench, never the retained view model.
+internal val LocalFocusedTerminal = staticCompositionLocalOf<MutableState<TerminalView?>?> { null }
+
 @Composable
 private fun TerminalViewport(session: TerminalSessionHandle, state: WorkbenchState, modifier: Modifier = Modifier) {
     val colors = state.colors
+    val focusedTerminal = LocalFocusedTerminal.current
     var terminalView by remember { mutableStateOf<TerminalView?>(null) }
 
     // The editor can still be focused behind the review sheet. Hand Enter to the
@@ -335,7 +341,14 @@ private fun TerminalViewport(session: TerminalSessionHandle, state: WorkbenchSta
                 isFocusableInTouchMode = true
                 clipToOutline = true
                 // The terminal is a text input too: no editor is owed the keyboard once it has it.
-                setOnFocusChangeListener { _, focused -> if (focused) state.forgetOwedKeyboard() }
+                setOnFocusChangeListener { _, focused ->
+                    if (focused) {
+                        state.forgetOwedKeyboard()
+                        focusedTerminal?.value = this
+                    } else if (focusedTerminal != null && focusedTerminal.value === this) {
+                        focusedTerminal.value = null
+                    }
+                }
             }.also { terminalView = it }
         },
         update = { view ->
@@ -349,7 +362,10 @@ private fun TerminalViewport(session: TerminalSessionHandle, state: WorkbenchSta
             val wantSp = state.settings.fontSize.toFloat().coerceIn(8f, 32f)
             if (view.textSizeSp != wantSp) view.textSizeSp = wantSp
         },
-        onRelease = { if (terminalView === it) terminalView = null },
+        onRelease = {
+            if (focusedTerminal != null && focusedTerminal.value === it) focusedTerminal.value = null
+            if (terminalView === it) terminalView = null
+        },
         modifier = modifier.clipToBounds(),
     )
 }

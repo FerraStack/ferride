@@ -90,6 +90,8 @@ import dev.ferride.workbench.PanelTab
 import dev.ferride.workbench.SideView
 import dev.ferride.workbench.TabKind
 import dev.ferride.workbench.WorkbenchState
+import dev.ferrux.terminal.TerminalKeys
+import dev.ferrux.terminal.TerminalView
 
 fun SideView.icon(): ImageVector = when (this) {
     SideView.Explorer -> Icons.Outlined.FileCopy
@@ -518,6 +520,49 @@ private fun StatusLabel(text: String) {
 /** Touch target of a symbols-row key (Material's 48 dp minimum). */
 private val KEY_SIZE = 48.dp
 
+private data class ShellKey(val label: String, val description: String, val send: (TerminalView) -> Unit)
+private val SHELL_KEYS = listOf(
+    ShellKey("Esc", "Escape") { it.sendKey(TerminalKeys.ESCAPE) },
+    ShellKey("Tab", "Tab") { it.sendKey(TerminalKeys.TAB) },
+    ShellKey("↑", "up") { it.sendKey(TerminalKeys.UP) },
+    ShellKey("↓", "down") { it.sendKey(TerminalKeys.DOWN) },
+    ShellKey("/", "slash") { it.sendText("/") },
+    ShellKey("←", "left") { it.sendKey(TerminalKeys.LEFT) },
+    ShellKey("→", "right") { it.sendKey(TerminalKeys.RIGHT) },
+    ShellKey("Ctrl+C", "interrupt") { it.sendText("\u0003") },
+    ShellKey("Home", "Home") { it.sendKey(TerminalKeys.HOME) },
+    ShellKey("End", "End") { it.sendKey(TerminalKeys.END) },
+    ShellKey("-", "hyphen") { it.sendText("-") },
+    ShellKey("|", "pipe") { it.sendText("|") },
+    ShellKey("~", "tilde") { it.sendText("~") },
+)
+
+@Composable
+private fun RowScope.TerminalExtraKeys(state: WorkbenchState, view: TerminalView) {
+    val c = LocalWorkbenchColors.current
+    val session = state.terminalSession
+    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+        SHELL_KEYS.forEach { key ->
+            val interaction = remember { MutableInteractionSource() }
+            Box(
+                Modifier.height(KEY_SIZE).widthIn(min = KEY_SIZE)
+                    .padding(horizontal = 1.dp, vertical = 4.dp)
+                    .tactilePressSurface(interaction, c.listHoverBackground, cornerRadius = 8.dp)
+                    .semantics(mergeDescendants = true) { contentDescription = "Terminal ${key.description}" }
+                    .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
+                        if (view.isAttachedToWindow && view.hasFocus() && session != null &&
+                            state.terminalSession === session && state.terminalExitCode == null && state.terminalError == null
+                        ) key.send(view)
+                    }
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(key.label, color = c.sideBarForeground, fontSize = 14.sp, fontFamily = JetBrainsMonoFontFamily)
+            }
+        }
+    }
+}
+
 /** A key of the symbols row: what it shows, what it inserts/does, and long-press alternates. */
 private data class ExtraKey(
     val label: String,
@@ -586,6 +631,11 @@ fun SymbolsRow(state: WorkbenchState, leading: (@Composable () -> Unit)? = null)
             if (leading != null) {
                 leading()
                 Box(Modifier.width(1.dp).height(24.dp).background(c.panelBorder))
+            }
+            val terminal = LocalFocusedTerminal.current?.value
+            if (terminal != null) {
+                TerminalExtraKeys(state, terminal)
+                return@Row
             }
             EditingActions(state)
             Row(
