@@ -64,10 +64,16 @@ for setting in ('window_animation_scale','transition_animation_scale','animator_
 
 ordered = [('baseline','1.6.1'),('updated','1.6.2')]
 fresh = os.environ.get('FRESH_GUEST') == 'true'
+balanced = os.environ.get("PAIRS") == "true"
 if fresh:
     assert shell("getprop", "ro.kernel.qemu") == "1" and not shell("pm","list","packages",package)
-    ordered.reverse()
-for stage, version in ordered:
+    if balanced:
+        # Warm both guests once. Each measured pair uses the reverse order
+        # of its neighbour, and both halves contain two runs of each version.
+        ordered = [ordered[k] for k in (0,1, 0,1, 1,0, 1,0, 0,1)]
+    else:
+        ordered.reverse()
+for trial,(stage, version) in enumerate(ordered):
     apk = f'artifacts/{stage}/gitlab-mobile/gitlab-mobile-{version}.apk'
     print(version, adb('install','-r',apk), flush=True)
     assert f'versionName={version}' in shell('dumpsys','package',package)
@@ -82,9 +88,14 @@ for stage, version in ordered:
 
     if os.environ.get("LATENCY_TEST") == "true":
         exec(Path(__file__).with_name("measure-tab-input.py").read_text())
-        measure(version, tabs, pid)
+        if not balanced:
+            measure(version, tabs, pid)
+        elif trial >= 2:
+            measure(f"pass{trial-1}-" + version, tabs, pid)
+        else:
+            print("Unmeasured warmup", version, flush=True)
         shell('am','force-stop',package)
-        if fresh and stage == 'updated':
+        if fresh and trial + 1 < len(ordered):
             # Only the guest APK installed above on this new CI emulator.
             # Compare clean starts in the reverse order without downgrading in place.
             assert 'Success' in adb('uninstall',package)
