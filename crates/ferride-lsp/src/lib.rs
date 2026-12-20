@@ -27,18 +27,25 @@ pub fn file_uri(path: &str) -> Result<Uri, String> {
     server_file_uri(path, "")
 }
 
-/// fwcd/kotlin-language-server 1.3.13 URL-decodes before passing the URI
-/// to java.nio. The authority-free form (file:/...) keeps Unicode paths
-/// usable there. Use the normal, equivalent file:/// form everywhere else.
+/// fwcd/kotlin-language-server URL-decodes *before* parsing with java.net.URI.
+/// Preserve percent escapes through that first pass so the server gets the
+/// same key as Path.toUri() when indexing its own workspace. Otherwise a
+/// Unicode path can resolve to two copies of the same file in the compiler.
 pub fn server_file_uri(path: &str, executable: &str) -> Result<Uri, String> {
     if !path.starts_with('/') {
         return Err(format!("not an absolute path: {path}"));
     }
     let kotlin = executable.rsplit('/').next() == Some("kotlin-language-server");
-    let mut s = String::from(if kotlin { "file:" } else { "file://" });
+    let mut s = String::from("file://");
     for b in path.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => s.push(b as char),
+            // java.nio's path encoder leaves these characters unescaped.
+            b'+' if kotlin => s.push_str("%2B"),
+            b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' | b',' | b';' | b'=' | b':' | b'@' if kotlin => {
+                s.push(b as char);
+            }
+            _ if kotlin => s.push_str(&format!("%25{b:02X}")),
             _ => s.push_str(&format!("%{b:02X}")),
         }
     }
@@ -57,9 +64,8 @@ mod tests {
             "file:///my%20dir/%C3%BC.rs"
         );
         assert!(file_uri("rel/path").is_err());
-        let kotlin = server_file_uri("/моя папка/App.kt", "/bin/kotlin-language-server").unwrap();
-        assert!(kotlin.as_str().starts_with("file:/%D0%BC"));
-        let standard = file_uri("/моя папка/App.kt").unwrap();
-        assert_eq!(kotlin.path().as_str(), standard.path().as_str());
+        let kotlin = server_file_uri("/моя папка/$+%#App.kt", "/bin/kotlin-language-server").unwrap();
+        assert!(kotlin.as_str().starts_with("file:///%25D0%25BC"));
+        assert!(kotlin.as_str().ends_with("/$%2B%2525%2523App.kt"));
     }
 }

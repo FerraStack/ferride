@@ -23,14 +23,6 @@ fn stdio_compatibility() {
     for case in cases.iter().filter(|c| c.0 == group) {
         total += 1;
         let root = std::env::temp_dir();
-        if case.1 == "kotlin" {
-            for prefix in ["plain", "with space", "Київ"] {
-                let test = root.join(format!("{prefix}-{}-{total}", std::process::id()));
-                fs::create_dir(&test).unwrap();
-                println!("Kotlin fixture {prefix}: {:?}", probe(&test, case));
-                let _ = fs::remove_dir_all(test);
-            }
-        }
         let path = root.join(format!("Ferride λ Київ-{}-{total}", std::process::id()));
         fs::create_dir(&path).unwrap();
         let title = format!("{} / {}", case.1, case.2);
@@ -132,7 +124,9 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
         useful |= hover.is_some_and(|value| !value.trim().is_empty());
     }
     for references in [false, true] {
-        let query = || match client.locations_with(uri.clone(), pos, references, None) {
+        // fwcd finds references to the declaration under the cursor.
+        let at = if references && language == "kotlin" { Position::new(0, 5) } else { pos };
+        let query = || match client.locations_with(uri.clone(), at, references, None) {
             // rust-analyzer can invalidate a read when its workspace index first arrives.
             Err(LspError::Response { code: -32801, .. }) if language == "rust" => Ok(Some(Vec::new())),
             other => other,

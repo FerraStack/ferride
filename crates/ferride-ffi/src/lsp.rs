@@ -562,8 +562,9 @@ mod tests {
 
     #[test]
     fn decode_paths() {
-        let short = server_file_uri("/a b/ü.kt", "kotlin-language-server").unwrap();
-        assert_eq!(path_of(&short), "/a b/ü.kt");
+        let kotlin = server_file_uri("/a b/ü.kt", "kotlin-language-server").unwrap();
+        let echoed = percent_decode(kotlin.as_str()).parse().unwrap();
+        assert_eq!(path_of(&echoed), "/a b/ü.kt");
         let u = ferride_lsp::file_uri("/a b/ü.rs").unwrap();
         assert_eq!(path_of(&u), "/a b/ü.rs");
         assert_eq!(percent_decode("%zz%"), "%zz%");
