@@ -1,6 +1,7 @@
 package dev.ferride.editor
 
 import dev.ferride.core.BracketMark
+import dev.ferride.core.RangeReplacement
 import dev.ferride.core.StyleKind
 import dev.ferride.core.StyleSpan
 import dev.ferride.core.ViewLine
@@ -308,6 +309,23 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         advanceVersion()
         selection = Sel.caret(a + text.length)
         return a + text.length
+    }
+
+    override fun replaceBatch(edits: List<RangeReplacement>): Boolean {
+        val doc = live()
+        fun boundary(pos: Int) = pos in 0..doc.length && (pos == 0 || pos == doc.length ||
+            (!doc[pos].isLowSurrogate() && !(doc[pos - 1] == '\r' && doc[pos] == '\n')))
+        if (edits.isEmpty()) return true
+        val out = StringBuilder(doc.length)
+        var at = 0
+        for (edit in edits.sortedBy { it.start }) {
+            if (edit.start < at || edit.end < edit.start || !boundary(edit.start) || !boundary(edit.end)) return false
+            out.append(doc, at, edit.start).append(edit.text)
+            at = edit.end
+        }
+        out.append(doc, at, doc.length)
+        replace(0, doc.length, out.toString(), false)
+        return true
     }
 
     /** Calls to [replaceJoined] and [replaceEachJoined] so far (what a test counts per edit). */

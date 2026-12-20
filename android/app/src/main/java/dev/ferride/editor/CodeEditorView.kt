@@ -31,6 +31,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.Magnifier
 import android.widget.OverScroller
+import dev.ferride.core.RangeReplacement
 import dev.ferride.core.StyleKind
 import dev.ferride.core.ViewLine
 import java.text.BreakIterator
@@ -2204,6 +2205,16 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         m.sealUndoGroup()
         m.selection = Sel(start.coerceIn(0, m.length), end.coerceIn(0, m.length))
         afterSelectionChange(fromIme = false)
+    }
+
+    internal fun replaceBatch(expected: EditorModel, edits: List<RangeReplacement>): Boolean {
+        if (liveModel !== expected) return false
+        claimSelection()
+        if (!expected.replaceBatch(edits)) return false
+        // No intermediate callbacks. A placeholder must never mirror a partial batch.
+        endSnippet()
+        afterExternalEdit()
+        return true
     }
 
     override fun replaceRange(start: Int, end: Int, text: String) {

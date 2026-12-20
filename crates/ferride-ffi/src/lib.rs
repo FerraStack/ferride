@@ -18,8 +18,8 @@ mod theme;
 mod workspace;
 
 pub use document::{
-    Document, DocumentListener, DocumentSymbol, EditOutcome, LspTextChange, SelectionRange, StyleKind,
-    StyleSpan, ViewLine,
+    Document, DocumentListener, DocumentSymbol, EditOutcome, LspTextChange, RangeReplacement, SelectionRange,
+    StyleKind, StyleSpan, ViewLine,
 };
 pub use host::{
     BridgeSpawnSpec, EnvEntry, HostBridge, HostBridgeError, SpawnedFds, TerminalSession, register_host_bridge,

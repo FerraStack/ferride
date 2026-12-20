@@ -16,6 +16,7 @@ import dev.ferride.core.LspQuickFix
 import dev.ferride.core.LspSession
 import dev.ferride.core.LspTextEdit
 import dev.ferride.core.WorkspaceKind
+import dev.ferride.editor.CodeEditorView
 import dev.ferride.editor.EditorModel
 import dev.ferride.editor.Sel
 import dev.ferride.editor.Snippet
@@ -1107,25 +1108,21 @@ class LspManager(
     }
 
     private fun applyFormattingEdits(tab: EditorTab, model: EditorModel, edits: List<LspTextEdit>) {
-        // Convert (line, col) to UTF-16 offsets against the pre-edit document and apply back-to-front.
-        val resolved = edits.map { e ->
-            val start = model.offsetAt(e.startLine.coerceAtLeast(0), e.startColumn.coerceAtLeast(0))
-            val end = model.offsetAt(e.endLine.coerceAtLeast(0), e.endColumn.coerceAtLeast(0))
-            Triple(minOf(start, end), maxOf(start, end), e.newText)
-        }.sortedWith(compareByDescending<Triple<Int, Int, String>> { it.first }.thenByDescending { it.second })
-
+        if (state.activeTab !== tab || tab.model !== model) return
+        val plan = model.formattingPlan(edits)
+        if (plan != null && plan.isEmpty()) return
         val editor = state.editor
-        if (editor != null && state.activeTab === tab) {
-            // The offsets above are positions in the text before the batch: an active snippet would rewrite
-            // its mirrors between two edits and move every later one off its target.
-            editor.endSnippet()
-            resolved.forEach { (start, end, text) -> editor.replaceRange(start, end, text) }
-        } else {
-            model.sealUndoGroup()
-            resolved.forEach { (start, end, text) -> model.replace(start, end, text, false) }
-            model.sealUndoGroup()
-            state.onEditorChanged(tab, true)
+        val applied = when {
+            plan == null -> false
+            editor is CodeEditorView -> editor.replaceBatch(model, plan)
+            else -> model.replaceBatch(plan).also { changed ->
+                if (changed) {
+                    editor?.endSnippet()
+                    state.onEditorChanged(tab, true)
+                }
+            }
         }
+        if (!applied) state.message = "The language server returned invalid formatting edits"
     }
 
     fun closeAll() {

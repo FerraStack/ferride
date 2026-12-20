@@ -1257,7 +1257,12 @@ class LspManagerTest {
         state.lsp.formatDocument()
         io.runPending()
         assertEquals("each edit lands on the text it was computed for", "fn main() {}\naa | Y | long", model.text())
-        assertFalse("the snippet's walk ended before the batch", view.snippetActive)
+        assertFalse("the snippet's walk ended with the batch", view.snippetActive)
+        view.undo()
+        assertEquals("fn main() {}\naa | X | aa", model.text())
+        assertEquals(Sel(22, 24), model.selection)
+        view.redo()
+        assertEquals("fn main() {}\naa | Y | long", model.text())
         state.closeLspNow()
     }
 
@@ -1277,6 +1282,70 @@ class LspManagerTest {
         state.lsp.formatDocument()
         io.runPending()
         assertEquals("fn main() {}\naa | Y | long", model.text())
+        view.undo()
+        assertEquals("fn main() {}\naa | X | aa", model.text())
+        view.redo()
+        assertEquals("fn main() {}\naa | Y | long", model.text())
+        state.closeLspNow()
+    }
+
+    @Test
+    fun malformedFormattingLeavesTheDocumentSnippetAndUndoHistoryIntact() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ -> FakeLspSession() }
+        val state = rustStateWithServer(launcher, io)
+        val view = viewFor(state)
+        val model = state.activeModel!!
+        model.selection = Sel.caret(model.length)
+        state.insertSnippet(mirrored)
+        val version = model.version
+        val first = LspTextEdit(1, 0, 1, 2, "aa")
+        val replace = LspTextEdit(1, 5, 1, 6, "Y")
+        for (invalid in listOf(
+            LspTextEdit(1, 1, 1, 3, "overlap with no-op"),
+            LspTextEdit(1, 5, 1, 5, "insert after replacement"),
+            LspTextEdit(1, 6, 1, 5, "reversed"),
+            LspTextEdit(0, -1, 0, 0, "negative"),
+            LspTextEdit(1, 7, 40, 0, "outside"),
+        )) {
+            launcher.spawns.single().session.nextFormatting = listOf(first, replace, invalid)
+            state.lsp.formatDocument()
+            io.runPending()
+            assertEquals("The language server returned invalid formatting edits", state.message)
+            assertEquals(version, model.version)
+            assertEquals("fn main() {}\naa | X | aa", model.text())
+            assertTrue(view.snippetActive)
+        }
+        view.undo()
+        assertEquals("fn main() {}\n", model.text())
+        state.closeLspNow()
+    }
+
+    @Test
+    fun formattingHonoursUtf16AndInsertionOrderAndClampsColumnsToLineEnd() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ -> FakeLspSession() }
+        val state = rustStateWithServer(launcher, io)
+        val view = viewFor(state)
+        val model = state.activeModel!!
+        model.selection = Sel.caret(model.length)
+        view.insertText("😀abcd")
+        val session = launcher.spawns.single().session
+        session.nextFormatting = listOf(LspTextEdit(1, 1, 1, 2, "split surrogate"))
+        state.lsp.formatDocument()
+        io.runPending()
+        assertEquals("fn main() {}\n😀abcd", model.text())
+        session.nextFormatting = listOf(
+            LspTextEdit(1, 4, 1, Int.MAX_VALUE, "!"),
+            LspTextEdit(1, 2, 1, 2, "a"),
+            LspTextEdit(1, 2, 1, 2, "b"),
+            LspTextEdit(1, 2, 1, 4, "X"),
+        )
+        state.lsp.formatDocument()
+        io.runPending()
+        assertEquals("fn main() {}\n😀abX!", model.text())
+        view.undo()
+        assertEquals("fn main() {}\n😀abcd", model.text())
         state.closeLspNow()
     }
 

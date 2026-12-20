@@ -3,6 +3,32 @@ use std::sync::{Arc, Mutex};
 use super::*;
 
 #[test]
+fn formatting_replaces_original_ranges_as_one_undoable_transaction() {
+    let doc = Document::new("ab😀\r\ncd".into(), None);
+    let version = doc.version();
+    let edit = |start, end, text: &str| RangeReplacement {
+        start,
+        end,
+        text: text.into(),
+    };
+    for (a, z) in [(-1, 0), (0, 2), (4, 2), (3, 4), (4, 5), (5, 5), (8, 9)] {
+        assert!(!doc.replace_batch(vec![edit(0, 1, "A"), edit(a, z, "oops")]));
+        assert_eq!(doc.version(), version);
+        assert_eq!(doc.text(), "ab😀\r\ncd");
+        assert!(!doc.undo().changed);
+    }
+    doc.set_selection(6, 7);
+    assert!(doc.replace_batch(vec![edit(6, 8, "X\nY"), edit(0, 1, "AA")]));
+    assert_eq!(doc.text(), "AAb😀\r\nX\r\nY");
+    assert!(doc.undo().changed);
+    assert_eq!(doc.text(), "ab😀\r\ncd");
+    assert_eq!(doc.selection(), SelectionRange { anchor: 6, head: 7 });
+    assert!(!doc.undo().changed);
+    assert!(doc.redo().changed);
+    assert_eq!(doc.text(), "AAb😀\r\nX\r\nY");
+}
+
+#[test]
 fn ime_style_editing_with_utf16_offsets() {
     // "a😀" : the emoji is 2 UTF-16 units, so the end is offset 3.
     let doc = Document::new("a😀".into(), Some("notes.txt".into()));
