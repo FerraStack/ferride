@@ -198,6 +198,7 @@ private val MENUS: List<Pair<String, List<MenuEntry>>> = listOf(
         MenuEntry("Search", CommandIds.VIEW_SEARCH),
         MenuEntry("Problems", CommandIds.VIEW_PROBLEMS),
         MenuEntry("Terminal", CommandIds.TOGGLE_TERMINAL),
+        MenuEntry("Terminal Tools…", CommandIds.TERMINAL_TOOLS),
         MenuEntry("Word Wrap", CommandIds.TOGGLE_WORD_WRAP),
         MenuEntry("Toggle Primary Side Bar", CommandIds.TOGGLE_SIDEBAR),
         MenuEntry("Toggle Panel", CommandIds.TOGGLE_PANEL),

@@ -127,6 +127,24 @@ The equivalent setting for a custom command is
 }
 ```
 
+### Terminal commands and build errors
+
+In a project opened through Ferrux, choose **View → Terminal Tools** or search
+for **Terminal Tools** in the command palette. Save up to 16 single-line commands
+for that folder. The list is stored in Ferride's private, non-backed-up files.
+Keep passwords and access tokens out of it. Tap a saved line to review it, then
+choose **Paste into terminal**. Check the active program and working directory
+before pasting. In a shell, press Enter yourself to run the command. Changing
+folders leaves the old session alive and disables pasting into that session.
+
+The sheet also lists common file locations from visible terminal output, such as
+error lines from a compiler and Python tracebacks. Tap a location to open the
+source. Relative paths are interpreted from the project root. For older output
+or paths broken across terminal lines, type **src/main.rs:12:4** in **Go to File**
+(Ctrl+P), choose the matching file, then use **Go Back** to return. A missing
+column defaults to 1. Some compilers count byte offsets, which can differ from
+the editor's UTF-16 columns.
+
 ### Which tools are needed?
 
 | Files | Server command in Ferrux |

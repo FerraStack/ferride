@@ -413,6 +413,9 @@ fun FerrideWorkbench(
                     BackHandler { state.paletteOpen = false }
                 }
 
+                if (state.terminalToolsOpen) {
+                    TerminalToolsSheet(state) { state.terminalToolsOpen = false }
+                }
                 state.contextMenu?.let { menu ->
                     ContextMenuOverlay(menu, onDismiss = { state.contextMenu = null })
                 }

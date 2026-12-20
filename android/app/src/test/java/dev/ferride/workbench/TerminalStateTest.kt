@@ -35,6 +35,8 @@ class TerminalStateTest {
     ) : TerminalSessionHandle {
         val resizes = java.util.concurrent.CopyOnWriteArrayList<Pair<Int, Int>>()
         val resizedLatch = CountDownLatch(1)
+        val pasted = mutableListOf<String>()
+        override fun paste(text: String) = pasted.add(text)
         @Volatile var killed = false
         @Volatile var closed = false
 
@@ -160,6 +162,43 @@ class TerminalStateTest {
             state.closeTerminalNow()
             assertNull(state.terminalSession)
         } finally {
+            io.close()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun toolsOnlyPasteTheReviewedLineIntoTheRequestedProjectSession() {
+        val pool = Executors.newCachedThreadPool()
+        val io = pool.asCoroutineDispatcher()
+        val gate = CountDownLatch(1)
+        try {
+            val launcher = FakeLauncher { FakeSession(it, exitGate = gate) }
+            fun backend(path: String) = FakeWorkspaceBackend(
+                root = path, kind = WorkspaceKind.FERRUX,
+                ferruxProvider = { FerruxStatus.Ready("Ferrux") },
+            )
+            val state = WorkbenchState(
+                backend("/home/project"), CoroutineScope(Dispatchers.Unconfined), io, terminalLauncher = launcher,
+            )
+            state.start(openFirst = null)
+            waitUntil { state.ferrux is FerruxStatus.Ready }
+            assertTrue(state.commands.execute(CommandIds.TERMINAL_TOOLS))
+            waitUntil { state.terminalSession != null }
+            val session = launcher.sessions.single()
+            assertTrue(session.pasted.isEmpty())
+            assertFalse(state.pasteProjectCommand(session, "echo one\necho two"))
+            assertTrue(state.pasteProjectCommand(session, "python main.py"))
+            state.terminalToolsOpen = false
+            assertFalse(state.pasteProjectCommand(session, "ls"))
+            state.openWorkspace(backend("/home/another"))
+            assertTrue(state.commands.execute(CommandIds.TERMINAL_TOOLS))
+            assertFalse(state.pasteProjectCommand(session, "python main.py"))
+            assertEquals(listOf("python main.py"), session.pasted)
+            assertEquals(1, launcher.calls.size)
+            state.closeTerminalNow()
+        } finally {
+            gate.countDown()
             io.close()
             pool.shutdownNow()
         }

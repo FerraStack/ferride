@@ -66,6 +66,7 @@ import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.theme.WorkbenchColors
 import dev.ferride.workbench.PaletteItem
 import dev.ferride.workbench.PaletteMode
+import dev.ferride.workbench.ProjectPosition
 import dev.ferride.workbench.WorkbenchState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -90,15 +91,19 @@ fun CommandPalette(state: WorkbenchState, maxWidth: Dp, autoFocus: Boolean = tru
             emptyList()
         }
     }
-    val fileHits by produceState(emptyList<FileHit>(), state.paletteQuery, mode) {
-        value = if (mode == PaletteMode.Files) {
-            withContext(Dispatchers.Default) {
-                runCatching { state.backend.findFiles(state.paletteQuery.trim(), 30) }.getOrDefault(emptyList())
-            }
-        } else {
-            emptyList()
+    val fileHits = if (mode == PaletteMode.Files) {
+        val backend = state.backend
+        val query = state.paletteQuery.trim()
+        val path = ProjectPosition.parse(query, backend.root)?.relative ?: query
+        // A new query must not momentarily offer a file from the previous one.
+        androidx.compose.runtime.key(backend, path) {
+            produceState(emptyList<FileHit>()) {
+                value = withContext(Dispatchers.Default) {
+                    runCatching { backend.findFiles(path, 30) }.getOrDefault(emptyList())
+                }
+            }.value
         }
-    }
+    } else emptyList()
     val items = state.paletteItems(fileHits, symbolHits)
     val focus = remember { FocusRequester() }
 

@@ -19,6 +19,7 @@ import dev.ferride.core.SearchReport
 import dev.ferride.core.SymbolHit
 import dev.ferride.core.TerminalSession
 import dev.ferride.core.WorkspaceKind
+import dev.ferrux.terminal.TerminalNative
 import dev.ferride.core.markdownBlocks
 import dev.ferride.editor.CodeEditorView
 import dev.ferride.editor.Cursors
@@ -138,7 +139,7 @@ data class ExplorerEdit(val kind: Kind, val parent: String, val target: FileNode
 }
 
 enum class PaletteMode(val prefix: String, val placeholder: String) {
-    Files("", "Search files by name (append : to go to line or @ to go to symbol)"),
+    Files("", "Search files by name or path:line:column"),
     Commands(">", "Search commands"),
     GotoLine(":", "Line or line:column"),
     Symbols("@", "Go to symbol in editor"),
@@ -199,6 +200,8 @@ interface TerminalSessionHandle : Closeable {
     val sessionId: Long
     fun resize(rows: Int, cols: Int)
     fun signal(signo: Int)
+    fun screenText(): String? = null
+    fun paste(text: String): Boolean = false
     fun kill()
     /** Blocks until the remote process exits; returns exit code (`0..255`) or `-signal`. */
     fun waitForExit(): Int
@@ -217,6 +220,11 @@ object RustTerminalLauncher : TerminalLauncher {
             override val sessionId: Long get() = session.sessionId()
             override fun resize(rows: Int, cols: Int) = session.resize(rows, cols)
             override fun signal(signo: Int) = session.signal(signo)
+            override fun screenText(): String? = TerminalNative.screenText(sessionId)
+            override fun paste(text: String): Boolean {
+                TerminalNative.paste(sessionId, text)
+                return true
+            }
             override fun kill() = session.kill()
             override fun waitForExit(): Int = session.wait()
             override fun close() {
@@ -457,6 +465,9 @@ class WorkbenchState(
     var branch by mutableStateOf<String?>(null)
         private set
 
+    internal var terminalToolsOpen by mutableStateOf(false)
+    internal var terminalRoot by mutableStateOf<String?>(null)
+        private set
     var terminalSession by mutableStateOf<TerminalSessionHandle?>(null)
         private set
     var terminalStarting by mutableStateOf(false)
@@ -611,6 +622,7 @@ class WorkbenchState(
         }
         lsp.closeAll()
         navigation.clear()
+        terminalToolsOpen = false
         quickPick = null
         paletteOpen = false
         allTabs.forEach { retire(it.model) }
@@ -718,6 +730,7 @@ class WorkbenchState(
         if (terminalStarting || ferrux !is FerruxStatus.Ready) return
         val previous = terminalSession
         terminalSession = null
+        terminalRoot = null
         terminalExitCode = null
         terminalError = null
         terminalTitle = null
@@ -739,6 +752,7 @@ class WorkbenchState(
             }
             terminalStarting = false
             spawned.onSuccess { session ->
+                terminalRoot = cwd
                 terminalSession = session
                 log("Started terminal shell (/system/bin/sh)")
                 launchTerminalWait(generation, session)
@@ -747,6 +761,14 @@ class WorkbenchState(
                 log("Terminal failed: $terminalError")
             }
         }
+    }
+
+    /** Only paste a reviewed single line into the same terminal, without adding Enter. */
+    internal fun pasteProjectCommand(session: TerminalSessionHandle, line: String): Boolean {
+        if (!terminalToolsOpen || session !== terminalSession || terminalExitCode != null || terminalError != null ||
+            backend.kind != WorkspaceKind.FERRUX || terminalRoot != backend.root ||
+            ferrux !is FerruxStatus.Ready || !ProjectCommands.valid(line)) return false
+        return runCatching { session.paste(line) }.getOrDefault(false)
     }
 
     fun restartTerminal() {
@@ -780,6 +802,7 @@ class WorkbenchState(
         terminalGeneration++
         val old = terminalSession
         terminalSession = null
+        terminalRoot = null
         terminalStarting = false
         terminalExitCode = null
         terminalError = null
@@ -794,6 +817,7 @@ class WorkbenchState(
         terminalGeneration++
         val old = terminalSession
         terminalSession = null
+        terminalRoot = null
         terminalStarting = false
         terminalExitCode = null
         terminalError = null
@@ -1900,15 +1924,22 @@ class WorkbenchState(
                     }
                 }
             }
-            PaletteMode.Files -> fileHits.map { hit ->
-                val name = hit.relPath.substringAfterLast('/')
-                PaletteItem(
-                    label = name,
-                    detail = hit.relPath.substringBeforeLast('/', ""),
-                    matches = fuzzyPositions(q, name),
-                ) {
-                    paletteOpen = false
-                    openFile(hit.path, preview = true)
+            PaletteMode.Files -> {
+                val source = backend
+                val point = ProjectPosition.parse(q, source.root)
+                fileHits.map { hit ->
+                    val name = hit.relPath.substringAfterLast('/')
+                    PaletteItem(
+                        label = name,
+                        description = point?.let { "${it.line}:${it.column}" },
+                        detail = hit.relPath.substringBeforeLast('/', ""),
+                        matches = fuzzyPositions(point?.relative?.substringAfterLast('/') ?: q, name),
+                    ) {
+                        paletteOpen = false
+                        if (source === backend) {
+                            if (point != null) navigation.openHit(hit, point) else openFile(hit.path, preview = true)
+                        }
+                    }
                 }
             }
         }
@@ -2162,6 +2193,14 @@ class WorkbenchState(
         }
         cmd(CommandIds.TOGGLE_TERMINAL, "Toggle Terminal", "View", KeyChord.ctrl(KeyEvent.KEYCODE_GRAVE)) {
             showPanel(PanelTab.Terminal)
+        }
+        cmd(CommandIds.TERMINAL_TOOLS, "Terminal Tools", "View", enabled = {
+            backend.kind == WorkspaceKind.FERRUX && ferrux is FerruxStatus.Ready && terminalLauncher != null
+        }) {
+            panelVisible = true
+            panelTab = PanelTab.Terminal
+            startTerminalIfNeeded()
+            terminalToolsOpen = true
         }
         cmd(CommandIds.OPEN_SETTINGS, "Open Settings", "Preferences", KeyChord.ctrl(KeyEvent.KEYCODE_COMMA)) {
             openSettings()

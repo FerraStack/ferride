@@ -2,7 +2,9 @@
 package dev.ferride.workbench
 
 import androidx.compose.runtime.mutableStateListOf
+import dev.ferride.core.FileHit
 import dev.ferride.core.LspLocation
+import dev.ferride.core.WorkspaceKind
 import dev.ferride.editor.CodeEditorView
 import dev.ferride.editor.Cursors
 import dev.ferride.editor.EditorModel
@@ -38,7 +40,12 @@ internal class SourceNavigation(private val state: WorkbenchState) {
     private val previous = mutableStateListOf<EditPosition>()
     val canGoBack get() = previous.any { resolve(it) != null }
 
-    fun clear() = previous.clear()
+    private var request = 0L
+
+    fun clear() {
+        request++
+        previous.clear()
+    }
 
     fun retire(model: EditorModel) {
         previous.removeAll { it.tab.model === model }
@@ -62,6 +69,7 @@ internal class SourceNavigation(private val state: WorkbenchState) {
     }
 
     fun back() {
+        request++
         state.lsp.cancelNavigation()
         while (previous.isNotEmpty()) {
             val entry = previous.removeAt(previous.lastIndex)
@@ -79,6 +87,7 @@ internal class SourceNavigation(private val state: WorkbenchState) {
     }
 
     fun jumpToLine(line: Int, column: Int) {
+        request++
         val tab = state.activeTab ?: return
         val model = tab.model?.takeUnless { it.isClosed } ?: return
         val editor = state.editor ?: return
@@ -91,11 +100,37 @@ internal class SourceNavigation(private val state: WorkbenchState) {
     }
 
     fun visit(location: LspLocation, valid: () -> Boolean) {
-        if (!valid() || !location.inside(state.backend.root)) return
-        val from = state.activeTab ?: return
-        val source = from.model?.takeUnless { it.isClosed } ?: return
-        val view = (state.editor as? CodeEditorView)?.takeIf { it.model === source }
-        val origin = EditPosition(from, source.version, view?.shownCursors() ?: source.cursors(), view?.captureAnchor())
+        if (!valid() || !location.inside(state.backend.root) || state.activeModel?.isClosed != false) return
+        jump(location, "The destination changed. Ask the language server again.", valid)
+    }
+
+    /** Use the backend's search result, never a path constructed from the user's query. */
+    fun openHit(hit: FileHit, point: ProjectPosition) {
+        val location = point.at(hit.path)
+        if (state.backend.kind != WorkspaceKind.SAF && !location.inside(state.backend.root)) return
+        state.lsp.cancelNavigation()
+        jump(location, "This position is outside the file.") { true }
+    }
+
+    fun openTerminalLocation(session: TerminalSessionHandle, point: ProjectPosition) {
+        val root = state.backend.root
+        if (state.backend.kind != WorkspaceKind.FERRUX || state.terminalSession !== session ||
+            state.terminalRoot != root) return
+        val location = point.at(root.trimEnd('/') + "/" + point.relative)
+        if (!location.inside(root)) return
+        state.lsp.cancelNavigation()
+        jump(location, "The file no longer has this position.") { state.terminalSession === session }
+    }
+
+    private fun jump(location: LspLocation, stale: String, valid: () -> Boolean) {
+        val serial = ++request
+        val from = state.activeTab
+        val source = from?.model
+        if (source?.isClosed == true) return
+        val origin = if (from != null && source != null) {
+            val view = (state.editor as? CodeEditorView)?.takeIf { it.model === source }
+            EditPosition(from, source.version, view?.shownCursors() ?: source.cursors(), view?.captureAnchor())
+        } else null
         fun existing() = (state.tabs + state.allTabs).firstOrNull {
             it.kind == TabKind.File && it.path == location.path && it.model?.isClosed == false
         }
@@ -104,21 +139,24 @@ internal class SourceNavigation(private val state: WorkbenchState) {
             val model = tab.model ?: return false
             val selection = location.selection(model)
             if (selection == null) {
-                state.message = "The destination changed. Ask the language server again."
+                state.message = stale
                 return false
             }
-            if (source === model && origin.cursors.main == selection) {
+            if (source === model && origin?.cursors?.main == selection) {
                 state.message = "Already at this location"
                 return false
             }
-            from.preview = false
-            remember(origin)
+            if (origin != null) {
+                origin.tab.preview = false
+                remember(origin)
+            }
             show(tab, EditPosition(tab, model.version, Cursors(listOf(selection), 0), null))
             return true
         }
         existing()?.let { place(it); return }
         state.loadTab(location.path) { loaded ->
-            if (!valid() || state.activeTab !== from || source.isClosed || source.version != origin.version) {
+            if (serial != request || !valid() || state.activeTab !== from ||
+                (source != null && (source.isClosed || source.version != origin?.version))) {
                 return@loadTab false
             }
             // Another request may have opened the file while this read was in flight.

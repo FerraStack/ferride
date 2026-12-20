@@ -206,6 +206,7 @@ object CommandIds {
     const val VIEW_LANGUAGES = "ferride.view.languages"
     const val VIEW_PROBLEMS = "workbench.actions.view.problems"
     const val VIEW_OUTPUT = "workbench.action.output.toggleOutput"
+    const val TERMINAL_TOOLS = "ferride.terminal.tools"
     const val TOGGLE_TERMINAL = "workbench.action.terminal.toggleTerminal"
     const val OPEN_SETTINGS = "workbench.action.openSettings"
     const val OPEN_SETTINGS_JSON = "workbench.action.openSettingsJson"
