@@ -310,7 +310,8 @@ def verify_shared_pal():
     pal = out / "pal_x_v2.0_2026-12-11_15-42-00.json"
     ref = "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"
     pal.write_text(json.dumps({
-        "version": "2.0", "id": "review", "name": "X", "defaultModel": {"id": ref},
+        "version": "2.0", "id": "review", "name": "X", "defaultModel": {"id": ref, "origin": "hf"},
+        "promptGenerationModel": {"id": "private/server", "origin": "remote"},
         "systemPrompt": "This must never appear in the model picker or the chat.",
     }))
     path = "/sdcard/Download/" + pal.name
@@ -325,7 +326,11 @@ def verify_shared_pal():
     tap("^Lomio")
     wait("^Choose a model to view its files")
     wait("^" + re.escape(ref) + "$")
-    assert match(dump(), "This must never appear") is None
+    review = dump()
+    assert match(review, "This must never appear|private/server") is None
+    buttons = [node for node in review.iter("node") if node.get("clickable") == "true"
+               and any(child.get("text") == "Find model" for child in node.iter("node"))]
+    assert len(buttons) == 1 and buttons[0].get("enabled") == "true", "No primary action for a unique GGUF"
     frame("pal-share-review")
     tap("^Cancel$")
     wait("^On this device$")
