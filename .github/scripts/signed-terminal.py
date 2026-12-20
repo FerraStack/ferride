@@ -1,4 +1,5 @@
 """Set up the existing official Ferrux exclusively through its normal terminal UI."""
+import os
 import shlex
 from pathlib import Path
 import re
@@ -78,6 +79,10 @@ def setup():
     pkg = "dev.ferrux"
     shell("pm", "grant", pkg, "android.permission.POST_NOTIFICATIONS")
     shell("am", "start", "-W", "-n", "dev.ferrux/dev.ferrux.app.MainActivity")
+    fresh = os.environ.get("TERMINAL_ONLY") == "true"
+    if fresh:
+        wait("^Ferrux package sources")
+        frame("terminal-before-install")
     tap("^Download and install$")
     retries = 2
     limit = time.monotonic() + 540
@@ -92,6 +97,8 @@ def setup():
     else:
         raise RuntimeError("The terminal did not open")
     time.sleep(4)
+    if fresh:
+        return sessions()
     frame("previous-terminal")
     type_line("pwd")
     wait(r"^/data/(data|user/0)/dev\.ferrux/files/home\s*$")
@@ -115,6 +122,59 @@ def setup():
     frame("previous-live-python")
     print("Ferrux: real device setup, an existing two-file project and 42 from Python", flush=True)
     shell("am", "force-stop", pkg)
+
+
+def sessions():
+    wait("^Terminal 1,")
+    type_line("x=first")
+    type_line("echo $x")
+    wait("^first\\s*$")
+    tap("^New session$")
+    wait("^Terminal 2,")
+    time.sleep(2)
+    type_line("x=second")
+    type_line("echo $x")
+    wait("^second\\s*$")
+    frame("terminal-second")
+    for pos, value in [(1, "first"), (2, "second")]:
+        tap(f"^Terminal {pos},")
+        active = wait(f"^Terminal {pos},")
+        assert active.get("selected") == "true", active.attrib
+        type_line("echo back-$x")
+        wait(f"^back-{value}\\s*$")
+        frame(f"terminal-active-{pos}")
+        print(f"Tab {pos} sends commands to {value}", flush=True)
+    tap("^Control$")
+    assert wait("^Control$").get("checked") == "true"
+    frame("terminal-ctrl-next")
+    shell("input", "keyevent", "KEYCODE_L")
+    time.sleep(1)
+    assert wait("^Control$").get("checked") == "false"
+    type_line("echo cleared-$x")
+    wait(r"^cleared-second\s*$")
+    frame("terminal-ctrl-done")
+    tap("^Manage sessions$")
+    tap("^Settings$")
+    for _ in range(9):
+        if match(dump(), "^Credits and licenses$") is not None:
+            break
+        shell("input", "swipe", width//2, int(height*.78), width//2, int(height*.26), 400)
+        time.sleep(1)
+    wait("Independent terminal inspired by Termux")
+    wait("^Termux project")
+    wait("^Ferrux package sources")
+    frame("terminal-about")
+    tap("^Credits and licenses$")
+    wait("github.com/termux/termux-app")
+    frame("terminal-notices")
+    tap("^Rust components$")
+    tap("Find a library")
+    shell("input", "text", "libc")
+    tap(r"^libc-0\.2\.")
+    wait(r"static\.crates\.io/crates/libc/libc-")
+    wait("MIT OR Apache-2.0")
+    frame("terminal-libc")
+    print("Confirmed latched modifier, package links, offline credits and Rust license lookup", flush=True)
 
 
 try:

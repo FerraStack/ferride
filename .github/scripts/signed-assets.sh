@@ -83,6 +83,10 @@ FILES
     printf '%s\t%s\t%s\t%s\n' "$package" "${file##*/}" "$hash" "$actual" | tee -a results/verified.tsv
   done
 }
+if [[ "$TERMINAL_ONLY" == true ]]; then
+  verify_release ferrux 1.2.0 dev.ferrux 69feea703d182ad6190b761c674ed15646a09c63892a87c9ac6908ede658fb83 updated
+  exit 0
+fi
 if [[ "$GITLAB_TABS" == true ]]; then
   for pair in baseline:1.6.1 updated:1.6.2; do
     verify_release gitlab-mobile "${pair#*:}" com.cboyxd.gitlab dac226a9a8cae13a9761c26ce0e692a063e8514f33df46ec15c2a098b3587b38 "${pair%:*}"
