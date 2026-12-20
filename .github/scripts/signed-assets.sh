@@ -83,6 +83,12 @@ FILES
     printf '%s\t%s\t%s\t%s\n' "$package" "${file##*/}" "$hash" "$actual" | tee -a results/verified.tsv
   done
 }
+if [[ "$GITLAB_TABS" == true ]]; then
+  for pair in baseline:1.6.1 updated:1.6.2; do
+    verify_release gitlab-mobile "${pair#*:}" com.cboyxd.gitlab dac226a9a8cae13a9761c26ce0e692a063e8514f33df46ec15c2a098b3587b38 "${pair%:*}"
+  done
+  exit 0
+fi
 verify_set() {
   local dir=$1 fe=$2 lo=$3 fx=$4 gl=$5
   verify_release ferride "$fe" dev.ferride 7074323ff60a47bb09a92ecfba9108d2930e2e3b648e450627583872659347b6 "$dir"

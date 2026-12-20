@@ -14,7 +14,7 @@ on:
       scenario:
         description: "Upgrade, exercise a fresh installation with Qwen and Open VSX, or check Android 11/12 permissions"
         type: choice
-        options: [upgrade, history, coding, permissions-30, permissions-31, bridge-34, bridge-35, bridge-36, phone-35, phone-36]
+        options: [upgrade, history, coding, permissions-30, permissions-31, bridge-34, bridge-35, bridge-36, phone-35, phone-36, tabs-35]
         default: upgrade
 permissions:
   contents: read
@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 55
     env:
       TEST_HISTORY: ${{ inputs.scenario == 'history' }}
+      GITLAB_TABS: ${{ inputs.scenario == 'tabs-35' }}
       PHONE_CHECK: ${{ startsWith(inputs.scenario, 'phone-') }}
       ARM_PROBE: ${{ startsWith(inputs.scenario, 'bridge-') }}
       TEST_EDIT: ${{ inputs.scenario == 'coding' }}
