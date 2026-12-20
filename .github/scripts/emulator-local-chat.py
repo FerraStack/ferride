@@ -593,6 +593,32 @@ def verify():
     if match(root, "^Show roots$") is not None and match(root, exact_model) is not None:
         frame("model-picker-retry")
         tap(exact_model)
+        time.sleep(3)
+        root = dump()
+        if access_probe and match(root, "^Show roots$") is not None and match(root, exact_model) is not None:
+            # Some API 30 images list shell-created files in the virtual Downloads
+            # collection but can't grant them. Try the same public file in device storage.
+            log = shell("logcat", "-d", "-t", "1000")
+            relevant = [l for l in log.splitlines() if re.search(r"DocumentsUI|DocumentPicker|DocumentsProvider|fileprovider|Permission Denial|MediaProvider|ferride-tiny", l, re.I)]
+            (out / "picker-log.txt").write_text("\n".join(relevant))
+            tap("Show roots")
+            time.sleep(1)
+            root = dump()
+            (out / "roots.xml").write_bytes(ET.tostring(root, encoding="utf-8"))
+            frame("picker-roots")
+            device = match(root, "sdk_gphone|sdk_phone|Android SDK|Pixel [0-9]|Internal storage|^Emulator$")
+            if device is None:
+                raise RuntimeError("Device storage not found")
+            shell("input", "tap", *point(device))
+            time.sleep(2)
+            frame("picker-storage")
+            tap("^Download$")
+            time.sleep(2)
+            frame("picker-local")
+            tap(exact_model)
+            time.sleep(4)
+            if match(dump(), "^Show roots$") is not None:
+                raise RuntimeError("Document picker didn't return the public model")
     wait(title, 180)
     frame("local-model")
     print("Lomio: system picker and GGUF import OK", flush=True)
