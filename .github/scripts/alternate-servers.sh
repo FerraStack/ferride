@@ -61,7 +61,11 @@ for bin in vtsls basedpyright-langserver; do
   command -v "$bin"
   head -n1 "$(command -v "$bin")"
 done
-for other in typescript-language-server pyright-langserver pylsp jedi-language-server; do
+# basedpyright publishes two names for the very same Node entry point.
+entry="$(command -v basedpyright-langserver)"
+[[ "$entry" -ef "$(command -v pyright-langserver)" ]]
+readlink -f "$entry" | grep '/basedpyright/langserver.index.js$'
+for other in typescript-language-server pylsp jedi-language-server; do
   if command -v "$other"; then echo "Unexpected command $other"; exit 1; fi
 done
 mkdir "01-sample project" && cd "01-sample project"
