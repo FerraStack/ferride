@@ -190,7 +190,10 @@ private val MENUS: List<Pair<String, List<MenuEntry>>> = listOf(
     ),
     "View" to listOf(
         MenuEntry("Command Palette…", CommandIds.SHOW_COMMANDS),
+        MenuEntry("Go Back", CommandIds.GO_BACK),
         MenuEntry("Back to Last Edit", CommandIds.LAST_EDIT),
+        MenuEntry("Go to Definition", CommandIds.DEFINITION),
+        MenuEntry("Find All References", CommandIds.REFERENCES),
         MenuEntry("Explorer", CommandIds.VIEW_EXPLORER),
         MenuEntry("Search", CommandIds.VIEW_SEARCH),
         MenuEntry("Problems", CommandIds.VIEW_PROBLEMS),

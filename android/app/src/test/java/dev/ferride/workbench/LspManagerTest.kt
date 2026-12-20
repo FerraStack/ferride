@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ferride.editor.CodeEditorView
 import dev.ferride.core.FerruxStatus
 import dev.ferride.core.LspCompletion
+import dev.ferride.core.LspLocation
 import dev.ferride.core.LspQuickFix
 import dev.ferride.core.LspTextEdit
 import dev.ferride.core.WorkspaceKind
@@ -59,6 +60,7 @@ class LspManagerTest {
         var nextCompletions: List<LspCompletion> = emptyList()
         var completionError: Throwable? = null
         var nextHover: String? = null
+        var nextLocations: List<LspLocation>? = null
         var nextFormatting: List<LspTextEdit> = emptyList()
         var nextFixes: List<LspQuickFix> = emptyList()
         var closed = false
@@ -113,6 +115,13 @@ class LspManagerTest {
         override fun hover(path: String, line: Int, column: Int, cancel: LspCancellationToken?): String? {
             events += "hover:$path:$line:$column"
             return nextHover
+        }
+
+        override fun locations(
+            path: String, line: Int, column: Int, references: Boolean, cancel: LspCancellationToken,
+        ): List<LspLocation>? {
+            events += "locations:$references:$path:$line:$column"
+            return nextLocations
         }
 
         override fun formatting(path: String, tabSize: Int, insertSpaces: Boolean, cancel: LspCancellationToken?): List<LspTextEdit> {
@@ -225,6 +234,88 @@ class LspManagerTest {
             io.close()
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun locationsStayInTheProjectAndBackRestoresTheExactSourceSelection() {
+        val root = "/data/user/0/dev.ferrux/files/home/мій проєкт"
+        val path = "$root/lib.rs"
+        val declaration = LspLocation(path, 1, 7, 1, 13)
+        val reference = LspLocation("$root/main.rs", 0, 0, 0, 6)
+        val session = FakeLspSession().apply { nextLocations = listOf(declaration) }
+        val io = Executors.newCachedThreadPool().asCoroutineDispatcher()
+        try {
+            val backend = FakeWorkspaceBackend(
+                root = root, kind = WorkspaceKind.FERRUX,
+                initialFiles = linkedMapOf("main.rs" to "double(2);\n", "lib.rs" to "// twice\npub fn double(x: i32) {}\n"),
+                ferruxProvider = { FerruxStatus.Ready("Ferrux") }, modelFactory = RustEditorModel::create,
+            )
+            val state = WorkbenchState(backend, CoroutineScope(Dispatchers.Unconfined), io,
+                lspLauncher = FakeLspLauncher { _, _ -> session })
+            state.start(openFirst = "main.rs")
+            waitUntil { session.openedLatch.count == 0L }
+            val origin = state.activeTab!!
+            origin.preview = true
+            origin.model!!.selection = Sel.caret(2)
+            assertTrue(state.commands.execute(CommandIds.DEFINITION))
+            waitUntil { state.activeTab?.path == path }
+            assertEquals(Sel(7 + 9, 13 + 9), state.activeModel!!.selection)
+            assertFalse(origin.preview)
+            assertTrue("locations:false:$root/main.rs:0:2" in session.events)
+            assertTrue(state.commands.execute(CommandIds.GO_BACK))
+            assertTrue(state.activeTab === origin)
+            assertEquals(Sel.caret(2), state.activeModel!!.selection)
+            assertFalse(state.navigation.canGoBack)
+
+            session.nextLocations = listOf(reference, declaration, reference, declaration.copy(path = "$root-other/file"))
+            state.lsp.navigate(references = true)
+            waitUntil { state.paletteOpen }
+            val rows = checkNotNull(state.quickPick).items()
+            assertEquals(listOf("main.rs:1:1", "lib.rs:2:8"), rows.map { it.label })
+            origin.model!!.selection = Sel.caret(3)
+            rows.last().run()
+            assertTrue(state.activeTab === origin)
+            assertFalse(state.paletteOpen)
+            assertTrue(state.message.orEmpty().contains("changed"))
+
+            session.nextLocations = listOf(declaration.copy(startLine = 999, endLine = 999))
+            state.lsp.navigate(references = false)
+            waitUntil { state.message.orEmpty().contains("destination changed") }
+            assertTrue(state.activeTab === origin)
+            assertFalse(state.navigation.canGoBack)
+            state.lsp.closeNow()
+        } finally {
+            io.close()
+        }
+    }
+
+    @Test
+    fun locationsRejectTraversalInvalidRangesAndStaleFiles() {
+        val row = LspLocation("/root/sub/app.py", 1, 0, 2, 1)
+        assertTrue(row.inside("/root"))
+        assertFalse(row.inside("/root/sub/app"))
+        assertFalse(row.copy(startLine = 3).inside("/root"))
+        assertFalse(row.copy(startColumn = -1).inside("/root"))
+        for (path in listOf("/root2/x", "/root/../a", "/root/./x", "/root//x", "/root/x\u0000.py", "https://example.com")) {
+            assertFalse(path, row.copy(path = path).inside("/root"))
+        }
+        val state = WorkbenchState(
+            FakeWorkspaceBackend(root = "/root", initialFiles = linkedMapOf("main.py" to "🚀 test\n")),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined,
+        )
+        state.start("main.py")
+        val tab = checkNotNull(state.activeTab)
+        val insidePair = LspLocation("/root/main.py", 0, 1, 0, 2)
+        state.navigation.visit(insidePair) { true }
+        assertFalse(state.navigation.canGoBack)
+        val valid = insidePair.copy(startColumn = 3, endColumn = 7)
+        state.navigation.visit(valid) { false }
+        assertFalse(state.navigation.canGoBack)
+        state.navigation.visit(valid) { true }
+        assertEquals(Sel(3, 7), tab.model!!.selection)
+        assertTrue(state.navigation.canGoBack)
+        tab.model!!.insert("new", true)
+        assertFalse(state.navigation.canGoBack)
     }
 
     @Test

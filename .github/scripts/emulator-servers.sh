@@ -178,9 +178,22 @@ expect_text "Twice the original quantity" "Resolved a symbol imported from a sib
 adb exec-out screencap -p > "$OUT/$suite-hover.png"
 alive "$suite hover"
 log "$suite project navigation verified with a live cross-file hover"
+# Follow the action from the hover card, return to the call, then ask for usages.
+tap_text "Definition" || fail "definition action is missing in the hover"
+expect_text "arithmetic.${entry##*.}" "definition file tab"
+expect_no_text 'double(21)' "opened another editor"
+expect_text "Twice the original quantity" "source containing the definition"
+adb exec-out screencap -p > "$OUT/$suite-definition.png"
+run_palette_command "Go%sBack"
+expect_text "double(21)" "return to original editor"
+run_palette_command "Find%sAll%sReferences"
+expect_text "$entry:2:" "source coordinates for the call"
+adb exec-out screencap -p > "$OUT/$suite-references.png"
+adb shell input keyevent 111
+sleep 1
+alive "$suite navigation"
+log "$suite cross-file definition, return and references verified"
 if [[ "$suite" == web ]]; then
-  adb shell input keyevent 111
-  sleep 1
   check_file bravo.js JavaScript
   check_file charlie.tsx "TypeScript JSX"
   check_file delta.html HTML

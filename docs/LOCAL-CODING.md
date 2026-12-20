@@ -94,6 +94,12 @@ snippets have no access to the clipboard.
 3. Select **Show Languages**. The current language is listed first. Wait for
    **ready**, place the cursor on a symbol and run **Show Hover**. Check the
    Problems panel for diagnostics.
+   Tap **Definition** or **References** on the hover card, or use **View** →
+   **Go to Definition** (F12) or **Find All References** (Shift+F12).
+   If several files match, filter the results by path and select a line.
+   **Go Back** (Alt+Left) returns to the previous selection in an unchanged file.
+   Only locations inside the current project can be opened. Available actions
+   depend on the server.
 4. Use **Configure** for the launch error, available commands and runtime notes.
    **Try defaults in order** tries the next candidate if startup fails. **Use**
    pins a particular executable. Enter one literal argument per line. Saving can

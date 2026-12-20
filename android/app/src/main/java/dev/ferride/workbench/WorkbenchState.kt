@@ -311,6 +311,7 @@ class WorkbenchState(
 
     private var previousFile: EditorTab? = null
     private var lastEdit by mutableStateOf<EditPosition?>(null)
+    internal val navigation = SourceNavigation(this)
 
     // The same document can stay open in another group after the original tab closes.
     internal val lastEditedTab: EditorTab?
@@ -609,6 +610,9 @@ class WorkbenchState(
             return false
         }
         lsp.closeAll()
+        navigation.clear()
+        quickPick = null
+        paletteOpen = false
         allTabs.forEach { retire(it.model) }
         val closing = groups.toList()
         while (groups.size > 1) groups.removeAt(groups.lastIndex)
@@ -1166,6 +1170,7 @@ class WorkbenchState(
 
     /** Activates tab [index] of [group] (the focused one by default) and focuses that group. */
     fun selectTab(index: Int, group: EditorGroup = activeGroup) {
+        if (group.tabs.getOrNull(index) !== activeTab) lsp.cancelNavigation()
         if (index !in group.tabs.indices) return
         if (group.activeIndex != index) {
             lsp.dismissCompletion()
@@ -1213,6 +1218,16 @@ class WorkbenchState(
             )
             return
         }
+        loadTab(path) { tab ->
+            if (line != null) tab.model?.let { it.selection = Sel.caret(it.offsetAt(line, 0)) }
+            tab.preview = preview
+            tab.pendingProblem = problem
+            true
+        }
+    }
+
+    /** A navigation request may expire before opening and parsing the destination finishes. */
+    internal fun loadTab(path: String, accept: (EditorTab) -> Boolean) {
         val source = backend
         scope.launch {
             // Reading and the initial parse both happen off the main thread.
@@ -1227,15 +1242,15 @@ class WorkbenchState(
                 return@launch
             }
             loaded.onFailure { message = it.message }.onSuccess { (opened, model) ->
-                if (line != null) model.selection = Sel.caret(model.offsetAt(line, 0))
-                addTab(
-                    EditorTab(path, model).also {
-                        it.preview = preview
-                        it.pendingProblem = problem
-                        it.encoding = opened.encoding
-                        it.encodingLabel = opened.encodingLabel
-                    },
-                )
+                val tab = EditorTab(path, model).also {
+                    it.encoding = opened.encoding
+                    it.encodingLabel = opened.encodingLabel
+                }
+                if (!accept(tab)) {
+                    model.close()
+                    return@onSuccess
+                }
+                addTab(tab)
                 if (opened.lossy) {
                     message = "${path.substringAfterLast('/')} was opened as ${opened.encodingLabel}, but some bytes " +
                         "couldn't be decoded. Pick another with Reopen with Encoding (status bar)."
@@ -1301,6 +1316,7 @@ class WorkbenchState(
     }
 
     private fun retire(model: EditorModel?) {
+        if (model != null) navigation.retire(model)
         if (model != null && lastEdit?.tab?.model === model) lastEdit = null
         if (model != null && previousFile?.model === model) previousFile = null
         if (model != null && retired.none { it === model }) retired += model
@@ -1748,6 +1764,11 @@ class WorkbenchState(
         paletteOpen = true
     }
 
+    internal fun dismissQuickPick() {
+        paletteOpen = false
+        quickPick = null
+    }
+
     fun showQuickPick(pick: QuickPick) {
         quickPick = pick
         paletteQuery = ""
@@ -2031,6 +2052,15 @@ class WorkbenchState(
             "File",
             enabled = { host != null && ferrux is FerruxStatus.Ready },
         ) { openFerruxHome() }
+        cmd(CommandIds.GO_BACK, "Go Back", "Go", KeyChord(KeyEvent.KEYCODE_DPAD_LEFT, alt = true), { navigation.canGoBack }) {
+            navigation.back()
+        }
+        cmd(CommandIds.DEFINITION, "Go to Definition", "Go", KeyChord(KeyEvent.KEYCODE_F12), hasEditor) {
+            lsp.navigate(references = false)
+        }
+        cmd(CommandIds.REFERENCES, "Find All References", "Go", KeyChord(KeyEvent.KEYCODE_F12, shift = true), hasEditor) {
+            lsp.navigate(references = true)
+        }
         cmd(CommandIds.LAST_EDIT, "Back to Last Edit", "Go", enabled = { lastEditedTab != null }) {
             lastEditedTab?.let(::resumeEditing)
         }

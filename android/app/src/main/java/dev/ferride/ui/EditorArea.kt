@@ -351,6 +351,7 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                 val anchor = viewRef[0]?.caretPopupAnchor(hover.offset) ?: (0f to 48f)
                 val linePx = viewRef[0]?.textLineHeightPx ?: 48f
                 HoverCard(
+                    state = state,
                     hover = hover,
                     anchorPx = anchor,
                     lineHeightPx = linePx,
@@ -751,6 +752,7 @@ private fun CompletionPopup(
 
 @Composable
 private fun HoverCard(
+    state: WorkbenchState,
     hover: HoverPopupState,
     anchorPx: Pair<Float, Float>,
     lineHeightPx: Float,
@@ -809,6 +811,17 @@ private fun HoverCard(
                     }
                     if (hover.text.length > 16_384) {
                         Text("Long response shortened", color = c.descriptionForeground, fontSize = 12.sp)
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        for ((label, references) in listOf("Definition" to false, "References" to true)) {
+                            androidx.compose.material3.TextButton(
+                                onClick = { state.lsp.navigate(references) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(3.dp),
+                            ) {
+                                Text(label, color = readableOn(c.textLinkForeground, c.menuBackground), fontSize = 13.sp)
+                            }
+                        }
                     }
                 }
             }

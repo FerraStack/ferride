@@ -11,6 +11,7 @@ import dev.ferride.core.LspCancellation
 import dev.ferride.core.LspCompletion
 import dev.ferride.core.LspDiagnostic
 import dev.ferride.core.LspListener
+import dev.ferride.core.LspLocation
 import dev.ferride.core.LspQuickFix
 import dev.ferride.core.LspSession
 import dev.ferride.core.LspTextEdit
@@ -52,6 +53,7 @@ interface LspSessionHandle : Closeable {
     fun didClose(path: String)
     fun completion(path: String, line: Int, column: Int, cancel: LspCancellationToken?): List<LspCompletion>
     fun hover(path: String, line: Int, column: Int, cancel: LspCancellationToken?): String?
+    fun locations(path: String, line: Int, column: Int, references: Boolean, cancel: LspCancellationToken): List<LspLocation>?
     fun formatting(path: String, tabSize: Int, insertSpaces: Boolean, cancel: LspCancellationToken?): List<LspTextEdit>
     fun quickFixes(path: String, version: Int, context: String, cancel: LspCancellationToken): List<LspQuickFix>
     fun supportsFormatting(): Boolean
@@ -122,6 +124,14 @@ object RustLspLauncher : LspLauncher {
 
             override fun hover(path: String, line: Int, column: Int, cancel: LspCancellationToken?): String? =
                 session.hover(path, line, column, (cancel as? RustCancellationToken)?.token)
+
+            override fun locations(
+                path: String,
+                line: Int,
+                column: Int,
+                references: Boolean,
+                cancel: LspCancellationToken,
+            ): List<LspLocation>? = session.locations(path, line, column, references, (cancel as RustCancellationToken).token)
 
             override fun formatting(
                 path: String,
@@ -330,6 +340,8 @@ class LspManager(
     private var completionGen = 0
     private var hoverCancel: LspCancellationToken? = null
     private var hoverGen = 0
+    private var locationsCancel: LspCancellationToken? = null
+    private var locationsGen = 0
     private var formatCancel: LspCancellationToken? = null
     private var formatGen = 0
     private var nextGeneration = 1
@@ -394,6 +406,7 @@ class LspManager(
     }
 
     fun onTabClosed(tab: EditorTab) {
+        cancelNavigation()
         lastLengths.remove(tab.path)
         if (completionPopup?.path == tab.path) dismissCompletion()
         if (hoverPopup?.path == tab.path) dismissHover()
@@ -418,6 +431,7 @@ class LspManager(
 
     fun onEditorChanged(tab: EditorTab, contentChanged: Boolean) {
         val model = tab.model?.takeIf { !it.isClosed }
+        if (contentChanged && state.activeTab === tab) cancelNavigation()
         // A suggestion is inserted at one place: with several cursors none is offered, so that Enter and Tab
         // act at every cursor.
         val severalCursors = model != null && model.selections.size > 1
@@ -836,6 +850,87 @@ class LspManager(
         completionCancel = null
     }
 
+    internal fun cancelNavigation() {
+        locationsGen++
+        locationsCancel?.cancel()
+        locationsCancel = null
+    }
+
+    /** Never follow a reply after a different editor, workspace, cursor, or server took over. */
+    fun navigate(references: Boolean) {
+        dismissHover()
+        dismissCompletion()
+        cancelNavigation()
+        val tab = state.activeTab ?: return
+        val model = tab.model?.takeUnless { it.isClosed } ?: return
+        val doc = if (canRun() && isEligibleTab(tab)) ensureTracked(tab, model) else null
+        val slot = doc?.let { slots[it.serverKey] }
+        if (doc == null || slot == null) {
+            state.message = "Open a project in Ferrux and start a server under Languages."
+            return
+        }
+        val path = tab.path
+        val version = model.version
+        val selection = model.selection
+        val line = model.lineOfOffset(selection.start)
+        val column = selection.start - model.lineStart(line)
+        val cancel = launcher?.newCancellation() ?: return
+        val gen = locationsGen
+        locationsCancel = cancel
+        val label = if (references) "references" else "definitions"
+        val barrier = flushAndBarrier(tab, doc, slot)
+        fun current(): Boolean =
+            locationsGen == gen && canRun() && state.activeTab === tab && tab.path == path &&
+                tab.model === model && !model.isClosed && model.version == version && model.selection == selection &&
+                openDocs[path] === doc && slots[doc.serverKey] === slot
+        scope.launch {
+            val hits = try {
+                val session = withTimeoutOrNull(15_000) { barrier.await() }
+                if (!current()) return@launch
+                if (session == null) {
+                    state.message = "Language server is unavailable. Check Languages."
+                    return@launch
+                }
+                withContext(io) { session.locations(path, line, column, references, cancel) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (current()) {
+                    state.log("[LSP ${slot.spec.displayName}] $label failed: ${e.message}")
+                    state.message = "Could not find $label. See Output."
+                }
+                return@launch
+            } finally {
+                if (locationsGen == gen) locationsCancel = null
+            }
+            if (!current() || state.paletteOpen) return@launch
+            if (hits == null) {
+                state.message = "This server does not support $label."
+                return@launch
+            }
+            val root = state.backend.root
+            val rows = hits.take(500).filter { it.inside(root) }.distinct()
+            when {
+                rows.isEmpty() -> state.message = "No $label found in this project."
+                !references && rows.size == 1 -> state.navigation.visit(rows.single(), ::current)
+                else -> {
+                    val title = if (hits.size > 500) "Showing up to 500 $label" else "Select a result · $label (${rows.size})"
+                    state.showQuickPick(QuickPick(title) {
+                        rows.map { row ->
+                            PaletteItem(
+                                label = "${row.path.removePrefix(root).trimStart('/')}:${row.startLine + 1}:${row.startColumn + 1}",
+                            ) {
+                                state.dismissQuickPick()
+                                if (current()) state.navigation.visit(row, ::current)
+                                else state.message = "The editor changed. Request $label again."
+                            }
+                        }
+                    })
+                }
+            }
+        }
+    }
+
     fun requestHover(tab: EditorTab? = state.activeTab) {
         if (!canRun() || !isEligibleTab(tab)) {
             state.message = "Hover requires an active language server (Ferrux)"
@@ -1003,6 +1098,7 @@ class LspManager(
     }
 
     fun closeAll() {
+        cancelNavigation()
         dismissCompletion()
         dismissHover()
         formatGen++
@@ -1023,6 +1119,7 @@ class LspManager(
 
     /** Synchronous teardown when lifecycle [scope] is being cancelled. */
     fun closeNow() {
+        cancelNavigation()
         completionGen++
         completionCancel?.cancel()
         hoverGen++
