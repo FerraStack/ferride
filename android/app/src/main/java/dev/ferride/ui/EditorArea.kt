@@ -362,6 +362,22 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                 BackHandler { state.lsp.dismissHover() }
             }
         }
+        if (focusedGroup) state.lsp.navigationProgress?.let { title ->
+            val colors = LocalWorkbenchColors.current
+            Row(
+                Modifier.align(Alignment.BottomCenter).padding(8.dp)
+                    .shadow(5.dp, RoundedCornerShape(8.dp))
+                    .background(colors.menuBackground, RoundedCornerShape(8.dp))
+                    .padding(start = 12.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(title, color = colors.menuForeground, fontSize = 13.sp, modifier = Modifier.weight(1f, false))
+                androidx.compose.material3.TextButton(onClick = state.lsp::cancelNavigation) {
+                    Text("Cancel", color = readableOn(colors.textLinkForeground, colors.menuBackground))
+                }
+            }
+            BackHandler { state.lsp.cancelNavigation() }
+        }
     }
 }
 

@@ -76,6 +76,12 @@ snippets have no access to the clipboard.
 
 ## Language servers
 
+For the GitHub builds, the Ferrux connection requires **Android 12 or later**.
+Android 11 only grants the service permission to an app with the same signing
+key. See [Ferrux service permissions](https://github.com/FerraStack/ferrux/blob/main/docs/API.md).
+Use trusted workspaces. A language server can run build scripts from a project.
+Turn LSP off in Settings before opening an untrusted project.
+
 1. Install [Ferrux](https://github.com/FerraStack/ferrux/releases/latest), open it and
    complete setup. Install a trusted server in its terminal. For a tested starting
    point, run the following commands in Ferrux.
@@ -134,7 +140,9 @@ The equivalent setting for a custom command is
 Servers must run on the device and speak LSP over standard input and output.
 Install them separately. A desktop Linux binary can need a different CPU or C
 library. The Node-based commands require a working Node.js runtime. Package
-availability varies with the Ferrux repository. Check **Toggle Output** if a
+availability varies with the Ferrux repository. The December 10, 2026 snapshot
+includes Python and pip. It does not include Node.js or npm. Check both with
+`node -v` and `npm -v` before using an npm command. Check **Toggle Output** if a
 server exits. Features such as formatting and code actions vary by server.
 
 The [compatibility suite](../crates/ferride-lsp/tests/servers.json) covers each

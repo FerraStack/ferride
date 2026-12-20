@@ -61,6 +61,7 @@ class LspManagerTest {
         var completionError: Throwable? = null
         var nextHover: String? = null
         var nextLocations: List<LspLocation>? = null
+        var nextReferences: List<LspLocation>? = null
         var nextFormatting: List<LspTextEdit> = emptyList()
         var nextFixes: List<LspQuickFix> = emptyList()
         var closed = false
@@ -121,7 +122,7 @@ class LspManagerTest {
             path: String, line: Int, column: Int, references: Boolean, cancel: LspCancellationToken,
         ): List<LspLocation>? {
             events += "locations:$references:$path:$line:$column"
-            return nextLocations
+            return if (references) nextReferences ?: nextLocations else nextLocations
         }
 
         override fun formatting(path: String, tabSize: Int, insertSpaces: Boolean, cancel: LspCancellationToken?): List<LspTextEdit> {
@@ -283,6 +284,46 @@ class LspManagerTest {
             waitUntil { state.message.orEmpty().contains("destination changed") }
             assertTrue(state.activeTab === origin)
             assertFalse(state.navigation.canGoBack)
+            state.lsp.closeNow()
+        } finally {
+            io.close()
+        }
+    }
+
+    @Test
+    fun kotlinFindsReferencesFromTheResolvedDeclarationInsideTheWorkspace() {
+        val root = "/data/user/0/dev.ferrux/files/home/Київ"
+        val session = FakeLspSession().apply {
+            nextLocations = listOf(LspLocation("$root/math.kt", 0, 4, 0, 10))
+            nextReferences = listOf(LspLocation("$root/main.kt", 0, 12, 0, 18))
+        }
+        val io = Executors.newCachedThreadPool().asCoroutineDispatcher()
+        try {
+            val backend = FakeWorkspaceBackend(
+                root = root,
+                kind = WorkspaceKind.FERRUX,
+                initialFiles = linkedMapOf("main.kt" to "fun main(){ double(21) }\n", "math.kt" to "fun double(n: Int) = 2*n\n"),
+                ferruxProvider = { FerruxStatus.Ready("Ferrux") },
+                modelFactory = RustEditorModel::create,
+            )
+            val state = WorkbenchState(backend, CoroutineScope(Dispatchers.Unconfined), io,
+                lspLauncher = FakeLspLauncher { _, _ -> session })
+            state.start("main.kt")
+            waitUntil { session.openedLatch.count == 0L }
+            state.activeModel!!.selection = Sel.caret(14)
+            state.lsp.navigate(references = true)
+            waitUntil { state.paletteOpen }
+            assertEquals(
+                listOf("locations:false:$root/main.kt:0:14", "locations:true:$root/math.kt:0:4"),
+                session.events.filter { it.startsWith("locations:") },
+            )
+            val rows = checkNotNull(state.quickPick).items()
+            assertEquals(listOf("math.kt:1:5", "main.kt:1:13"), rows.map { it.label })
+            state.dismissQuickPick()
+            session.nextLocations = listOf(LspLocation("/outside/private.kt", 0, 4, 0, 10))
+            state.lsp.navigate(references = true)
+            waitUntil { state.message.orEmpty().startsWith("No references") }
+            assertTrue(session.events.none { "outside" in it })
             state.lsp.closeNow()
         } finally {
             io.close()

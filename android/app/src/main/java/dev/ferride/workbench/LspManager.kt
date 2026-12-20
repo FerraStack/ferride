@@ -322,6 +322,7 @@ class LspManager(
         @Volatile var session: LspSessionHandle? = null,
         @Volatile var triggerChars: Set<String> = emptySet(),
         @Volatile var supportsFormatting: Boolean = false,
+        @Volatile var declarationReferences: Boolean = false,
     )
 
     val statuses = mutableStateMapOf<String, LspServerStatus>()
@@ -342,6 +343,9 @@ class LspManager(
     private var hoverGen = 0
     private var locationsCancel: LspCancellationToken? = null
     private var locationsGen = 0
+    private var locationsSelection: Sel? = null
+    internal var navigationProgress by mutableStateOf<String?>(null)
+        private set
     private var formatCancel: LspCancellationToken? = null
     private var formatGen = 0
     private var nextGeneration = 1
@@ -431,7 +435,9 @@ class LspManager(
 
     fun onEditorChanged(tab: EditorTab, contentChanged: Boolean) {
         val model = tab.model?.takeIf { !it.isClosed }
-        if (contentChanged && state.activeTab === tab) cancelNavigation()
+        if (state.activeTab === tab && locationsSelection != null &&
+            (contentChanged || model?.selection != locationsSelection)
+        ) cancelNavigation()
         // A suggestion is inserted at one place: with several cursors none is offered, so that Enter and Tab
         // act at every cursor.
         val severalCursors = model != null && model.selections.size > 1
@@ -854,6 +860,8 @@ class LspManager(
         locationsGen++
         locationsCancel?.cancel()
         locationsCancel = null
+        locationsSelection = null
+        navigationProgress = null
     }
 
     /** Never follow a reply after a different editor, workspace, cursor, or server took over. */
@@ -877,6 +885,7 @@ class LspManager(
         val cancel = launcher?.newCancellation() ?: return
         val gen = locationsGen
         locationsCancel = cancel
+        locationsSelection = selection
         val label = if (references) "references" else "definitions"
         val barrier = flushAndBarrier(tab, doc, slot)
         fun current(): Boolean =
@@ -884,6 +893,10 @@ class LspManager(
                 tab.model === model && !model.isClosed && model.version == version && model.selection == selection &&
                 openDocs[path] === doc && slots[doc.serverKey] === slot
         scope.launch {
+            val progress = launch {
+                delay(350)
+                if (current()) navigationProgress = "Finding $label…"
+            }
             val hits = try {
                 val session = withTimeoutOrNull(15_000) { barrier.await() }
                 if (!current()) return@launch
@@ -891,7 +904,20 @@ class LspManager(
                     state.message = "Language server is unavailable. Check Languages."
                     return@launch
                 }
-                withContext(io) { session.locations(path, line, column, references, cancel) }
+                // fwcd's references implementation starts at a declaration.
+                // At a call site passing the original cursor can return usages
+                // of the containing function instead of the intended callee.
+                val declaration = if (references && slot.declarationReferences) {
+                    withContext(io) { session.locations(path, line, column, false, cancel) }?.singleOrNull()
+                } else null
+                if (!current()) return@launch
+                when {
+                    declaration == null -> withContext(io) { session.locations(path, line, column, references, cancel) }
+                    !declaration.inside(state.backend.root) -> emptyList()
+                    else -> withContext(io) {
+                        session.locations(declaration.path, declaration.startLine, declaration.startColumn, true, cancel)
+                    }?.let { listOf(declaration) + it }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -901,7 +927,12 @@ class LspManager(
                 }
                 return@launch
             } finally {
-                if (locationsGen == gen) locationsCancel = null
+                progress.cancel()
+                if (locationsGen == gen) {
+                    locationsCancel = null
+                    locationsSelection = null
+                    navigationProgress = null
+                }
             }
             if (!current() || state.paletteOpen) return@launch
             if (hits == null) {
@@ -1349,6 +1380,7 @@ class LspManager(
                     errors += "${argv.first()}: ${e.message.orEmpty().take(180)}"
                     continue
                 }
+                slot.declarationReferences = argv.first().substringAfterLast('/') == "kotlin-language-server"
                 slot.triggerChars = runCatching { session.completionTriggerCharacters().toSet() }.getOrDefault(emptySet())
                 slot.supportsFormatting = runCatching { session.supportsFormatting() }.getOrDefault(false)
                 scope.launch {

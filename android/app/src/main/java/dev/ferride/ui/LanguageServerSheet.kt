@@ -72,6 +72,9 @@ internal fun LanguageServerSheet(state: WorkbenchState, language: LanguageInfo, 
         Text("${language.name} language server", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
         val note = when {
             !state.settings.lspEnabled -> "Enable LSP in Settings to start a server."
+            state.ferrux == FerruxStatus.NotPaired && android.os.Build.VERSION.SDK_INT < 31 ->
+                "The GitHub builds need Android 12 or newer to connect to Ferrux. On Android 11 both apps need the same signing key."
+            state.ferrux == FerruxStatus.NotPaired -> "Access denied. Check that Ferride and Ferrux come from the same distribution."
             state.ferrux !is FerruxStatus.Ready -> "Connect Ferrux to run a server. You can configure the command now."
             status is LspServerStatus.Unavailable -> status.reason
             status is LspServerStatus.Ready -> "Connected to ${status.serverName}"
@@ -136,7 +139,7 @@ internal fun LanguageServerSheet(state: WorkbenchState, language: LanguageInfo, 
         if (command != null) {
             var copied by remember(id) { mutableStateOf(false) }
             if (id != "python") {
-                Text("Check node and npm are available in Ferrux before using this command.",
+                Text("Check node -v and npm -v in Ferrux first. Some package repositories omit Node.js.",
                     fontSize = 12.sp, color = c.descriptionForeground)
             }
             SelectionContainer {
@@ -158,7 +161,7 @@ internal fun LanguageServerSheet(state: WorkbenchState, language: LanguageInfo, 
                 if (!state.panelVisible || state.panelTab != PanelTab.Terminal) state.showPanel(PanelTab.Terminal)
             }) { Text("Open terminal", color = c.textLinkForeground) }
         }
-        Text("Server packages and runtimes are separate from Ferride. Availability varies by device and package repository.", fontSize = 12.sp, color = c.descriptionForeground)
+        Text("Use trusted projects and servers. A language server can run project scripts in Ferrux. Packages vary by device and repository.", fontSize = 12.sp, color = c.descriptionForeground)
         failure?.let { Text(it, color = c.errorForeground) }
     }
 }

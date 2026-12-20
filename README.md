@@ -47,7 +47,8 @@ Android 11 or newer · arm64-v8a or x86_64 · free and open source (Apache-2.0)
 3. Tap **Install**, then **Open**.
 
 For the terminal and language servers, also install
-[Ferrux](https://github.com/FerraStack/ferrux/releases/latest). To chat with a model
+[Ferrux](https://github.com/FerraStack/ferrux/releases/latest). The two GitHub builds
+need Android 12 or newer to connect to each other. To chat with a model
 on your phone, enable **Settings → Ferride** in [Lomio](https://github.com/FerraStack/lomio/releases/latest).
 Both companions are optional. See [local chat, extensions and language server setup](docs/LOCAL-CODING.md).
 
