@@ -1842,6 +1842,9 @@ class WorkbenchState(
     private fun runFromPalette(c: Command) {
         paletteOpen = false
         recordRecent(c.id)
+        // Return the keyboard as the palette closes. A later server response must never steal
+        // focus from a terminal or text field the user moved to while waiting for formatting.
+        if (c.id == CommandIds.FORMAT && activeGroup.showsEditor) editorFocusPending = true
         c.run()
     }
 

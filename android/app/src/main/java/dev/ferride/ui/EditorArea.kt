@@ -258,9 +258,11 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                 // Focus never moves the group: a user's action on this view does, before it takes the keyboard.
                 view.onActivate = { state.focusGroup(state.groups.indexOf(group)) }
                 view.onFocus = { focused ->
-                    val holds = focused && group === state.activeGroup
-                    state.editorFocused = holds
-                    if (holds) state.forgetOwedKeyboard()
+                    if (group.editor === view) {
+                        val holds = focused && group === state.activeGroup
+                        state.editorFocused = holds
+                        if (holds) state.forgetOwedKeyboard()
+                    }
                 }
                 // The Explorer context menu is modal: the focused native editor must not take keyboard input behind it.
                 view.inputInert = state.contextMenu != null
@@ -284,9 +286,15 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                         // Posted: a view only now being attached (a split, an editor after a page) cannot keep the
                         // focus yet. Still owed when it runs: no input, page or group change took over meanwhile.
                         view.post {
-                            if (state.editorFocusPending && view.takesKeyboard) {
+                            if (state.editorFocusPending && view.takesKeyboard &&
+                                group === state.activeGroup && group.editor === view
+                            ) {
                                 state.editorFocusPending = false
-                                view.requestFocus()
+                                // A view that already holds focus receives no second focus callback.
+                                if (view.requestFocus() && view.hasFocus()) {
+                                    state.editorFocused = true
+                                    state.forgetOwedKeyboard()
+                                }
                             }
                         }
                     }
@@ -301,11 +309,14 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                 view.onActivate = null
                 selectionUi = null
                 if (viewRef[0] === view) viewRef[0] = null
-                if (group.editor === view) group.editor = null
+                view.onFocus = null
+                // A released view must not clear the focus of its replacement.
+                if (group.editor === view) {
+                    group.editor = null
+                    if (group === state.activeGroup) state.editorFocused = false
+                }
                 view.setModel(null)
                 state.disposeRetired(null, group)
-                // Only the focused group's view can have held the keyboard (the other group's may be released too).
-                if (group === state.activeGroup) state.editorFocused = false
             },
         )
         AnimatedVisibility(
