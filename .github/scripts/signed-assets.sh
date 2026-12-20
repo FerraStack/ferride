@@ -14,9 +14,16 @@ verify_release() {
     hash="$(jq -er --arg n "${file##*/}" '.assets[]|select(.name==$n)|.digest' "$folder/meta.json")"
     [[ "$hash" =~ ^sha256:[a-f0-9]{64}$ ]]
     echo "${hash#sha256:}  $file" | sha256sum -c -
-    test "$("$bt/aapt2" dump packagename "$file")" = "$package"
-    actual="$("$bt/apksigner" verify --print-certs "$file" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d '[:space:]')"
-    test "$actual" = "$expected"
+    pkg="$("$bt/aapt2" dump packagename "$file")"
+    echo "Package $pkg, expected $package"
+    test "$pkg" = "$package"
+    "$bt/apksigner" verify --print-certs "$file" > "$file.certs"
+    grep -E 'certificate.*SHA-256' "$file.certs" || head -5 "$file.certs"
+    actual="$(sed -n 's/^Signer .*certificate SHA-256 digest: //p' "$file.certs" | tr -d '[:space:]' | tr A-F a-f)"
+    if [[ "$actual" != "$expected" ]]; then
+      echo "::error::$repo signing certificate digest reported as '$actual', expected '$expected'"
+      exit 1
+    fi
     printf '%s\t%s\t%s\t%s\n' "$package" "${file##*/}" "$hash" "$actual" | tee -a results/verified.tsv
   done
 }
