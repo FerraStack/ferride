@@ -1,0 +1,4 @@
+• Use local models from Lomio 1.3.0. Ask about selected code, review an edit and undo it. Link a chat only if you want to save it in Lomio.
+• Preview themes and snippet packs from Open VSX or VSIX files.
+• Set up language servers in Ferrux. Open symbols and compiler locations, format with one undo step and review project commands before pasting.
+• Improved phone navigation, terminal keys, wrapped code and ARM64 startup.
