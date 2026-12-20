@@ -65,7 +65,11 @@ jobs:
       - name: Prepare real Linux servers for this group on the runner
         run: |
           [[ "$TARGET" =~ ^(java|kotlin|native|tools|go|web|python|pylsp)$ ]]
-          if [[ "$TARGET" == native ]]; then rustup toolchain install || rustup show; fi
+          if [[ "$TARGET" == native ]]; then
+            rustup toolchain install || rustup show
+            # rust-analyzer runs from the mirrored AVD project outside this checkout.
+            echo "RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          fi
           export FERRIDE_LSP_GROUP="$TARGET"
           if [[ "$TARGET" == pylsp ]]; then export FERRIDE_LSP_GROUP=python; fi
           source .github/scripts/lsp-servers.sh
