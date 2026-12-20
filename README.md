@@ -100,7 +100,7 @@ Running real VS Code on Android works (see [VSCodroid](https://github.com/rmyndh
 
 **A code editor for Android that feels like VS Code, built for phones.** Ferride has its own engine, a **Rust core** (rope buffer, tree-sitter highlighting, LSP client, ripgrep-powered search, `gix` Git support), and a native **Kotlin + Jetpack Compose** UI laid out like VS Code: Activity Bar, Side Bar, tabs, Panel, Status Bar, Command Palette, VS Code command ids, keybindings, `settings.json` keys and color themes. Terminals and language servers run in **[Ferrux](https://github.com/FerraStack/ferrux)**, FerraStack's Linux environment for Android.
 
-Part of [FerraStack](https://github.com/FerraStack): Ferrux (terminal / Linux environment), Ferride (editor), Lomio (local LLM chat). Same stack everywhere: Rust core, Kotlin/Compose UI.
+Ferride is part of [FerraStack](https://github.com/FerraStack). It uses Ferrux for terminals and project tools and Lomio for on-device model inference.
 
 ## Architecture
 
@@ -121,7 +121,18 @@ Details, threading, IME design and milestones: [docs/ARCHITECTURE.md](docs/ARCHI
 
 ## Building
 
-Heavy builds run in GitHub Actions; every PR gets an APK artifact and screenshots posted as a comment.
+GitHub Actions builds the APK and posts screenshots on each PR.
+Use the compiler and Android targets in [rust-toolchain.toml](rust-toolchain.toml)
+for native builds. The release checks exercise both ARM64 and x86_64.
+
+The Android build resolves `dev.ferrux:terminal-view` and `dev.ferrux:ferrux-client`
+from GitHub Packages using `gpr.user` and `gpr.key` in your user Gradle properties.
+See [Ferrux library setup](https://github.com/FerraStack/ferrux/blob/main/docs/REUSE.md#consuming-the-packages)
+for read access and the local Maven alternative. Keep credentials out of the project.
+For a local build, use the Ferrux revision in [the FFI manifest](crates/ferride-ffi/Cargo.toml)
+and set `-Pferrux.publishVersion` to the Ferrux version in
+[the Android version catalog](android/gradle/libs.versions.toml). The terminal widget
+and its native methods must match.
 
 **Rust core** (any Linux/macOS with Rust 1.88+):
 
@@ -144,7 +155,7 @@ cd android
 ./gradlew testPlayDebugUnitTest -Proborazzi.test.record=true   # unit + screenshot tests
 ```
 
-The Gradle task `cargoNdkBuild` builds `libferride_ffi.so` for `arm64-v8a` and `x86_64`, and `uniffiBindgen` generates the Kotlin bindings from it; both are wired into every variant automatically.
+Gradle builds `libferride_ffi.so` for `arm64-v8a` and `x86_64` with `cargoNdkBuild`. `uniffiBindgen` reads the native host build to generate Kotlin bindings. Each app variant runs both tasks.
 
 ## Contributing
 
