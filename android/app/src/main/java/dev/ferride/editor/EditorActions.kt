@@ -12,8 +12,8 @@ interface EditorActions {
     fun cut()
     fun paste()
     fun selectedText(): String
-    /** 0-based line. */
-    fun goToLine(line: Int)
+    /** Zero-based logical line and UTF-16 column. */
+    fun goToLine(line: Int, column: Int = 0)
     /** Collapses the selection (Esc). */
     fun escape()
     /** Selects [start]..[end] (UTF-16) and scrolls it into view. */

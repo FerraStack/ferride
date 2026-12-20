@@ -73,6 +73,23 @@ internal class SourceNavigation(private val state: WorkbenchState) {
         }
     }
 
+    private fun remember(origin: EditPosition) {
+        previous.add(origin)
+        if (previous.size > 32) previous.removeAt(0)
+    }
+
+    fun jumpToLine(line: Int, column: Int) {
+        val tab = state.activeTab ?: return
+        val model = tab.model?.takeUnless { it.isClosed } ?: return
+        val editor = state.editor ?: return
+        val view = editor as? CodeEditorView
+        if (view != null && view.model !== model) return
+        state.lsp.cancelNavigation()
+        val origin = EditPosition(tab, model.version, view?.shownCursors() ?: model.cursors(), view?.captureAnchor())
+        editor.goToLine(line, column)
+        if (model.cursors() != origin.cursors) remember(origin)
+    }
+
     fun visit(location: LspLocation, valid: () -> Boolean) {
         if (!valid() || !location.inside(state.backend.root)) return
         val from = state.activeTab ?: return
@@ -95,8 +112,7 @@ internal class SourceNavigation(private val state: WorkbenchState) {
                 return false
             }
             from.preview = false
-            previous.add(origin)
-            if (previous.size > 32) previous.removeAt(0)
+            remember(origin)
             show(tab, EditPosition(tab, model.version, Cursors(listOf(selection), 0), null))
             return true
         }

@@ -140,7 +140,7 @@ data class ExplorerEdit(val kind: Kind, val parent: String, val target: FileNode
 enum class PaletteMode(val prefix: String, val placeholder: String) {
     Files("", "Search files by name (append : to go to line or @ to go to symbol)"),
     Commands(">", "Search commands"),
-    GotoLine(":", "Type a line number to go to"),
+    GotoLine(":", "Line or line:column"),
     Symbols("@", "Go to symbol in editor"),
     WorkspaceSymbols("#", "Go to symbol in workspace"),
     /** A command's own list ([WorkbenchState.quickPick]), e.g. Change Language Mode. */
@@ -1838,10 +1838,24 @@ class WorkbenchState(
                 }
             }
             PaletteMode.GotoLine -> {
-                val line = q.toIntOrNull()
-                val max = activeModel?.lineCount ?: 0
-                if (line == null) listOf(PaletteItem("Type a line number between 1 and $max to navigate to") {})
-                else listOf(PaletteItem("Go to line $line") { paletteOpen = false; editor?.goToLine(line - 1) })
+                val model = activeModel ?: return listOf(PaletteItem("Open a file first") {})
+                val parts = q.split(':', limit = 2)
+                val line = parts.first().trim().toIntOrNull()
+                val column = if (parts.size == 1) 1 else parts[1].trim().toIntOrNull()
+                if (line == null || line !in 1..model.lineCount) {
+                    listOf(PaletteItem("Line 1–${model.lineCount} or line:column") {})
+                } else {
+                    val max = model.lineEnd(line - 1) - model.lineStart(line - 1) + 1
+                    if (column == null || column !in 1..max) {
+                        listOf(PaletteItem("Line $line · column 1–$max") {})
+                    } else {
+                        val label = if (parts.size == 1) "Go to line $line" else "Go to line $line, column $column"
+                        listOf(PaletteItem(label) {
+                            paletteOpen = false
+                            if (activeModel === model && !model.isClosed) navigation.jumpToLine(line - 1, column - 1)
+                        })
+                    }
+                }
             }
             PaletteMode.Symbols -> {
                 // Go to Symbol in Editor: document order, the container as description.

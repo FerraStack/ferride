@@ -105,7 +105,10 @@ Turn LSP off in Settings before opening an untrusted project.
    If several files match, filter the results by path and select a line.
    **Go Back** (Alt+Left) returns to the previous selection in an unchanged file.
    Only locations inside the current project can be opened. Available actions
-   depend on the server.
+   depend on the server. To use a location from a build log directly, press
+   **Ctrl+G** and type a line number or a line and column, for example
+   **12:4**. Both start at one. Columns use UTF-16 units, like the editor's
+   language server results. **Go Back** returns to the previous selection.
 4. Use **Configure** for the launch error, available commands and runtime notes.
    **Try defaults in order** tries the next candidate if startup fails. **Use**
    pins a particular executable. Enter one literal argument per line. Saving can

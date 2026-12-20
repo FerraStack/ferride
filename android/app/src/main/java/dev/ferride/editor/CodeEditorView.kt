@@ -2427,7 +2427,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         }
     }
 
-    private fun onStickyTouch(event: MotionEvent): Boolean = sticky.onTouch(event, lineHeight, ::goToLine)
+    private fun onStickyTouch(event: MotionEvent): Boolean = sticky.onTouch(event, lineHeight) { goToLine(it) }
 
     /** Restore the viewport as well as the cursors. The keyboard or wrapping may have changed. */
     internal fun returnToEdit(cursors: Cursors, anchor: TopAnchor?) {
@@ -2438,15 +2438,23 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         afterSelectionChange(fromIme = false)
     }
 
-    override fun goToLine(line: Int) {
+    override fun goToLine(line: Int, column: Int) {
         claimSelection()
         val m = liveModel ?: return
         val l = line.coerceIn(0, m.lineCount - 1)
         hideSelectionControls()
         m.sealUndoGroup()
-        m.selection = Sel.caret(m.lineStart(l))
-        // Center the target line.
-        scrollToClamped(0f, rowStartOf(l) * lineHeight - height / 3f)
+        val col = if (column <= 0) 0 else {
+            val text = lineText(l)
+            val requested = column.coerceAtMost(text.length)
+            if (isGraphemeBoundary(text, requested)) requested else graphemes.preceding(requested).coerceAtLeast(0)
+        }
+        clearComposing()
+        preferredX = -1f
+        m.selection = Sel.caret(m.lineStart(l) + col)
+        // Center the visual row containing the requested column, including when wrapped.
+        val row = rowStartOf(l) + if (col == 0) 0 else rowIn(breaksOf(l), col)
+        scrollToClamped(0f, row * lineHeight - height / 3f)
         takeKeyboard()
         afterSelectionChange(fromIme = false)
     }
