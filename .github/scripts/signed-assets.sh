@@ -74,7 +74,7 @@ verify_set() {
   # Test the phone download through the native bridge. Use native x86_64 for
   # the separate upgrade test that exercises the Android terminal and LSP.
   local arch=x86_64
-  if [[ "$ARM_PROBE" == true ]]; then arch=arm64-v8a; fi
+  if [[ "$ARM_PROBE" == true || "$TEST_EDIT" == true ]]; then arch=arm64-v8a; fi
   ln -s "ferride/ferride-foss-$arch-$fe.apk" fe.apk
   ln -s "lomio/lomio-$lo-arm64-v8a.apk" lo.apk
   ln -s "ferrux/ferrux-$fx.apk" fx.apk

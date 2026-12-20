@@ -120,6 +120,8 @@ install_set() {
 }
 if [[ "$TEST_EDIT" == true ]]; then
   install_set updated
+  grep -F 'primaryCpuAbi=arm64-v8a' results/updated-dev.ferride-version.txt
+  grep -F 'primaryCpuAbi=arm64-v8a' results/updated-dev.lomio-version.txt
   bash .github/scripts/emulator-screenshots.sh artifacts/updated/fe.apk results --lomio-only artifacts/updated/lo.apk
   check_crashes
   exit 0
