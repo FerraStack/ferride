@@ -16,6 +16,25 @@ verify_release() {
     if [[ "$repo" != lomio ]]; then
       gh release download "v$version" -R "FerraStack/$repo" -D "$folder" -p '*.aab'
     fi
+    python3 - "$repo" "$version" "$folder" <<'FILES'
+import hashlib, json, sys
+from pathlib import Path
+repo, v, name = sys.argv[1:]
+folder = Path(name)
+if repo == 'ferride':
+    required = {f'ferride-{kind}-{abi}-{v}.apk' for kind in ('foss', 'play') for abi in ('arm64-v8a', 'x86_64')}
+    required.add(f'ferride-play-{v}.aab')
+elif repo == 'lomio':
+    required = {f'lomio-{v}-arm64-v8a.apk'}
+else:
+    required = {f'{repo}-{v}.apk', f'{repo}-{v}.aab'}
+meta = json.loads((folder / 'meta.json').read_text())
+assets = {f['name']: f for f in meta['assets'] if f['state'] == 'uploaded'}
+assert {n for n in assets if n.endswith(('.apk','.aab'))} == required
+sums = (folder / 'SHA256SUMS').read_bytes()
+assert assets['SHA256SUMS']['digest'] == 'sha256:' + hashlib.sha256(sums).hexdigest()
+assert sorted(sums.decode().splitlines()) == sorted(assets[n]['digest'][7:]+'  '+n for n in required)
+FILES
     for file in "$folder"/*.apk "$folder"/*.aab; do
       [[ -f "$file" ]] || continue
       hash="$(jq -er --arg n "${file##*/}" '.assets[]|select(.name==$n)|.digest' "$folder/meta.json")"
@@ -95,6 +114,9 @@ if [[ "$VERSIONS" != baseline ]]; then
   [[ "$VERSIONS" =~ ^([0-9]+\.[0-9]+\.[0-9]+/){3}[0-9]+\.[0-9]+\.[0-9]+$ ]]
   IFS=/ read -r fe lo fx gl <<< "$VERSIONS"
   verify_set updated "$fe" "$lo" "$fx" "$gl"
+  if [[ "$TEST_HISTORY" == true && "$lo" == "1.3.0" ]]; then
+    bash .github/scripts/verify-lomio-repro.sh
+  fi
   if [[ "$PROBE_PERMISSIONS" == true || "$PHONE_CHECK" == true ]]; then exit 0; fi
   if [[ "$TEST_EDIT" == true ]]; then
     curl -fsSL --retry 4 --max-time 420 'https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/ebb2015119c907b064c512bf053e945850b5875f/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf' -o model.gguf
