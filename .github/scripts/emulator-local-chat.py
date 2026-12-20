@@ -612,42 +612,24 @@ def verify():
             time.sleep(1)
         frame("model-picker")
         if access_probe and shell("getprop", "ro.build.version.sdk") == "30":
-            x, y = point(wait(exact_model))
-            time.sleep(1.2)
-            shell("input", "touchscreen", "swipe", x, y, x, y, 130)
+            # The API 30 file list ignores synthetic pointer taps. Use its
+            # hardware keyboard navigation, checking the row before opening.
+            for step in range(20):
+                tree = dump()
+                focus = next((node for node in tree.iter("node") if node.get("focused") == "true"), None)
+                if focus is not None:
+                    rid = focus.get("resource-id", "")
+                    print("DocumentsUI focus", step, rid, focus.get("text"), focus.get("content-desc"), flush=True)
+                    if rid.endswith(":id/item_root") and match(focus, exact_model) is not None:
+                        frame("model-picker-selected")
+                        shell("input", "keyevent", "KEYCODE_ENTER")
+                        time.sleep(2)
+                        break
+                shell("input", "keyevent", "KEYCODE_TAB")
+            else:
+                raise RuntimeError("Cannot focus the file in the Android 11 picker")
         else:
             tap(exact_model)
-        time.sleep(2)
-        root = dump()
-        if match(root, "^Show roots$") is not None and match(root, exact_model) is not None:
-            frame("model-picker-retry")
-            tap(exact_model)
-            time.sleep(3)
-            root = dump()
-            if access_probe and match(root, "^Show roots$") is not None and match(root, exact_model) is not None:
-                # Some API 30 images list shell-created files in the virtual Downloads
-                # collection but can't grant them. Try the same public file in device storage.
-                log = shell("logcat", "-d", "-t", "1000")
-                relevant = [l for l in log.splitlines() if re.search(r"DocumentsUI|DocumentPicker|DocumentsProvider|fileprovider|Permission Denial|MediaProvider|ferride-tiny", l, re.I)]
-                (out / "picker-log.txt").write_text("\n".join(relevant))
-                tap("Show roots")
-                time.sleep(1)
-                root = dump()
-                (out / "roots.xml").write_bytes(ET.tostring(root, encoding="utf-8"))
-                frame("picker-roots")
-                device = match(root, "sdk_gphone|sdk_phone|Android SDK|Pixel [0-9]|Internal storage|^Emulator$")
-                if device is None:
-                    raise RuntimeError("Device storage not found")
-                shell("input", "tap", *point(device))
-                time.sleep(2)
-                frame("picker-storage")
-                tap("^Download$")
-                time.sleep(2)
-                frame("picker-local")
-                tap(exact_model)
-                time.sleep(4)
-                if match(dump(), "^Show roots$") is not None:
-                    raise RuntimeError("Document picker didn't return the public model")
         wait(title, 180)
         frame("local-model")
         print("Lomio: system picker and GGUF import OK", flush=True)
