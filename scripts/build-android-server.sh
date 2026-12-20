@@ -3,7 +3,7 @@
 set -euo pipefail
 
 usage() {
-  echo "Run bash scripts/build-android-server.sh <sqls|taplo> <aarch64|x86_64>" >&2
+  echo "Run bash scripts/build-android-server.sh <sqls|taplo|rust-analyzer> <aarch64|x86_64>" >&2
   exit 2
 }
 
@@ -14,6 +14,10 @@ case "$program" in
   sqls)
     repository=sqls-server/sqls
     revision=7fcf633d482b0ff85001a14e470f1e5c32c94840 # v0.2.48
+    ;;
+  rust-analyzer)
+    repository=rust-lang/rust-analyzer
+    revision=5ec20d044dbf04895877a55921ddc0ae6e73e127 # 2026-10-19
     ;;
   taplo)
     repository=tamasfe/taplo
@@ -42,7 +46,9 @@ git -C "$source_dir" fetch -q --depth=1 "https://github.com/$repository.git" "$r
 git -C "$source_dir" checkout -q --detach FETCH_HEAD
 [[ "$(git -C "$source_dir" rev-parse HEAD)" == "$revision" ]]
 
-if [[ "$program" == taplo ]]; then
+if [[ "$program" == taplo || "$program" == rust-analyzer ]]; then
+  crate=taplo-cli
+  if [[ "$program" == rust-analyzer ]]; then crate=rust-analyzer; fi
   # Resolve the pinned toolchain from Ferride before changing directories.
   tool="$(rustup show active-toolchain | cut -d ' ' -f1)"
   key="${triple^^}"
@@ -55,9 +61,9 @@ if [[ "$program" == taplo ]]; then
       CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_OPT_LEVEL=1 \
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_STRIP=symbols \
       CARGO_TARGET_DIR="$temp/target" \
-      cargo +"$tool" build --locked --release -p taplo-cli --target "$triple" --bin taplo
+      cargo +"$tool" build --locked --release -p "$crate" --target "$triple" --bin "$program"
   )
-  binary=$temp/target/$triple/release/taplo
+  binary=$temp/target/$triple/release/$program
 else
   binary=$temp/sqls
   # The sqlite3 Linux flags include -lpthread. Android provides these functions in libc.

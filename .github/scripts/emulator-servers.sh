@@ -40,6 +40,10 @@ done
 
 if [[ "$TARGET" == device-* ]]; then
   case "$TARGET" in
+    device-rust)
+      bin=rust-analyzer
+      sample=$'mod arithmetic;\nfn main() {\n    let n = arithmetic::double(21);\n}'
+      printf 'main.rs\tRust\t2\t26\trefs\n' > results/cases.tsv ;;
     device-toml)
       bin=taplo
       sample='answer=42'
@@ -59,6 +63,12 @@ if [[ "$TARGET" == device-* ]]; then
   entry="$(cut -f1 results/cases.tsv)"
   printf '%s\n' "$sample" | adb shell -T "run-as dev.ferrux sh -c 'cat > files/home/01-project/$entry'"
   adb shell run-as "$FERRUX" ls -l "files/usr/bin/$bin"
+  if [[ "$TARGET" == device-rust ]]; then
+    printf '%s\n' '{"crates":[{"root_module":"main.rs","edition":"2021","deps":[]}]}' |
+      adb shell -T "run-as dev.ferrux sh -c 'cat > files/home/01-project/rust-project.json'"
+    printf '%s\n' '/// Twice the quantity from a Rust module.' 'pub fn double(n: i32) -> i32 { n * 2 }' |
+      adb shell -T "run-as dev.ferrux sh -c 'cat > files/home/01-project/arithmetic.rs'"
+  fi
 else
   adb shell /system/bin/toybox nc --help 2>&1 | head -8 || true
 python3 -I -B .github/scripts/android-host.py "$TARGET" "$OUT" &
@@ -189,7 +199,9 @@ XY
     log "on-device $bin formatting, phone strip and single-step Ctrl+Z and Ctrl+Y verified"
     continue
   fi
-  test -e "$OUT/$file.didOpen" || fail "No real document open for $file"
+  if [[ "$TARGET" != device-* ]]; then
+    test -e "$OUT/$file.didOpen" || fail "No real document open for $file"
+  fi
   # Navigate using the same logical UTF-16 position as the host compatibility
   # check, including on long lines that wrap in the Android editor.
   sleep 3
@@ -215,5 +227,14 @@ XY
     adb shell input keyevent 111
     sleep 1
   fi
-  test -e "$OUT/$file.position" || fail "no request at the chosen position for $file"
+  if [[ "$TARGET" == device-rust ]]; then
+    run_palette_command "Go%sto%sDefinition"
+    expect_text "Twice the quantity from a Rust module" "opened the defining Rust module"
+    adb exec-out screencap -p > "$OUT/rust-definition.png"
+    run_palette_command "Go%sBack"
+    expect_text "arithmetic::double(21)" "returned to the Rust call"
+    log "rust-analyzer in Ferrux with rust-project.json, definitions, references and return"
+  else
+    test -e "$OUT/$file.position" || fail "no request at the chosen position for $file"
+  fi
 done 3< results/cases.tsv
