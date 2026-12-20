@@ -29,6 +29,14 @@ case "$FERRIDE_LSP_GROUP" in
     kotlin="$(find "$root/kotlin" -type f -name kotlin-language-server -print -quit)"
     chmod +x "$kotlin"
     export PATH="$(dirname "$kotlin"):$PATH"
+    # Supply the distribution's stdlib for the standalone .kt fixture.
+    # A normal Gradle or Maven project will provide its own classpath.
+    stdlib="$(find "$root/kotlin" -type f -name 'kotlin-stdlib-[0-9]*.jar' -print -quit)"
+    [[ -n "$stdlib" ]]
+    export XDG_CONFIG_HOME="$root/kls-config"
+    mkdir -p "$XDG_CONFIG_HOME/kotlin-language-server"
+    printf '#!/bin/sh\necho %q\n' "$stdlib" > "$XDG_CONFIG_HOME/kotlin-language-server/classpath"
+    chmod +x "$XDG_CONFIG_HOME/kotlin-language-server/classpath"
     ;;
   java)
     download 'https://download.eclipse.org/jdtls/milestones/1.64.0/jdt-language-server-1.64.0-202612071418.tar.gz' jdt.tar.gz \

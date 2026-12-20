@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use ferride_lsp::lsp_types::{OneOf, Position, Range, TextDocumentContentChangeEvent, TextDocumentSyncKind};
-use ferride_lsp::{LspClient, LspEvent, server_file_uri};
+use ferride_lsp::{LspClient, LspError, LspEvent, server_file_uri};
 use serde_json::json;
 
 type Case = (String, String, String, String, String, u32, u32);
@@ -70,10 +70,14 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
     let client = LspClient::start_with_closer(
         process.stdout.take().unwrap(),
         process.stdin.take().unwrap(),
-        |evt| {
-            if let LspEvent::ShowMessage { message, .. } = evt {
-                println!("Server: {message}");
+        |evt| match evt {
+            LspEvent::ShowMessage { message, .. } => println!("Server: {message}"),
+            LspEvent::Diagnostics { diagnostics, .. } => {
+                for d in diagnostics.iter().take(3) {
+                    println!("Fixture diagnostic: {}", d.message);
+                }
             }
+            _ => {}
         },
         move || {
             let _ = process.kill();
@@ -110,23 +114,17 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
         None | Some(ferride_lsp::lsp_types::HoverProviderCapability::Simple(false))
     ) {
         let hover = client.hover(uri.clone(), pos)?;
-        println!("Hover text: {}", hover.is_some());
+        let sample: String = hover.as_deref().unwrap_or_default().chars().take(120).collect();
+        println!("Hover text: {sample}");
         useful |= hover.is_some_and(|value| !value.trim().is_empty());
     }
     for references in [false, true] {
-        let hits = client
-            .locations_with(uri.clone(), pos, references, None)
-            .inspect_err(|_| {
-                // Only this synthetic fixture may log the response for diagnosis.
-                let operation = if references { "references" } else { "definition" };
-                let params = json!({
-                    "textDocument":{"uri":uri}, "position":pos, "context":{"includeDeclaration":true}
-                });
-                if let Ok(value) = client.request_raw(&format!("textDocument/{operation}"), params) {
-                    let sample: String = value.to_string().chars().take(800).collect();
-                    eprintln!("{operation} fixture response: {sample}");
-                }
-            })?;
+        let query = || match client.locations_with(uri.clone(), pos, references, None) {
+            // rust-analyzer can invalidate a read when its workspace index first arrives.
+            Err(LspError::Response { code: -32801, .. }) if language == "rust" => Ok(Some(Vec::new())),
+            other => other,
+        };
+        let hits = query()?;
         let method = if references { "References" } else { "Definitions" };
         // Call sites with a known local target. Some servers only finish
         // indexing the new workspace after the first request has returned.
@@ -144,7 +142,7 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(400));
-                rows = client.locations_with(uri.clone(), pos, references, None)?.unwrap_or_default();
+                rows = query()?.unwrap_or_default();
             }
             println!("{method}: {}", rows.len());
             if !rows.iter().any(|r| r.range.start.line == line) {
