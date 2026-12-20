@@ -175,7 +175,9 @@ def verify_snippet_use(before):
     shell("input", "keyevent", 66)
     wait("^Auto Detect$")
     shell("input", "text", "Python")
-    tap("^Python$")
+    # The query itself also has text "Python". Select the filtered row.
+    wait(r"^\(python\)$")
+    shell("input", "keyevent", 66)
     wait("^Open Local Chat$")
     shell("input", "keycombination", 113, 59, 52)
     tap(r"^Installed \(2\)$")

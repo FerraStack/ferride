@@ -623,15 +623,31 @@ node_bounds() {
 # alternates open above the key (so above the keyboard), then pick one.
 audit_symbols_ime() {
   local theme="$1" kl kt kr kb al at ar ab
-  # The alternates popup is a window of its own: dump all windows while it is open.
-  local UI_DUMP_FLAGS=--windows
+  # InputMethodManager can report shown before the IME insets settle,
+  # especially after rotation. Require a visible key at stable coordinates.
+  local UI_DUMP_FLAGS="" bounds="" previous="" ready=false
   adb shell input tap "$lx" "$ly"
   wait_for_ime true
-  read -r kl kt kr kb < <(node_bounds "(") && [ -n "${kl:-}" ] || {
-    echo "::error::The symbols row has no ( key while the keyboard is shown"
+  for _ in {1..10}; do
+    bounds="$(node_bounds "(" || true)"
+    if [[ -n "$bounds" && "$bounds" == "$previous" ]]; then
+      read -r kl kt kr kb <<<"$bounds"
+      if (( kr > kl && kb > kt && kb < sh )); then
+        ready=true
+        break
+      fi
+    fi
+    previous="$bounds"
+    sleep 0.4
+  done
+  if [[ "$ready" != true ]]; then
+    echo "::error::The symbols row has no stable ( key while the keyboard is shown"
+    ui_dump > "$out/failure.xml" || true
     adb exec-out screencap -p > "$out/failure.png" || true
     return 1
-  }
+  fi
+  # The alternates popup lives in a separate window.
+  UI_DUMP_FLAGS=--windows
   adb shell input swipe "$(((kl + kr) / 2))" "$(((kt + kb) / 2))" "$(((kl + kr) / 2))" "$(((kt + kb) / 2))" 1200
   sleep 1
   expect_text '="()"' 'long press on ( opens its alternates'
