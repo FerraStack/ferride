@@ -20,7 +20,7 @@ permissions:
 jobs:
   integration:
     runs-on: ubuntu-24.04
-    timeout-minutes: 26
+    timeout-minutes: 42
     strategy:
       matrix:
         group: ${{ fromJson(inputs.groups) }}
@@ -62,7 +62,11 @@ jobs:
           }
           sign apk/app-play-debug.apk apk/paired.apk dev.ferride.debug
           sign apk/app-debug.apk apk/companion.apk dev.ferrux
+      - name: Cross-compile the native server for the emulator
+        if: startsWith(matrix.group, 'device-')
+        run: bash .github/scripts/android-tools.sh "$TARGET"
       - name: Prepare real Linux servers for this group on the runner
+        if: ${{ !startsWith(matrix.group, 'device-') }}
         run: |
           [[ "$TARGET" =~ ^(java|kotlin|native|tools|go|web|python|pylsp)$ ]]
           if [[ "$TARGET" == native ]]; then

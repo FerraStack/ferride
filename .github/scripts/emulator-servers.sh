@@ -38,7 +38,29 @@ while true; do
   sleep 5
 done
 
-adb shell /system/bin/toybox nc --help 2>&1 | head -8 || true
+if [[ "$TARGET" == device-* ]]; then
+  case "$TARGET" in
+    device-toml)
+      bin=taplo
+      sample='answer=42'
+      printf 'main.toml\tTOML\t0\t0\tformat\n' > results/cases.tsv ;;
+    device-sql)
+      bin=sqls
+      sample='SELECT     1    AS     answer;'
+      printf 'main.sql\tSQL\t0\t0\tformat\n' > results/cases.tsv ;;
+    *) fail "unsupported native group" ;;
+  esac
+  adb shell run-as "$FERRUX" mkdir files/home/01-project
+  adb shell -T "run-as dev.ferrux sh -c 'cat > files/usr/bin/$bin'" < "device-bin/$bin"
+  adb shell run-as "$FERRUX" chmod 700 "files/usr/bin/$bin"
+  local_hash="$(sha256sum "device-bin/$bin"|cut -d' ' -f1)"
+  actual_hash="$(adb shell run-as "$FERRUX" /system/bin/toybox sha256sum "files/usr/bin/$bin"|cut -d' ' -f1)"
+  [[ "$local_hash" == "$actual_hash" ]] || fail 'binary differs on device'
+  entry="$(cut -f1 results/cases.tsv)"
+  printf '%s\n' "$sample" | adb shell -T "run-as dev.ferrux sh -c 'cat > files/home/01-project/$entry'"
+  adb shell run-as "$FERRUX" ls -l "files/usr/bin/$bin"
+else
+  adb shell /system/bin/toybox nc --help 2>&1 | head -8 || true
 python3 -I -B .github/scripts/android-host.py "$TARGET" "$OUT" &
 helper=$!
 trap 'kill "$helper" 2>/dev/null || true' EXIT
@@ -46,6 +68,7 @@ for _ in {1..30}; do
   if [[ -f results/cases.tsv ]]; then break; fi
   sleep 1
 done
+fi
 cat results/cases.tsv
 entry="$(cut -f1 results/cases.tsv | head -1)"
 suite=host
@@ -97,6 +120,28 @@ sys.exit(0 if rows[0] == sys.argv[1] and re.search(r"Language server: .+ [(]read
 }
 while IFS=$'\t' read -r file name line col action <&3; do
   check_file "$file" "$name"
+  if [[ "$action" == format ]]; then
+    log "native $bin formatting a document inside Ferrux"
+    expect_text "$sample" "unformatted initial text"
+    run_palette_command "Format%sDocument"
+    sleep 3
+    ui_dump > "$OUT/formatted.xml"
+    adb exec-out screencap -p > "$OUT/formatted.png"
+    python3 - "$OUT/formatted.xml" "$sample" "$bin" <<'CHECK' || fail "missing formatting result"
+import xml.etree.ElementTree as ET,sys
+nodes = ET.parse(sys.argv[1]).iter("node")
+texts = [n.get("text","") for n in nodes if n.get("class")=="android.widget.EditText"]
+print("after format", texts)
+s = next(v for v in texts if v.strip())
+assert s.strip() != sys.argv[2] and "answer" in s.lower()
+if sys.argv[3]=="taplo":assert s.strip()=="answer = 42"
+else:assert "select" in s.lower() and "1" in s
+CHECK
+    adb shell input keycombination 113 54
+    expect_text "$sample" "Undo restored the exact source"
+    log "on-device $bin formatting and undo verified"
+    continue
+  fi
   test -e "$OUT/$file.didOpen" || fail "No real document open for $file"
   # Navigate using the same logical UTF-16 position as the host compatibility
   # check, including on long lines that wrap in the Android editor.
