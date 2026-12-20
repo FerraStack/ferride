@@ -137,23 +137,56 @@ assert s.strip() != sys.argv[2] and "answer" in s.lower()
 if sys.argv[3]=="taplo":assert s.strip()=="answer = 42"
 else:assert "select" in s.lower() and "1" in s
 CHECK
-    adb shell input keycombination 113 54
-    expect_text "$sample" "Undo restored the exact source"
-    ui_dump > "$OUT/undone.xml"
-    adb shell input keycombination 113 53
-    sleep 1
-    ui_dump > "$OUT/redone.xml"
-    python3 - "$OUT" "$sample" <<'CHECK' || fail "formatting did not round trip"
+    # Capture each stage. One key press must be sufficient, retries only observe UI state.
+    check_snapshot() {
+      local check=$1 expected=$2
+      sleep 1
+      ui_dump > "$OUT/$check.xml"
+      adb exec-out screencap -p > "$OUT/$check.png"
+      adb shell dumpsys input_method | grep -E 'mCurFocusedWindow|mInputShown|mServed|mCurAttribute|mShowInput' > "$OUT/$check-ime.txt" || true
+      adb logcat -d -b main -b system | grep -iE 'ferride|InputMethod|ImeTracker|InputDispatcher|FocusEvent' > "$OUT/$check-focus.txt" || true
+      python3 - "$OUT" "$sample" "$check" "$expected" <<'CHECK' || fail "formatting did not round trip at $check"
 from xml.etree import ElementTree
 from pathlib import Path
 import sys
 def read(state):
     xml = ElementTree.parse(Path(sys.argv[1]) / (state + '.xml'))
-    return next(n.get('text') for n in xml.iter('node') if n.get('class') == 'android.widget.EditText' and n.get('text'))
-assert read('undone') == sys.argv[2] + '\n', repr(read('undone'))
-assert read('redone') == read('formatted'), repr(read('redone'))
+    n = next(n for n in xml.iter('node') if n.get('class') == 'android.widget.EditText' and n.get('text'))
+    print(state, n.get('focused'), repr(n.get('text')))
+    return n.get('text')
+wanted = sys.argv[2] + '\n' if sys.argv[4]=='source' else read('formatted')
+assert read(sys.argv[3]) == wanted
 CHECK
-    log "on-device $bin formatting and single-step undo/redo verified"
+    }
+    adb shell dumpsys input_method | grep -E 'mCurFocusedWindow|mInputShown|mServed|mCurAttribute|mShowInput' > "$OUT/before-ime.txt" || true
+    adb shell input keycombination -t 80 113 54
+    check_snapshot undone source
+    adb shell input keycombination -t 80 113 53
+    check_snapshot redone formatted
+    # Bring up the actual phone strip. Use its buttons, then recheck Ctrl+Z/Y under the IME.
+    read -r ex ey < <(python3 - "$OUT/redone.xml" <<'XY'
+import re,sys,xml.etree.ElementTree as ET
+editor = next(n for n in ET.parse(sys.argv[1]).iter('node') if n.get('class') == 'android.widget.EditText')
+l,t,r,b = map(int,re.findall(r'\d+',editor.attrib['bounds']))
+print((l+r)//2,t+40)
+XY
+)
+    adb shell input tap "$ex" "$ey"
+    expect_text 'content-desc="Undo"' 'visible keyboard extra keys'
+    for button in Undo Redo; do
+      read -r bx by < <(ui_dump | center_of_desc "$button") || fail "missing $button"
+      adb shell input tap "$bx" "$by"
+      if [[ "$button" == Undo ]]; then
+        check_snapshot phone-undo source
+      else
+        check_snapshot phone-redo formatted
+      fi
+    done
+    adb shell input keycombination 113 54
+    check_snapshot keyboard-undo source
+    adb shell input keycombination 113 53
+    check_snapshot keyboard-redo formatted
+    log "on-device $bin formatting, phone strip and single-step Ctrl+Z and Ctrl+Y verified"
     continue
   fi
   test -e "$OUT/$file.didOpen" || fail "No real document open for $file"
