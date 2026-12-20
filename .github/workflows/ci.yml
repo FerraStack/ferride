@@ -7,15 +7,22 @@ on:
         description: "Ferride/Lomio/Ferrux/GitLab Mobile version numbers, or baseline"
         type: string
         default: baseline
+      scenario:
+        description: "Upgrade from the previous releases, or exercise a fresh install with real Qwen and Open VSX"
+        type: choice
+        options: [upgrade, coding]
+        default: upgrade
 permissions:
   contents: read
 concurrency:
-  group: signed-upgrade-${{ github.ref }}-${{ inputs.versions }}
+  group: signed-upgrade-${{ github.ref }}-${{ inputs.versions }}-${{ inputs.scenario }}
   cancel-in-progress: false
 jobs:
   upgrade:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
+    env:
+      TEST_EDIT: ${{ inputs.scenario == 'coding' }}
     name: Verify published releases and Android app updates
     steps:
       - uses: actions/checkout@v7

@@ -41,11 +41,20 @@ verify_set() {
   for apk in {fe,lo,fx,gl}.apk; do test -s "$apk"; done
   cd ../..
 }
-verify_set baseline 1.2.0 1.2.0 1.1.1 1.6.1
+if [[ "$TEST_EDIT" != true ]]; then
+  verify_set baseline 1.2.0 1.2.0 1.1.1 1.6.1
+else
+  [[ "$VERSIONS" != baseline ]]
+fi
 if [[ "$VERSIONS" != baseline ]]; then
   [[ "$VERSIONS" =~ ^([0-9]+\.[0-9]+\.[0-9]+/){3}[0-9]+\.[0-9]+\.[0-9]+$ ]]
   IFS=/ read -r fe lo fx gl <<< "$VERSIONS"
   verify_set updated "$fe" "$lo" "$fx" "$gl"
+  if [[ "$TEST_EDIT" == true ]]; then
+    curl -fsSL --retry 4 --max-time 420 'https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/ebb2015119c907b064c512bf053e945850b5875f/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf' -o model.gguf
+    echo "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32  model.gguf" | sha256sum -c -
+    exit 0
+  fi
   curl -fsSL --retry 4 'https://huggingface.co/mradermacher/llama2.c-stories15M-GGUF/resolve/main/llama2.c-stories15M.Q4_K_M.gguf' -o model.gguf
   echo "212ddc793f14a6f0c90e6c2a8a22dc8138bc6535f4c468fe94954aa4ac7de509  model.gguf" | sha256sum -c -
 fi

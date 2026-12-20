@@ -1,4 +1,4 @@
-"""The official published Android updates with separate signers. Run only on the job's disposable device."""
+"""Google APIs AVD with separately signed GitHub APKs. Run only on the job's disposable device."""
 from pathlib import Path
 import hashlib
 import json
@@ -94,7 +94,7 @@ def verify_edit(before):
         time.sleep(.45)
     wait("^" + re.escape(prompt) + "$")
     tap("^Send locally$")
-    wait("^Send locally$", 480)
+    wait("^Send locally$", 1200)
     if "mInputShown=true" in shell("dumpsys", "input_method"):
         shell("input", "keyevent", 4)
         time.sleep(1)
@@ -305,6 +305,38 @@ def verify_pal_lookup():
     print("PocketPal: Pal JSON through the picker matched the exact file on Hugging Face", flush=True)
 
 
+def verify_shared_pal():
+    # Use the OS share sheet and its real one-file grant, never the source app's private directory.
+    pal = out / "pal_x_v2.0_2026-12-11_15-42-00.json"
+    ref = "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"
+    pal.write_text(json.dumps({
+        "version": "2.0", "id": "review", "name": "X", "defaultModel": {"id": ref, "origin": "hf"},
+        "promptGenerationModel": {"id": "private/server", "origin": "remote"},
+        "systemPrompt": "This must never appear in the model picker or the chat.",
+    }))
+    path = "/sdcard/Download/" + pal.name
+    adb("push", str(pal), path)
+    shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + path)
+    shell("am", "start", "-W", "-a", "android.intent.action.VIEW_DOWNLOADS")
+    x, y = point(wait(r"^pal_x_v2"))
+    shell("input", "swipe", x, y, x, y, 900)
+    tap("^Share$")
+    if match(dump(), "^Lomio") is None:
+        shell("input", "swipe", width // 2, int(height * .90), width // 2, int(height * .13), 520)
+    tap("^Lomio")
+    wait("^Choose a model to view its files")
+    wait("^" + re.escape(ref) + "$")
+    review = dump()
+    assert match(review, "This must never appear|private/server") is None
+    buttons = [node for node in review.iter("node") if node.get("clickable") == "true"
+               and any(child.get("text") == "Find model" for child in node.iter("node"))]
+    assert len(buttons) == 1 and buttons[0].get("enabled") == "true", "No primary action for a unique GGUF"
+    frame("pal-share-review")
+    tap("^Cancel$")
+    wait("^On this device$")
+    print("PocketPal: Android share sheet opened local review; cancelling restored the model list", flush=True)
+
+
 def verify():
     # The real transfer test has left an edited, unsent draft on the screen in Lomio.
     adb("push", str(model), "/sdcard/Download/" + filename, timeout=240)
@@ -355,6 +387,7 @@ def verify():
     if not coding:
         verify_export()
         verify_pal_lookup()
+        verify_shared_pal()
 
     launch(fe)
     if match(dump(), "^Open Local Chat$") is not None:
@@ -368,7 +401,7 @@ def verify():
     tap(r"^android.widget.EditText$", 120)
     shell("input", "text", "Once%supon%sa%stime")
     tap("^Send locally$")
-    wait("^Send locally$", 240)
+    wait("^Send locally$", 540)
     # A final reply is rendered below the assistant label. An empty/error/cancelled stream must fail.
     texts = first_exchange()
     answer = texts[texts.index("Lomio") + 1]

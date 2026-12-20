@@ -22,6 +22,12 @@ install_set() {
   done
   adb shell dumpsys package dev.ferride | grep -F 'dev.ferrux.permission.API: granted=true'
 }
+if [[ "$TEST_EDIT" == true ]]; then
+  install_set updated
+  bash .github/scripts/emulator-screenshots.sh artifacts/updated/fe.apk results --lomio-only artifacts/updated/lo.apk
+  test -z "$(adb logcat -d -b crash | grep -E 'FATAL EXCEPTION|Fatal signal' || true)"
+  exit 0
+fi
 install_set baseline
 for app in dev.ferride dev.lomio dev.ferrux com.cboyxd.gitlab; do start "$app" baseline; done
 python3 -I -B .github/scripts/signed-terminal.py results
