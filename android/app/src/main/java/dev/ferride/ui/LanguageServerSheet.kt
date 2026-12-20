@@ -6,6 +6,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -129,6 +130,7 @@ internal fun LanguageServerSheet(state: WorkbenchState, language: LanguageInfo, 
                     "typescript", "typescriptreact", "javascript" -> "Requires a working Node.js installation with TypeScript and typescript-language-server or @vtsls/language-server."
                     "html", "css", "json" -> "These servers come from vscode-langservers-extracted and require Node.js."
                     "yaml", "shellscript" -> "Requires Node.js and the ${language.server} package."
+                    "sql", "toml" -> "Build ${language.server} for your phone on Linux, then install it in Ferrux. The guide includes commands for ARM64 and x86_64."
                     "java" -> "Requires Eclipse JDT LS and a compatible JDK. JDT LS 1.64 requires JDK 25."
                     "kotlin" -> "Install kotlin-language-server with a compatible JDK. Version 1.3.13 works with JDK 21."
                     else -> "Install a ${language.server} build for Android and your CPU. The executable must be on PATH or configured above."
@@ -153,6 +155,18 @@ internal fun LanguageServerSheet(state: WorkbenchState, language: LanguageInfo, 
             }
             Text("Review and paste it in the terminal, then restart the server in Languages.",
                 fontSize = 12.sp, color = c.descriptionForeground)
+        }
+        if (id == "sql" || id == "toml") {
+            val opener = LocalUriHandler.current
+            val guide = "https://github.com/FerraStack/ferride/blob/main/docs/LOCAL-CODING.md" +
+                "#building-sql-and-toml-servers-for-ferrux"
+            var showLink by remember(id) { mutableStateOf(false) }
+            TextButton(onClick = {
+                runCatching { opener.openUri(guide) }.onFailure { showLink = true }
+            }, modifier = Modifier.testTag("native-server-guide")) {
+                Text("Android build guide on GitHub", color = c.textLinkForeground)
+            }
+            if (showLink) SelectionContainer { Text(guide, fontSize = 13.sp, color = c.descriptionForeground) }
         }
         if (state.ferrux is FerruxStatus.Ready && custom == saved) {
             TextButton(onClick = {

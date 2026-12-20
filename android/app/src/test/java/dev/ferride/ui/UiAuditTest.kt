@@ -20,6 +20,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -715,6 +717,30 @@ class UiAuditTest {
         compose.runOnIdle { assertEquals(command, copied) }
         assertTrue(state.settings.lspServers.isEmpty())
         assertFalse(state.panelVisible)
+        assertNull(state.terminalSession)
+    }
+
+    @Test
+    fun nativeServerSetupShowsTheGuideEvenWithoutABrowser() {
+        val state = WorkbenchState(FakeWorkspaceBackend(), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+        val language = checkNotNull(dev.ferride.workbench.Languages.get("toml"))
+        val guide = "https://github.com/FerraStack/ferride/blob/main/docs/LOCAL-CODING.md" +
+            "#building-sql-and-toml-servers-for-ferrux"
+        val opened = mutableListOf<String>()
+        val unavailable = object : UriHandler {
+            override fun openUri(uri: String) {
+                opened += uri
+                error("No browser")
+            }
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalUriHandler provides unavailable) { LanguageServerSheet(state, language) {} }
+        }
+        compose.runOnIdle { assertTrue(opened.isEmpty()) }
+        compose.onNodeWithTag("native-server-guide").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNode(hasText(guide)).performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf(guide), opened) }
+        assertTrue(state.settings.lspServers.isEmpty())
         assertNull(state.terminalSession)
     }
 

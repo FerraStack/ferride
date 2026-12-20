@@ -184,3 +184,43 @@ The [compatibility suite](../crates/ferride-lsp/tests/servers.json) covers each
 built-in language and alternative command with a real process on Linux. Optional
 Android checks exercise the Ferrux package, permissions, pipes and interface
 separately. A passing host check does not imply an Android package exists.
+
+### Building SQL and TOML servers for Ferrux
+
+The app does not install these servers. If your Ferrux repository has no package
+for your device, you can build [sqls 0.2.48](https://github.com/sqls-server/sqls/tree/7fcf633d482b0ff85001a14e470f1e5c32c94840)
+and [Taplo CLI 0.10.0](https://github.com/tamasfe/taplo/tree/20a9145169437bb1a5629577094f20c01e83369b)
+from source. The [build script](../scripts/build-android-server.sh) checks the
+upstream commit, ELF architecture and 16 KiB alignment. Review build scripts
+before running them. Check the upstream and dependency licenses before
+redistributing any binaries.
+
+Run `uname -m` in Ferrux to identify the device. On Linux x86_64, use a clean
+checkout of Ferride with Git, Bash, Python 3, the Android SDK and its command-line
+tools. Set `ANDROID_HOME` to the SDK directory. Install Go for sqls (CI uses
+Go 1.26) and rustup for Taplo. From the repository root, run the commands for
+the server you want. Replace `aarch64` with `x86_64` for an Intel emulator.
+
+```sh
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;30.0.16248370'
+bash scripts/build-android-server.sh sqls aarch64
+rustup toolchain install
+bash scripts/build-android-server.sh taplo aarch64
+```
+
+Each binary and its SHA-256 file are in `target/android-servers/aarch64/`.
+Transfer them to a new directory inside Ferrux using a connection you trust.
+For example, install `openssh` through `pkg` and use `scp` from Ferrux to fetch
+the files from your build machine. Compare the checksum with the value printed
+on that machine. In the transfer directory run the line for your server.
+If a command is already installed, keep it and use the existing executable.
+
+```sh
+test ! -e "$PREFIX/bin/sqls" && sha256sum -c sqls.sha256 && install -m 700 sqls "$PREFIX/bin/sqls"
+test ! -e "$PREFIX/bin/taplo" && sha256sum -c taplo.sha256 && install -m 700 taplo "$PREFIX/bin/taplo"
+```
+
+Open a `.sql` or `.toml`
+file in a Ferrux project. Choose **Show Languages → Restart** and wait for
+**ready**. Try **Format Document** on `answer=42` in TOML. The result should
+be `answer = 42`. **Undo** restores the original file contents in one step.
