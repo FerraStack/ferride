@@ -33,23 +33,25 @@ start() {
 if [[ "$ARM_PROBE" == true ]]; then
   echo "Native bridge $(adb shell getprop ro.dalvik.vm.native.bridge)"
   check_arm() {
-    local variant=$1 apk=$2 pkg=$3
-    adb install -r "$apk"
+    local variant=$1 apk=$2 pkg=$3 activity="${4:-dev.ferride.MainActivity}" label="${5:-hello-ferride}"
+    adb install -r --abi arm64-v8a "$apk"
+    adb shell dumpsys package "$pkg" | grep 'primaryCpuAbi=arm64-v8a'
     adb logcat -c
-    adb shell am start -W -n "$pkg/dev.ferride.MainActivity"
+    adb shell am start -W -n "$pkg/$activity"
     sleep 10
     adb exec-out screencap -p > "results/$variant.png"
     adb logcat -d > "results/$variant-logcat.txt"
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null || true
     adb exec-out cat /sdcard/ui.xml > "results/$variant.xml" || true
-    if adb shell pidof "$pkg" && grep -q 'hello-ferride' "results/$variant.xml"; then
-      echo "$variant opened the editor" | tee -a results/arm-status.txt
+    if adb shell pidof "$pkg" && grep -q "$label" "results/$variant.xml"; then
+      echo "$variant opened the expected screen" | tee -a results/arm-status.txt
     else
       echo "$variant startup failed" | tee -a results/arm-status.txt
       grep -Ei '(fatal|abort|rust|failed to|SIG[A-Z]{3,}|ndk_translation|libffi|jni|panicked|linker|F DEBUG)' "results/$variant-logcat.txt" | tail -60 || true
     fi
     adb shell am force-stop "$pkg"
   }
+  check_arm terminal artifacts/baseline/fx.apk dev.ferrux dev.ferrux.app.MainActivity "Download and install"
   check_arm baseline artifacts/baseline/fe.apk dev.ferride
   check_arm candidate artifacts/candidate/app-play-arm64-v8a-release.apk dev.ferride.debug
   grep -q 'candidate opened' results/arm-status.txt
