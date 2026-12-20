@@ -29,6 +29,37 @@ fn formatting_replaces_original_ranges_as_one_undoable_transaction() {
 }
 
 #[test]
+fn formatting_a_whole_document_keeps_the_token_selection_and_carets() {
+    let doc = with_selections("SELECT     1    AS     answer;\r\n", &[(0, 0), (12, 11), (26, 26)]);
+    doc.set_selections(doc.selections(), 1);
+    let before = selections_of(&doc);
+    assert!(doc.replace_batch(vec![RangeReplacement {
+        start: 0,
+        end: doc.len_utf16() - 2,
+        text: "SELECT\n    1 AS answer;".into(),
+    }]));
+    assert_eq!(doc.text(), "SELECT\r\n    1 AS answer;\r\n");
+    let after = vec![(0, 0), (13, 12), (20, 20)];
+    assert_eq!(selections_of(&doc), after);
+    assert_eq!(doc.primary_selection_index(), 1);
+    assert!(doc.undo().changed);
+    assert_eq!(selections_of(&doc), before);
+    assert!(doc.redo().changed);
+    assert_eq!(selections_of(&doc), after);
+}
+
+#[test]
+fn formatter_that_changes_code_uses_logical_coordinates_after_the_change() {
+    let doc = with_selections("x=0\n😀 abc", &[(7, 10)]);
+    assert!(doc.replace_batch(vec![RangeReplacement {
+        start: 0,
+        end: doc.len_utf16(),
+        text: "value = 10\n😀 abc\n".into(),
+    }]));
+    assert_eq!(selections_of(&doc), vec![(14, 17)]);
+}
+
+#[test]
 fn ime_style_editing_with_utf16_offsets() {
     // "a😀" : the emoji is 2 UTF-16 units, so the end is offset 3.
     let doc = Document::new("a😀".into(), Some("notes.txt".into()));

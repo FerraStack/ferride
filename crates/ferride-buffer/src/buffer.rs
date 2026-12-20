@@ -478,6 +478,23 @@ impl Buffer {
         Ok(byte_edits)
     }
 
+    /// Formatting is one transaction. A server can replace the whole file even
+    /// for a whitespace change. Keep the selection in the code in that case
+    /// instead of moving every cursor to the end of the replacement.
+    pub fn apply_formatting(&mut self, edits: Vec<Edit>) -> Result<Vec<ByteEdit>, BufferError> {
+        let len = self.len_chars();
+        let full = matches!(edits.as_slice(), [edit] if edit.range.start == 0
+            && edit.range.end > 0 && edit.range.end <= len && len - edit.range.end <= 2
+            && self.rope.slice(edit.range.end..).chars().all(|c| c == '\r' || c == '\n'));
+        let snapshot = full.then(|| (self.rope.clone(), self.selections.clone()));
+        let result = self.apply(edits, EditKind::Other)?;
+        if let Some((before, selections)) = snapshot {
+            let mapped = formatted_selections(&before, &selections, self);
+            self.set_selections_after_edit(mapped);
+        }
+        Ok(result)
+    }
+
     /// Applies one edit per selection (in selection order, each covering its
     /// selection, none overlapping) and leaves every cursor right after its own
     /// insertion. [`apply`](Self::apply) maps positions instead, which hands a
@@ -695,6 +712,55 @@ impl Buffer {
             be,
         )
     }
+}
+
+/// Selections are sorted, so the two streams only have to advance once. Retain
+/// the beginning and end of a selected token even when the formatter adds spaces
+/// around it. If it also rewrites the code, fall back to the old logical row/column.
+fn formatted_selections(before: &Rope, cursors: &Selections, after: &Buffer) -> Selections {
+    let marked = |(_, c): &(usize, char)| !c.is_whitespace();
+    let mut old = before.chars().enumerate().filter(marked).peekable();
+    let mut new = after.rope.chars().enumerate().filter(marked).peekable();
+    let (mut old_end, mut new_end) = (0, 0);
+    let mut aligned = true;
+    let mut locate = |pos: usize, right: bool| {
+        while aligned && old.peek().is_some_and(|&(i, _)| i < pos) {
+            let (i, ch) = old.next().expect("peeked a character");
+            if let Some((j, other)) = new.next()
+                && ch.eq_ignore_ascii_case(&other)
+            {
+                old_end = i + 1;
+                new_end = j + 1;
+            } else {
+                aligned = false;
+            }
+        }
+        if !aligned {
+            let line = before.char_to_line(pos);
+            return after.line_col_to_char(line, pos - before.line_to_char(line));
+        }
+        let next = new.peek().map_or(after.len_chars(), |&(i, _)| i);
+        if right && old.peek().is_some_and(|&(i, _)| i == pos) {
+            next
+        } else {
+            after.snap_out_of_crlf((new_end + (pos - old_end)).min(next))
+        }
+    };
+    let mut ranges = Vec::with_capacity(cursors.len());
+    for sel in cursors.ranges() {
+        let a = locate(sel.start(), true);
+        let z = if sel.is_empty() {
+            a
+        } else {
+            locate(sel.end(), false).max(a)
+        };
+        ranges.push(if sel.anchor <= sel.head {
+            Selection::new(a, z)
+        } else {
+            Selection::new(z, a)
+        });
+    }
+    Selections::new(ranges, cursors.primary_index()).expect("a selection set is nonempty")
 }
 
 /// Maps a pre-edit position through sorted, non-overlapping edits given as

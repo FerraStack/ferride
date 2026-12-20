@@ -955,7 +955,7 @@ impl Document {
             }
             edits.push(Edit::new(a..z, b.normalize_eol(&change.text)));
         }
-        let Ok(edits) = inner.buffer.apply(edits, EditKind::Other) else {
+        let Ok(edits) = inner.buffer.apply_formatting(edits) else {
             return false;
         };
         inner.after_edit(&edits, &self.state);
