@@ -51,9 +51,9 @@ if [[ "$TARGET" == device-* ]]; then
     *) fail "unsupported native group" ;;
   esac
   adb shell run-as "$FERRUX" mkdir files/home/01-project
-  adb shell -T "run-as dev.ferrux sh -c 'cat > files/usr/bin/$bin'" < "device-bin/x86_64/$bin"
+  adb shell -T "run-as dev.ferrux sh -c 'cat > files/usr/bin/$bin'" < "target/android-servers/x86_64/$bin"
   adb shell run-as "$FERRUX" chmod 700 "files/usr/bin/$bin"
-  local_hash="$(sha256sum "device-bin/x86_64/$bin"|cut -d' ' -f1)"
+  local_hash="$(sha256sum "target/android-servers/x86_64/$bin"|cut -d' ' -f1)"
   actual_hash="$(adb shell run-as "$FERRUX" /system/bin/toybox sha256sum "files/usr/bin/$bin"|cut -d' ' -f1)"
   [[ "$local_hash" == "$actual_hash" ]] || fail 'binary differs on device'
   entry="$(cut -f1 results/cases.tsv)"
