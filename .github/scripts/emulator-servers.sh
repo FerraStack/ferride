@@ -98,17 +98,15 @@ sys.exit(0 if rows[0] == sys.argv[1] and re.search(r"Language server: .+ [(]read
 while IFS=$'\t' read -r file name line col action <&3; do
   check_file "$file" "$name"
   test -e "$OUT/$file.didOpen" || fail "No real document open for $file"
-  # Stock Pixel 6 at the default 14 sp font. Tap relative to the code view
-  # so the toolbar and soft keyboard state cannot shift the selected line.
-  sleep 4
-  xml="$(ui_dump)"
-  printf %s "$xml" > "$OUT/$file-editor.xml"
-  top="$(python3 -c '
-import re, sys, xml.etree.ElementTree as ET
-node = next(n for n in ET.fromstring(sys.stdin.read()).iter("node") if n.get("class") == "android.widget.EditText")
-print(re.findall(r"[0-9]+",node.get("bounds"))[1])
-' <<<"$xml")"
-  adb shell input tap "$((173 + col * 23))" "$((top + 30 + line * 60))"
+  # Navigate using the same logical UTF-16 position as the host compatibility
+  # check, including on long lines that wrap in the Android editor.
+  sleep 3
+  adb shell input keycombination 113 35
+  sleep 1
+  adb shell input keyevent 123
+  adb shell input text "$((line + 1)):$((col + 1))"
+  expect_text "Go to line $((line + 1)), column $((col + 1))" "Go to a logical source position"
+  adb shell input keyevent 66
   sleep 2
   if [[ "$action" == refs ]]; then
     adb exec-out screencap -p > "$OUT/$file-cursor.png"
@@ -125,4 +123,5 @@ print(re.findall(r"[0-9]+",node.get("bounds"))[1])
     adb shell input keyevent 111
     sleep 1
   fi
+  test -e "$OUT/$file.position" || fail "no request at the chosen position for $file"
 done 3< results/cases.tsv

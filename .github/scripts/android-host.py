@@ -53,7 +53,11 @@ def serve(connection, argv):
                                 if (project / file).is_file():
                                     (out / (file+".didOpen")).write_text(uri)
                             if method in ("textDocument/definition", "textDocument/references", "textDocument/hover"):
-                                print(method, msg["params"].get("position"), flush=True)
+                                position = msg["params"].get("position")
+                                file = msg["params"]["textDocument"]["uri"].rsplit("/", 1)[-1]
+                                print(method, file, position, flush=True)
+                                if file in positions and position == positions[file]:
+                                    (out / (file + ".position")).write_text(json.dumps(msg["params"]))
             threading.Thread(target=inbound, daemon=True).start()
             while True:
                 data = os.read(proc.stdout.fileno(), 65536)
@@ -82,6 +86,7 @@ def bind(command):
 subprocess.run(["adb","shell","run-as","dev.ferrux","mkdir","files/home/01-project"],check=True)
 rows = []
 tools = set()
+positions = {}
 cases = json.loads(Path("crates/ferride-lsp/tests/servers.json").read_text())
 for group, lang, command, path, code, line, col in cases:
     if group == "native" and lang == "go":
@@ -98,6 +103,7 @@ for group, lang, command, path, code, line, col in cases:
     file = Path(path).name
     (project / file).write_text(code)
     action = "refs" if target != "tools" and lang != "typescriptreact" else "hover"
+    positions[file] = {"line":line, "character":col}
     rows.append(f"{file}\t{names[lang]}\t{line}\t{col}\t{action}\n")
     tools.add(command)
 if target == "native":
