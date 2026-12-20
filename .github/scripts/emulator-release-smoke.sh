@@ -20,7 +20,9 @@ fail() {
   adb logcat -d -t 600 > "$out/release_logcat.txt" || true
   exit 1
 }
-alive() { adb shell pidof dev.ferride.debug > /dev/null || fail "crashed during: $1"; }
+editor=${EDITOR_PACKAGE:-dev.ferride.debug}
+[[ "$editor" == dev.ferride || "$editor" == dev.ferride.debug ]]
+alive() { adb shell pidof "$editor" > /dev/null || fail "crashed during: $1"; }
 ui_dump() {
   for _ in 1 2 3 4 5; do
     adb shell rm -f /sdcard/ui.xml > /dev/null 2>&1 || true
@@ -80,11 +82,11 @@ expect_language_in_panel() {
   [ "$gone" = 1 ] || fail "the status panel did not close: \"$1, Language\" is still on screen: $2"
 }
 
-adb uninstall dev.ferride.debug > /dev/null 2>&1 || true
+if [[ "$editor" == dev.ferride.debug ]]; then adb uninstall "$editor" >/dev/null 2>&1 || true; fi
 adb install -r "$apk"
 adb shell cmd uimode night yes
 adb logcat -c || true
-adb shell am start -W -n dev.ferride.debug/dev.ferride.MainActivity
+adb shell am start -W -n "$editor/dev.ferride.MainActivity"
 sleep 8
 alive "launch"
 # main.rs opens at start; "Rust" in the status panel means libferride_ffi loaded

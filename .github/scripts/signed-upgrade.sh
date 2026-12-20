@@ -30,6 +30,32 @@ start() {
   adb exec-out screencap -p > "results/$stage-$pkg.png"
   adb shell am force-stop "$pkg"
 }
+if [[ "$PHONE_CHECK" == true ]]; then
+  level="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+  [[ "$level" == 35 || "$level" == 36 ]]
+  echo "Native bridge $(adb shell getprop ro.dalvik.vm.native.bridge)"
+  apk=artifacts/updated
+  adb install -r --abi arm64-v8a "$apk/fx.apk"
+  adb install -r --abi arm64-v8a "$apk/lo.apk"
+  adb install -r "$apk/gl.apk"
+  adb shell pm grant dev.ferrux android.permission.POST_NOTIFICATIONS
+  for pkg in dev.ferrux dev.lomio com.cboyxd.gitlab; do
+    if [[ "$pkg" != com.cboyxd.gitlab ]]; then
+      adb shell dumpsys package "$pkg" | grep -F 'primaryCpuAbi=arm64-v8a'
+    fi
+    start "$pkg" "api-$level"
+    check_crashes
+  done
+  flavor=foss
+  if [[ "$level" == 35 ]]; then flavor=play; fi
+  EDITOR_PACKAGE=dev.ferride bash .github/scripts/emulator-release-smoke.sh \
+    "$apk"/ferride/ferride-$flavor-arm64-v8a-*.apk results
+  adb shell dumpsys package dev.ferride | grep -F 'primaryCpuAbi=arm64-v8a'
+  adb shell dumpsys package dev.ferride | grep -F 'dev.ferrux.permission.API: granted=true'
+  check_crashes
+  echo "Verified signed Android $level APKs using ARM64 translation and $flavor editor"
+  exit 0
+fi
 if [[ "$ARM_PROBE" == true ]]; then
   echo "Native bridge $(adb shell getprop ro.dalvik.vm.native.bridge)"
   check_arm() {
