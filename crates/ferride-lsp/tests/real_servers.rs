@@ -113,6 +113,12 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
         println!("Hover text: {}", hover.is_some());
         useful |= hover.is_some_and(|value| !value.trim().is_empty());
     }
+    for references in [false, true] {
+        if let Some(hits) = client.locations_with(uri.clone(), pos, references, None)? {
+            let method = if references { "References" } else { "Definitions" };
+            println!("{method}: {}", hits.len());
+        }
+    }
     if caps.completion_provider.is_some() {
         let results = client.completion(uri.clone(), pos)?;
         println!("Completion items: {}", results.len());

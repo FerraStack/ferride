@@ -32,6 +32,8 @@ fn spawn_mock(stream: UnixStream) -> thread::JoinHandle<Vec<Value>> {
                             "textDocumentSync": {"openClose": true, "change": 2, "save":{"includeText":true}},
                             "completionProvider": {"triggerCharacters": ["."]},
                             "hoverProvider": true,
+                            "definitionProvider": {},
+                            "referencesProvider": true,
                             "codeActionProvider": {"codeActionKinds": ["quickfix"]},
                             "documentFormattingProvider": true
                         },
@@ -87,6 +89,28 @@ fn spawn_mock(stream: UnixStream) -> thread::JoinHandle<Vec<Value>> {
                             "isIncomplete": false,
                             "items": [{"label": format!("item{line}")}, {"label": "println!"}]
                         }}),
+                    );
+                }
+                Some("textDocument/definition") => {
+                    let start = json!({"line": 4, "character": 3});
+                    let end = json!({"line": 4, "character": 6});
+                    send(
+                        &mut writer,
+                        json!({"jsonrpc": "2.0", "id": id, "result": [{
+                            "targetUri": "file:///root/lib.rs",
+                            "targetRange": {"start": {"line": 4, "character": 0}, "end": end},
+                            "targetSelectionRange": {"start": start, "end": end}
+                        }]}),
+                    );
+                }
+                Some("textDocument/references") => {
+                    assert_eq!(msg["params"]["context"]["includeDeclaration"], true);
+                    let p = &msg["params"]["position"];
+                    send(
+                        &mut writer,
+                        json!({"jsonrpc": "2.0", "id": id, "result": [{
+                            "uri": msg["params"]["textDocument"]["uri"], "range": {"start": p, "end": p}
+                        }]}),
                     );
                 }
                 Some("textDocument/hover") => send(
@@ -175,6 +199,13 @@ fn full_session_against_mock_server() {
 
     let hover = client.hover(uri.clone(), Position::new(0, 4)).unwrap();
     assert_eq!(hover.as_deref(), Some("**fn** main()"));
+    let position = Position::new(0, 4);
+    let definitions = client.locations_with(uri.clone(), position, false, None).unwrap().unwrap();
+    assert_eq!(definitions[0].uri.as_str(), "file:///root/lib.rs");
+    assert_eq!(definitions[0].range.start, Position::new(4, 3));
+    let uses = client.locations_with(uri.clone(), position, true, None).unwrap().unwrap();
+    assert_eq!(uses[0].uri, uri);
+    assert_eq!(uses[0].range.start, position);
 
     let edits = client.formatting(uri.clone(), 4, true).unwrap();
     assert_eq!(edits.len(), 1);
@@ -218,6 +249,8 @@ fn full_session_against_mock_server() {
             "textDocument/didSave",
             "textDocument/completion",
             "textDocument/hover",
+            "textDocument/definition",
+            "textDocument/references",
             "textDocument/formatting",
             "broken",
             "never",

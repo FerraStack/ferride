@@ -560,6 +560,11 @@ fn client_capabilities() -> ClientCapabilities {
                 ..Default::default()
             }),
             code_action: Some(crate::actions::capabilities()),
+            definition: Some(lsp_types::GotoCapability {
+                dynamic_registration: Some(false),
+                link_support: Some(true),
+            }),
+            references: Some(lsp_types::ReferenceClientCapabilities::default()),
             completion: Some(CompletionClientCapabilities::default()),
             hover: Some(HoverClientCapabilities {
                 content_format: Some(vec![MarkupKind::Markdown, MarkupKind::PlainText]),

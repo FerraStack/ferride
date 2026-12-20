@@ -13,6 +13,7 @@
 mod actions;
 mod client;
 pub mod codec;
+mod navigation;
 
 pub use actions::diagnostic_context;
 pub use client::{CancelToken, LspClient, LspError, LspEvent};

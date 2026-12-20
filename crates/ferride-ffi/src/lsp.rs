@@ -27,6 +27,46 @@ pub struct LspDiagnostic {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LspLocation {
+    pub path: String,
+    pub start_line: i32,
+    pub start_column: i32,
+    pub end_line: i32,
+    pub end_column: i32,
+}
+
+impl LspLocation {
+    /// A server may point at a virtual document, URL or a file outside the project.
+    /// Convert only absolute local file paths. Kotlin also checks the current root.
+    fn from_location(location: ferride_lsp::lsp_types::Location) -> Option<Self> {
+        let uri = location.uri.as_str();
+        let raw = uri
+            .strip_prefix("file://localhost")
+            .or_else(|| uri.strip_prefix("file://"))
+            .or_else(|| uri.strip_prefix("file:"))?;
+        if !raw.starts_with('/') || raw.contains(['?', '#']) || raw.len() > 12_288 {
+            return None;
+        }
+        let path = percent_decode(raw);
+        let range = location.range;
+        if path.contains(['\\', '\u{fffd}'])
+            || path.chars().any(char::is_control)
+            || path[1..].split('/').any(|s| matches!(s, "" | "." | ".."))
+            || range.start > range.end
+        {
+            return None;
+        }
+        Some(Self {
+            path,
+            start_line: range.start.line.try_into().ok()?,
+            start_column: range.start.character.try_into().ok()?,
+            end_line: range.end.line.try_into().ok()?,
+            end_column: range.end.character.try_into().ok()?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct LspCompletion {
     pub label: String,
     pub detail: Option<String>,
@@ -390,6 +430,30 @@ impl LspSession {
         )?)
     }
 
+    /// Cancellable navigation. The extra result lets the picker indicate truncation.
+    pub fn locations(
+        &self,
+        path: String,
+        line: i32,
+        column: i32,
+        references: bool,
+        cancel: Arc<LspCancellation>,
+    ) -> Result<Option<Vec<LspLocation>>, FerrideError> {
+        let rows = self.client.locations_with(
+            self.uri(&path)?,
+            Position::new(line.max(0) as u32, column.max(0) as u32),
+            references,
+            Some(&cancel.token),
+        )?;
+        Ok(rows.map(|locations| {
+            locations
+                .into_iter()
+                .filter_map(LspLocation::from_location)
+                .take(501)
+                .collect()
+        }))
+    }
+
     /// Blocking; call off the UI thread.
     pub fn formatting(
         &self,
@@ -468,6 +532,33 @@ impl LspCancellation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation_only_accepts_local_absolute_files() {
+        let convert = |s: &str| {
+            LspLocation::from_location(ferride_lsp::lsp_types::Location::new(
+                s.parse().unwrap(),
+                Range::default(),
+            ))
+            .map(|loc| loc.path)
+        };
+        assert_eq!(convert("file:///a%20b/%23.rs").unwrap(), "/a b/#.rs");
+        assert_eq!(convert("file:/a.kt").unwrap(), "/a.kt");
+        assert_eq!(convert("file://localhost/x.py").unwrap(), "/x.py");
+        for bad in [
+            "https://host/a",
+            "file://host/a",
+            "file:///a%00.txt",
+            "file:///a/%2E%2E/x",
+            "file:///a/./b",
+            "file:///x?k",
+            "file:/a#f",
+            "file:///a/%ff",
+            "jar:file:///j.jar!/Foo.java",
+        ] {
+            assert!(convert(bad).is_none(), "{bad}");
+        }
+    }
 
     #[test]
     fn decode_paths() {
