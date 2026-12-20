@@ -14,6 +14,33 @@ start() {
   adb exec-out screencap -p > "results/$stage-$pkg.png"
   adb shell am force-stop "$pkg"
 }
+if [[ "$PROBE_PERMISSIONS" == true ]]; then
+  level="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+  [[ "$level" == 30 || "$level" == 31 ]]
+  for stage in baseline updated; do
+    path="artifacts/$stage"
+    [[ -d "$path" ]] || continue
+    adb install -r "$path/fx.apk"
+    start dev.ferrux "$stage"
+    for flavor in foss play; do
+      adb install -r "$path"/ferride/ferride-"$flavor"-x86_64-*.apk
+      start dev.ferride "$stage-$flavor"
+      adb shell dumpsys package dev.ferride | grep -F 'dev.ferrux.permission.API' | tee "results/$stage-$flavor-permission.txt"
+      if [[ "$level" == 30 ]]; then
+        if grep -q 'granted=true' "results/$stage-$flavor-permission.txt"; then
+          echo "::error::Unexpected access on Android 11 with different production certificates"
+          exit 1
+        fi
+        echo "Android 11 · $stage $flavor: Ferrux correctly unavailable with distinct signing keys"
+      else
+        grep -q 'granted=true' "results/$stage-$flavor-permission.txt"
+        echo "Android 12 · $stage $flavor: Ferrux recognized the production Ferride signer"
+      fi
+    done
+  done
+  test -z "$(adb logcat -d -b crash | grep -E 'FATAL EXCEPTION|Fatal signal' || true)"
+  exit 0
+fi
 install_set() {
   local stage=$1
   for key in fe fx gl lo; do adb install -r "artifacts/$stage/$key.apk"; done

@@ -8,9 +8,9 @@ on:
         type: string
         default: baseline
       scenario:
-        description: "Upgrade from the previous releases, or exercise a fresh install with real Qwen and Open VSX"
+        description: "Upgrade, exercise a fresh installation with Qwen and Open VSX, or check Android 11/12 permissions"
         type: choice
-        options: [upgrade, coding]
+        options: [upgrade, coding, permissions-30, permissions-31]
         default: upgrade
 permissions:
   contents: read
@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 55
     env:
       TEST_EDIT: ${{ inputs.scenario == 'coding' }}
+      PROBE_PERMISSIONS: ${{ startsWith(inputs.scenario, 'permissions-') }}
     name: Verify published releases and Android app updates
     steps:
       - uses: actions/checkout@v7
@@ -44,7 +45,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 34
+          api-level: ${{ inputs.scenario == 'permissions-30' && '30' || inputs.scenario == 'permissions-31' && '31' || '34' }}
           arch: x86_64
           target: google_apis
           profile: pixel_6
