@@ -34,9 +34,12 @@ width, height = (int(n) for n in re.findall(r"(\d+)x(\d+)", shell("wm", "size"))
 def dump():
     for _ in range(4):
         try:
-            shell("rm", "-f", "/sdcard/local-chat.xml")
-            shell("uiautomator", "dump", "/sdcard/local-chat.xml")
-            root = ET.fromstring(adb("exec-out", "cat", "/sdcard/local-chat.xml"))
+            # Public storage can be the directory DocumentsUI is currently watching.
+            # Keep test dumps outside the picker's list so it never refreshes mid-tap.
+            xml = "/data/local/tmp/ferrastack-chat-ui.xml"
+            shell("rm", "-f", xml)
+            shell("uiautomator", "dump", xml)
+            root = ET.fromstring(adb("exec-out", "cat", xml))
             # The stock launcher can hang during a cold AVD boot. Only dismiss
             # the unrelated launcher prompt. App ANRs remain fatal.
             if match(root, r"^Pixel Launcher isn't responding$") is not None:
@@ -608,7 +611,12 @@ def verify():
             tap("^List view$")
             time.sleep(1)
         frame("model-picker")
-        tap(exact_model)
+        if access_probe and shell("getprop", "ro.build.version.sdk") == "30":
+            x, y = point(wait(exact_model))
+            time.sleep(1.2)
+            shell("input", "touchscreen", "swipe", x, y, x, y, 130)
+        else:
+            tap(exact_model)
         time.sleep(2)
         root = dump()
         if match(root, "^Show roots$") is not None and match(root, exact_model) is not None:
