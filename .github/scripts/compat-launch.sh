@@ -10,7 +10,7 @@ case "${0##*/}" in
     ;;
   marksman)
     export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
-    export DOTNET_ROOT="$(dirname "$(find "$base" -name dotnet -type f | head -1)")"
+    export DOTNET_ROOT="$base/lib/dotnet"
     test -f "$DOTNET_ROOT/dotnet"
     export LD_LIBRARY_PATH="$DOTNET_ROOT:$LD_LIBRARY_PATH"
     exec /system/bin/linker64 "$DOTNET_ROOT/dotnet" "$base/lib/marksman/marksman.dll" "$@"

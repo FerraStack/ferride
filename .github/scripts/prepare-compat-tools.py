@@ -57,7 +57,7 @@ for group in ("bin", "lib", "share/dotnet", "opt/dotnet"):
                 continue
         elif not item.is_file():
             continue
-        if group == "bin" and item.name not in ("clangd", "dotnet"):
+        if group == "bin" and item.name != "clangd":
             continue
         if item.suffix in (".a", ".la", ".jmod") or item.name == "src.zip":
             continue
