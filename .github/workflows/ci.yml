@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       versions:
-        description: "Ferride/Lomio/Ferrux/GitLab Mobile version numbers, or baseline"
+        description: "Ferride/Lomio/Ferrux/GitLab Mobile version numbers, baseline, or lomio (history only)"
         type: string
         default: baseline
       editor:
@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 55
     env:
+      LOMIO_ONLY: ${{ inputs.scenario == 'history' && inputs.versions == 'lomio' }}
       TEST_HISTORY: ${{ inputs.scenario == 'history' }}
       GITLAB_TABS: ${{ inputs.scenario == 'tabs-35' }}
       PHONE_CHECK: ${{ startsWith(inputs.scenario, 'phone-') }}

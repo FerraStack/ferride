@@ -143,6 +143,12 @@ if [[ "$PROBE_PERMISSIONS" == true ]]; then
 fi
 install_set() {
   local stage=$1
+  if [[ "$LOMIO_ONLY" == true ]]; then
+    adb install -r "artifacts/$stage/lo.apk"
+    adb shell dumpsys package dev.lomio | grep -E 'versionName=|versionCode=|primaryCpuAbi=' | tee "results/$stage-dev.lomio-version.txt"
+    grep -F 'primaryCpuAbi=arm64-v8a' "results/$stage-dev.lomio-version.txt"
+    return
+  fi
   for key in fe fx gl lo; do adb install -r "artifacts/$stage/$key.apk"; done
   for p in dev.ferride dev.ferrux com.cboyxd.gitlab dev.lomio; do
     adb shell dumpsys package "$p" | grep -E 'versionName=|versionCode=|primaryCpuAbi=' | tee "results/$stage-$p-version.txt"

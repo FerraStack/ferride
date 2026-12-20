@@ -107,6 +107,16 @@ verify_set() {
   for apk in {fe,lo,fx,gl}.apk; do test -s "$apk"; done
   cd ../..
 }
+if [[ "$LOMIO_ONLY" == true ]]; then
+  for pair in baseline:1.2.0 updated:1.3.0; do
+    verify_release lomio "${pair#*:}" dev.lomio c446124ae30802f97a63b9f81c9396ff11118328263f2e918a728018ab1c2572 "${pair%:*}"
+    ln -s "lomio/lomio-${pair#*:}-arm64-v8a.apk" "artifacts/${pair%:*}/lo.apk"
+  done
+  bash .github/scripts/verify-lomio-repro.sh
+  curl -fsSL --retry 4 'https://huggingface.co/mradermacher/llama2.c-stories15M-GGUF/resolve/main/llama2.c-stories15M.Q4_K_M.gguf' -o model.gguf
+  echo "212ddc793f14a6f0c90e6c2a8a22dc8138bc6535f4c468fe94954aa4ac7de509  model.gguf" | sha256sum -c -
+  exit 0
+fi
 if [[ "$TEST_EDIT" != true && "$PHONE_CHECK" != true ]]; then
   verify_set baseline 1.2.0 1.2.0 1.1.1 1.6.1
 else
