@@ -93,24 +93,33 @@ expect_language_in_panel "Rust" "language of main.rs (native document)"
 adb exec-out screencap -p > "$out/emulator_release_editor_dark.png"
 
 # Quick Open (Ctrl+P): open web/app.ts. Key codes: CTRL_LEFT=113, SHIFT_LEFT=59, P=44, ENTER=66, ESCAPE=111.
-adb shell input keycombination 113 44
-sleep 1
-adb shell input text "app"
-sleep 1
-adb shell input keyevent 66
-sleep 2
+quick_file() {
+  local query=$1 filename=$2
+  adb shell input keycombination 113 44
+  expect_part "Search files by name" "Quick Open is ready before typing"
+  adb shell input text "$query"
+  expect_part "text=\"$filename\"" "Quick Open found the requested file"
+  adb shell input keyevent 66
+  sleep 2
+}
+quick_file app app.ts
 alive "Quick Open"
 expect_language_in_panel "TypeScript" "language after opening app.ts"
 
 # Command Palette (Ctrl+Shift+P).
 open_commands() {
-  local attempt
+  local attempt dump
   adb shell input keycombination 113 59 44
   for attempt in 1 2 3; do
     sleep 1
-    if grep -Eq 'Search commands|Focus Problems|Change File Encoding|Change Language Mode' <<<"$(ui_dump)"; then
+    dump="$(ui_dump || true)"
+    if grep -Eq 'Search commands|Focus Problems|Change File Encoding|Change Language Mode' <<<"$dump"; then
       adb shell input keyevent 123
       return 0
+    fi
+    if grep -Fq "Search files by name" <<<"$dump"; then
+      adb shell input keyevent 111
+      sleep 1
     fi
     tap_matching 'content-desc="Show All Commands"' || true
   done
@@ -222,12 +231,7 @@ use_imported_snippet() {
 }
 
 # A Rust file is open, so the import has a language and Insert Snippet lists Rust snippets.
-adb shell input keycombination 113 44
-sleep 1
-adb shell input text "main"
-sleep 1
-adb shell input keyevent 66
-sleep 2
+quick_file main main.rs
 expect_language_in_panel "Rust" "language after opening main.rs"
 
 import_through_picker rust.json "Imported 1 snippet for Rust" emulator_release_import_ok_dark
