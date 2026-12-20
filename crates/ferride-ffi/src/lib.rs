@@ -138,10 +138,24 @@ pub unsafe extern "system" fn JNI_OnLoad(
     }
     unsafe {
         ferrux_jni_core::on_load(vm, "ferride_ffi", |env| {
-            log::info!("armtrace: attached");
-            let outcome = ferrux_jni_core::register_terminal_natives(env, ferrux_jni_core::TERMINAL_CLASS);
-            log::info!("armtrace: registered={}", outcome.is_ok());
-            outcome
+            use ferrux_jni_core::{TERMINAL_CLASS, TERMINAL_NATIVES};
+            use jni::errors::{Error, jni_error_code_to_result};
+
+            if env.exception_occurred().is_some() {
+                return Err(Error::JavaException);
+            }
+            let raw = env.get_raw();
+            let class = ((**raw).v1_1.FindClass)(raw, TERMINAL_CLASS.as_ptr());
+            if class.is_null() || env.exception_occurred().is_some() {
+                return Err(Error::NullPtr("Ferrux TerminalNative"));
+            }
+            let result = ((**raw).v1_1.RegisterNatives)(
+                raw,
+                class,
+                TERMINAL_NATIVES.as_ptr().cast(),
+                TERMINAL_NATIVES.len() as jni::sys::jint,
+            );
+            jni_error_code_to_result(result)
         })
     }
 }

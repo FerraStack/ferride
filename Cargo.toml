@@ -83,6 +83,6 @@ dbg_macro = "warn"
 # Kotlin bindings are generated from the unstripped host build instead.
 [profile.release]
 opt-level = 3
-lto = "thin"
-codegen-units = 4
+lto = "fat"
+codegen-units = 1
 strip = "symbols"
