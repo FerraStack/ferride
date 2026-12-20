@@ -51,9 +51,9 @@ if [[ "$TARGET" == device-* ]]; then
     *) fail "unsupported native group" ;;
   esac
   adb shell run-as "$FERRUX" mkdir files/home/01-project
-  adb shell -T "run-as dev.ferrux sh -c 'cat > files/usr/bin/$bin'" < "device-bin/$bin"
+  adb shell -T "run-as dev.ferrux sh -c 'cat > files/usr/bin/$bin'" < "device-bin/x86_64/$bin"
   adb shell run-as "$FERRUX" chmod 700 "files/usr/bin/$bin"
-  local_hash="$(sha256sum "device-bin/$bin"|cut -d' ' -f1)"
+  local_hash="$(sha256sum "device-bin/x86_64/$bin"|cut -d' ' -f1)"
   actual_hash="$(adb shell run-as "$FERRUX" /system/bin/toybox sha256sum "files/usr/bin/$bin"|cut -d' ' -f1)"
   [[ "$local_hash" == "$actual_hash" ]] || fail 'binary differs on device'
   entry="$(cut -f1 results/cases.tsv)"
@@ -139,7 +139,21 @@ else:assert "select" in s.lower() and "1" in s
 CHECK
     adb shell input keycombination 113 54
     expect_text "$sample" "Undo restored the exact source"
-    log "on-device $bin formatting and undo verified"
+    ui_dump > "$OUT/undone.xml"
+    adb shell input keycombination 113 53
+    sleep 1
+    ui_dump > "$OUT/redone.xml"
+    python3 - "$OUT" "$sample" <<'CHECK' || fail "formatting did not round trip"
+from xml.etree import ElementTree
+from pathlib import Path
+import sys
+def read(state):
+    xml = ElementTree.parse(Path(sys.argv[1]) / (state + '.xml'))
+    return next(n.get('text') for n in xml.iter('node') if n.get('class') == 'android.widget.EditText' and n.get('text'))
+assert read('undone') == sys.argv[2] + '\n', repr(read('undone'))
+assert read('redone') == read('formatted'), repr(read('redone'))
+CHECK
+    log "on-device $bin formatting and single-step undo/redo verified"
     continue
   fi
   test -e "$OUT/$file.didOpen" || fail "No real document open for $file"

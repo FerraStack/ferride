@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Source-built real servers for a disposable Android x86_64 emulator. No binaries uploaded.
+# Source-built real servers for Android phones and a disposable x86_64 emulator. No binaries uploaded.
 set -euo pipefail
 case "$1" in
   device-sql)
@@ -24,7 +24,7 @@ ndk=30.0.16248370
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" >/dev/null
 toolchain=$ANDROID_HOME/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
 triple=$arch-linux-android
-output=$PWD/device-bin
+output=$PWD/device-bin/$arch
 mkdir -p "$output"
 source_dir=$RUNNER_TEMP/$program
 if [[ ! -d "$source_dir" ]]; then
@@ -63,4 +63,14 @@ else
 fi
 file "$output/$program"
 "$toolchain/llvm-readelf" -d "$output/$program" | grep NEEDED
+python3 - "$toolchain/llvm-readelf" "$output/$program" "$arch" <<'CHECK'
+import subprocess, sys
+elf, exe, arch = sys.argv[1:]
+header = subprocess.check_output([elf, '-h', exe], text=True)
+assert ('AArch64' if arch == 'aarch64' else 'X86-64') in header, header
+loads = subprocess.check_output([elf, '-lW', exe], text=True).splitlines()
+align = [int(line.split()[-1],16) for line in loads if line.strip().startswith('LOAD ')]
+assert len(align) and min(align) >= 16384, align
+print('Android', arch, 'load alignments', align)
+CHECK
 sha256sum "$output/$program"

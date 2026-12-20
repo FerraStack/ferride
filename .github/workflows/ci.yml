@@ -64,7 +64,9 @@ jobs:
           sign apk/app-debug.apk apk/companion.apk dev.ferrux
       - name: Cross-compile the native server for the emulator
         if: startsWith(matrix.group, 'device-')
-        run: bash .github/scripts/android-tools.sh "$TARGET"
+        run: |
+          bash .github/scripts/android-tools.sh "$TARGET" aarch64
+          bash .github/scripts/android-tools.sh "$TARGET" x86_64
       - name: Prepare real Linux servers for this group on the runner
         if: ${{ !startsWith(matrix.group, 'device-') }}
         run: |
