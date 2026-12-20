@@ -532,6 +532,13 @@ def verify():
     before = editor_text() if coding else None
     if replacing:
         assert before.splitlines()[0] == "use std::collections::HashMap;"
+        # Opening the tab after a cold start does not automatically give the editor
+        # keyboard focus. Put the caret on its first line before using Shift+End.
+        field = wait("^android.widget.EditText$")
+        x0, y0, x1, y1 = map(int, re.findall(r"-?\d+", field.get("bounds")))
+        shell("input", "tap", x0 + (x1 - x0) // 3, y0 + int(height * .012))
+        time.sleep(1)
+        assert wait("^android.widget.EditText$").get("focused") == "true"
         shell("input", "keyevent", 122)  # Home on the first line of the sample file
         shell("input", "keycombination", 59, 123)  # Shift+End selects exactly this line
         time.sleep(.6)
