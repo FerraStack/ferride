@@ -106,6 +106,27 @@ def editor_text():
     return wait("^android.widget.EditText$").get("text")
 
 
+def verify_offline(stage):
+    # Only inside this one-shot AVD. Use the platform's network state and
+    # ordinary settings. A working default network invalidates this check.
+    assert shell("getprop", "ro.kernel.qemu") == "1"
+    if stage == "before":
+        shell("cmd", "connectivity", "airplane-mode", "enable")
+        shell("svc", "wifi", "disable")
+        shell("svc", "data", "disable")
+    for _ in range(12):
+        time.sleep(1)
+        report = shell("dumpsys", "connectivity")
+        lines = [l.strip() for l in report.splitlines() if "active default network" in l.lower()]
+        ready = shell("settings", "get", "global", "airplane_mode_on") == "1"
+        if ready and lines and all(re.search(r":\s*(none|null|-1)$", l, flags=re.I) for l in lines):
+            result = "Airplane mode on. " + ", ".join(lines)
+            print("Local Chat", stage, result, flush=True)
+            (out / ("offline-" + stage + ".txt")).write_text(result + "\n")
+            return
+    raise AssertionError(("Cannot confirm an offline device", ready, lines))
+
+
 def verify_edit(before):
     wait("^Edit$", 150)
     if match(dump(), "^Attach code$") is not None:
@@ -508,6 +529,8 @@ def verify():
         verify_pal_lookup()
         verify_shared_pal()
 
+    if replacing:
+        verify_offline("before")
     launch(fe)
     if match(dump(), "^Open Local Chat$") is not None:
         tap("^Open Local Chat$")
@@ -515,7 +538,9 @@ def verify():
     tap(title)
     if coding:
         verify_edit(before)
-        if not replacing:
+        if replacing:
+            verify_offline("after")
+        else:
             verify_snippet_use(before)
         return
     tap(r"^android.widget.EditText$", 120)
