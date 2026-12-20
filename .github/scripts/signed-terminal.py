@@ -86,7 +86,7 @@ def setup():
         if match(root, "Try again") is not None and retries:
             tap("Try again")
             retries -= 1
-        if match(root, r"~\s*\$\s*$|^New session$|^Sessions$") or "dev.ferrux.terminal.TerminalView" in shell("dumpsys", "activity", "top"):
+        if match(root, r"~\s*\$\s*$|^New session$|^Sessions$") is not None or "dev.ferrux.terminal.TerminalView" in shell("dumpsys", "activity", "top"):
             break
         time.sleep(4)
     else:
