@@ -5,6 +5,22 @@ set -euo pipefail
 trap 'adb exec-out screencap -p > results/last.png || true; adb logcat -d -b crash > results/crash.txt || true' EXIT
 adb shell getprop ro.product.cpu.abilist | tee results/abi.txt
 adb shell settings put global hide_error_dialogs 1
+check_crashes() {
+  # The API 30 system image can start an unrelated music app on boot.
+  # All native and unattributed crashes still fail. Save the complete log.
+  adb logcat -d -b crash > results/crash.txt
+  python3 - <<'CHECKCRASH'
+from pathlib import Path
+import re
+log = Path("results/crash.txt").read_text(errors="replace")
+for crash in re.split(r"(?=FATAL EXCEPTION|Fatal signal)", log)[1:]:
+    process = re.search(r"Process: ([^,\n]+), PID:", crash)
+    if crash.startswith("FATAL EXCEPTION") and process and process[1] == "com.google.android.apps.youtube.music":
+        print("Unrelated crash in the bundled YouTube Music app. See results/crash.txt")
+        continue
+    raise SystemExit(crash[:2000])
+CHECKCRASH
+}
 start() {
   local pkg=$1 stage=$2 entry=$1.MainActivity
   [[ "$pkg" != dev.ferrux ]] || entry=dev.ferrux.app.MainActivity
@@ -38,7 +54,7 @@ if [[ "$PROBE_PERMISSIONS" == true ]]; then
       fi
     done
   done
-  test -z "$(adb logcat -d -b crash | grep -E 'FATAL EXCEPTION|Fatal signal' || true)"
+  check_crashes
   exit 0
 fi
 install_set() {
@@ -52,7 +68,7 @@ install_set() {
 if [[ "$TEST_EDIT" == true ]]; then
   install_set updated
   bash .github/scripts/emulator-screenshots.sh artifacts/updated/fe.apk results --lomio-only artifacts/updated/lo.apk
-  test -z "$(adb logcat -d -b crash | grep -E 'FATAL EXCEPTION|Fatal signal' || true)"
+  check_crashes
   exit 0
 fi
 install_set baseline
@@ -68,4 +84,4 @@ if [[ -d artifacts/updated ]]; then
   bash .github/scripts/emulator-screenshots.sh artifacts/updated/fe.apk results --lomio-only artifacts/updated/lo.apk
   bash .github/scripts/signed-navigate.sh
 fi
-test -z "$(adb logcat -d -b crash | grep -E 'FATAL EXCEPTION|Fatal signal' || true)"
+check_crashes
