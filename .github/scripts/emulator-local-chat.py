@@ -364,9 +364,11 @@ def verify_appearance():
         # This job uses an API 34 Pixel 6 with a fixed RGBA8888 framebuffer.
         root = dump()
         for label in selected + unselected:
-            row = next(n for n in root.iter("node") if n.get("clickable") == "true"
-                       and any(child.get("text") == label for child in n.iter("node")))
-            chosen = row.get("selected") == "true" or row.get("checked") == "true"
+            # Android reports an already selected radio button as non-clickable.
+            rows = [n for n in root.iter("node") if n.get("checkable") == "true"
+                    and any(child.get("text") == label for child in n.iter("node"))]
+            assert len(rows) == 1, (name, label, len(rows))
+            chosen = rows[0].get("checked") == "true"
             assert chosen == (label in selected), (name, label, chosen)
         frame(name)
         buffer = adb("exec-out", "screencap")
