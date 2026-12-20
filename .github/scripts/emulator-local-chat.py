@@ -524,7 +524,14 @@ def verify_history(stage):
         bound_reply()
         tap("^Open menu$")
         tap("^Models$")
-        tap("^Add model$")
+        wait("^On this device$")
+        # 1.2.0 draws the Add model label but does not expose it to TalkBack.
+        # Use its unique bottom-right clickable node. 1.3.0 also checks the actual label.
+        buttons = [n for n in dump().iter("node") if n.get("package") == lo and
+                   n.get("clickable") == "true" and point(n) and point(n)[0] > width * .60 and
+                   point(n)[1] > height * .90]
+        assert len(buttons) == 1, len(buttons)
+        shell("input", "tap", *point(buttons[0]))
         tap("^Import local file$")
         try:
             tap("^" + re.escape(filename) + "$", 16)
