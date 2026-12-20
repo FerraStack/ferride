@@ -39,6 +39,12 @@ start() {
   adb exec-out screencap -p > "results/$stage-$pkg.png"
   adb shell am force-stop "$pkg"
 }
+if [[ "$PALETTE_TEST" == true ]]; then
+  adb install --abi arm64-v8a artifacts/editor.apk
+  python3 -I -B .github/scripts/emulator-local-chat.py results unused
+  check_crashes
+  exit 0
+fi
 if [[ "$POCKET_TEST" == true ]]; then
   adb install artifacts/updated/lomio/lomio-1.3.0-arm64-v8a.apk
   adb install artifacts/pocket.apk

@@ -10,7 +10,7 @@ import time
 import xml.etree.ElementTree as ET
 
 out, model = map(Path, sys.argv[1:])
-fe = "dev.ferride"
+fe = os.environ.get("EDITOR_APP", "dev.ferride")
 lo = "dev.lomio"
 coding = os.environ.get("TEST_EDIT") == "true"
 replacing = os.environ.get("REPLACE_CODE") == "true"
@@ -621,7 +621,10 @@ def verify_history(stage):
 
 
 try:
-    if os.environ.get("POCKET_TEST") == "true":
+    if os.environ.get("PALETTE_TEST") == "true":
+        import runpy
+        runpy.run_path(str(Path(__file__).with_name("signed-palettes.py")), init_globals=globals())
+    elif os.environ.get("POCKET_TEST") == "true":
         import runpy
         runpy.run_path(str(Path(__file__).with_name("signed-pocket.py")), init_globals=globals())
     elif os.environ.get("HISTORY_STEP"):

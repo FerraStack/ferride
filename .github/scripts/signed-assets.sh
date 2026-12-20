@@ -83,6 +83,26 @@ FILES
     printf '%s\t%s\t%s\t%s\n' "$package" "${file##*/}" "$hash" "$actual" | tee -a results/verified.tsv
   done
 }
+if [[ "$PALETTE_TEST" == true ]]; then
+  python3 -I -B .github/scripts/make-palettes.py
+  (cd results && sha256sum --check palettes.sha256)
+  mkdir -p artifacts
+  if [[ "$VERSIONS" == editor ]]; then
+    gh api repos/FerraStack/ferride/actions/runs/50618791963 | jq -e '
+      select(.head_repository.full_name == "FerraStack/ferride" and .head_sha == "7c0a5dd34ce12fac54df2f6cb877853d5701fa5c" and .conclusion == "success")
+      | [.id,.head_sha]'
+    gh run download 50618791963 -R FerraStack/ferride -n ferride-release-apks-debug-signed -D artifacts/candidate
+    cp artifacts/candidate/app-play-arm64-v8a-release.apk artifacts/editor.apk
+    test "$("$bt/aapt2" dump packagename artifacts/editor.apk)" = dev.ferride.debug
+    "$bt/apksigner" verify artifacts/editor.apk
+    echo EDITOR_APP=dev.ferride.debug >> "$GITHUB_ENV"
+  else
+    verify_release ferride 1.3.0 dev.ferride 7074323ff60a47bb09a92ecfba9108d2930e2e3b648e450627583872659347b6 updated
+    cp artifacts/updated/ferride/ferride-foss-arm64-v8a-1.3.0.apk artifacts/editor.apk
+    echo EDITOR_APP=dev.ferride >> "$GITHUB_ENV"
+  fi
+  exit 0
+fi
 if [[ "$POCKET_TEST" == true ]]; then
   verify_release lomio 1.3.0 dev.lomio c446124ae30802f97a63b9f81c9396ff11118328263f2e918a728018ab1c2572 updated
   # Use the public upstream APK only on the disposable emulator. No private storage access.
