@@ -13,6 +13,7 @@ out, model = map(Path, sys.argv[1:])
 fe = "dev.ferride"
 lo = "dev.lomio"
 coding = os.environ.get("TEST_EDIT") == "true"
+replacing = os.environ.get("REPLACE_CODE") == "true"
 filename = "ferride-coder.gguf" if coding else "ferride-tiny.gguf"
 title = "ferride coder" if coding else "ferride tiny"
 
@@ -99,11 +100,20 @@ def verify_edit(before):
     if match(dump(), "^Attach code$") is not None:
         tap("^Attach code$")
         tap("Selection or cursor")
-    wait("Cursor · main.rs")
+    if replacing:
+        tap(r"^Selection · main\.rs:1$")
+        tap("^Preview attached code$")
+        wait("^" + re.escape(before.splitlines()[0]) + "$")
+        frame("selection-preview")
+        tap("^Keep attached$")
+        parts = ("Make this Rust import ", "public by adding pub ", "before use. Keep the ", "rest unchanged.")
+    else:
+        wait("Cursor · main.rs")
+        parts = ("Write a Rust fn ", "double for u32. ", "No comments.")
     tap("^Edit$")
     tap("^android.widget.EditText$")
-    prompt = "Write a Rust fn double for u32. No comments."
-    for part in ("Write a Rust fn ", "double for u32. ", "No comments."):
+    prompt = "".join(parts)
+    for part in parts:
         shell("input", "text", part.replace(" ", "%s"))
         time.sleep(.45)
     wait("^" + re.escape(prompt) + "$")
@@ -114,19 +124,29 @@ def verify_edit(before):
         time.sleep(1)
     frame("coding-answer")
     tap("^Review changes$")
-    wait("^Insert$")
-    wait(r"fn\s+double\s*\(")
+    if replacing:
+        wait("^Before$")
+        wait("^After$")
+        wait("^" + re.escape(before.splitlines()[0]) + "$")
+        wait("^pub " + re.escape(before.splitlines()[0]) + "$")
+    else:
+        wait("^Insert$")
+        wait(r"fn\s+double\s*\(")
     frame("coding-review")
     tap("^Apply change$")
     wait("^Open Local Chat$")
     text = editor_text()
-    assert re.search(r"fn\s+double\s*\(", text), "The reviewed function was not inserted"
+    if replacing:
+        assert text == "pub " + before, "The edit must replace the selection without changing the surrounding file"
+    else:
+        assert re.search(r"fn\s+double\s*\(", text), "The reviewed function was not inserted"
     frame("coding-applied")
     shell("input", "keycombination", 113, 54)  # Ctrl+Z
     time.sleep(1)
     assert editor_text() == before, "One undo should restore the original document"
     frame("coding-undone")
-    print("Local Chat: Qwen generated a function, user review, insert and one-step undo OK", flush=True)
+    action = "replaced the selected Rust import" if replacing else "inserted a new function"
+    print(f"Local Chat: Qwen {action}, preview, review and one-step undo OK", flush=True)
 
 
 def verify_extensions():
@@ -424,9 +444,15 @@ def verify():
           "-d", "file:///sdcard/Download/" + filename)
     shell("am", "force-stop", fe)
     launch(fe)
-    if coding:
+    if coding and not replacing:
         verify_extensions()
     before = editor_text() if coding else None
+    if replacing:
+        assert before.splitlines()[0] == "use std::collections::HashMap;"
+        shell("input", "keyevent", 122)  # Home on the first line of the sample file
+        shell("input", "keycombination", 59, 123)  # Shift+End selects exactly this line
+        time.sleep(.6)
+        frame("selection-original")
     tap("^Open Local Chat$")
     wait("Allow Ferride to use local models")
     frame("local-off")
@@ -478,7 +504,8 @@ def verify():
     tap(title)
     if coding:
         verify_edit(before)
-        verify_snippet_use(before)
+        if not replacing:
+            verify_snippet_use(before)
         return
     tap(r"^android.widget.EditText$", 120)
     shell("input", "text", "Once%supon%sa%stime")
