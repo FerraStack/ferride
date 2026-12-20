@@ -40,11 +40,11 @@ out = Path(sys.argv[1])
 def nodes(file, package):
     return [n for n in ET.parse(out / file).iter("node") if n.get("package") == package]
 
-previews = [n.get("text") for n in nodes("preview.xml", "dev.ferride.debug")
+previews = [n.get("text") for n in nodes("preview.xml", "dev.ferride")
             if n.get("text", "").startswith("Explain this code:")]
 assert len(previews) == 1 and "collections::HashMap;" in previews[0] and "println!" in previews[0], previews
 assert "hello-ferride" not in previews[0] and "main.rs" not in previews[0]
-draft = nodes("draft.xml", "dev.lomio.debug")
+draft = nodes("draft.xml", "dev.lomio")
 editors = [n.attrib for n in draft if n.get("class") == "android.widget.EditText"]
 assert len(editors) == 1 and editors[0]["text"].strip() == previews[0].strip(), editors
 # An unmerged Compose semantics tree puts the label on the icon and the

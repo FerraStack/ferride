@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+mkdir results
+verify_release() {
+  local repo=$1 version=$2 package=$3 expected=$4 out=$5 file hash actual
+  local folder="artifacts/$out/$repo"
+  mkdir -p "$folder"
+  gh api "repos/FerraStack/$repo/releases/tags/v$version" > "$folder/meta.json"
+  jq -e --arg tag "v$version" '.tag_name == $tag and .draft == false and .prerelease == false' \
+    "$folder/meta.json" >/dev/null
+  gh release download "v$version" -R "FerraStack/$repo" -D "$folder" -p '*.apk'
+  for file in "$folder"/*.apk; do
+    hash="$(jq -er --arg n "${file##*/}" '.assets[]|select(.name==$n)|.digest' "$folder/meta.json")"
+    [[ "$hash" =~ ^sha256:[a-f0-9]{64}$ ]]
+    echo "${hash#sha256:}  $file" | sha256sum -c -
+    test "$("$bt/aapt2" dump packagename "$file")" = "$package"
+    actual="$("$bt/apksigner" verify --print-certs "$file" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d '[:space:]')"
+    test "$actual" = "$expected"
+    printf '%s\t%s\t%s\t%s\n' "$package" "${file##*/}" "$hash" "$actual" | tee -a results/verified.tsv
+  done
+}
+verify_set() {
+  local dir=$1 fe=$2 lo=$3 fx=$4 gl=$5
+  verify_release ferride "$fe" dev.ferride 7074323ff60a47bb09a92ecfba9108d2930e2e3b648e450627583872659347b6 "$dir"
+  verify_release lomio "$lo" dev.lomio c446124ae30802f97a63b9f81c9396ff11118328263f2e918a728018ab1c2572 "$dir"
+  verify_release ferrux "$fx" dev.ferrux 69feea703d182ad6190b761c674ed15646a09c63892a87c9ac6908ede658fb83 "$dir"
+  verify_release gitlab-mobile "$gl" com.cboyxd.gitlab dac226a9a8cae13a9761c26ce0e692a063e8514f33df46ec15c2a098b3587b38 "$dir"
+  cd "artifacts/$dir"
+  ln -s "ferride/ferride-foss-x86_64-$fe.apk" fe.apk
+  ln -s "lomio/lomio-$lo-arm64-v8a.apk" lo.apk
+  ln -s "ferrux/ferrux-$fx.apk" fx.apk
+  ln -s "gitlab-mobile/gitlab-mobile-$gl.apk" gl.apk
+  for apk in {fe,lo,fx,gl}.apk; do test -s "$apk"; done
+  cd ../..
+}
+verify_set baseline 1.2.0 1.2.0 1.1.1 1.6.1
+if [[ "$VERSIONS" != baseline ]]; then
+  [[ "$VERSIONS" =~ ^([0-9]+\.[0-9]+\.[0-9]+/){3}[0-9]+\.[0-9]+\.[0-9]+$ ]]
+  IFS=/ read -r fe lo fx gl <<< "$VERSIONS"
+  verify_set updated "$fe" "$lo" "$fx" "$gl"
+  curl -fsSL --retry 4 'https://huggingface.co/mradermacher/llama2.c-stories15M-GGUF/resolve/main/llama2.c-stories15M.Q4_K_M.gguf' -o model.gguf
+  echo "212ddc793f14a6f0c90e6c2a8a22dc8138bc6535f4c468fe94954aa4ac7de509  model.gguf" | sha256sum -c -
+fi

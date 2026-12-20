@@ -1,4 +1,4 @@
-"""Two real debug apps with one throwaway CI signer. Run only on the job's disposable device."""
+"""The official published Android updates with separate signers. Run only on the job's disposable device."""
 from pathlib import Path
 import hashlib
 import json
@@ -10,8 +10,8 @@ import time
 import xml.etree.ElementTree as ET
 
 out, model = map(Path, sys.argv[1:])
-fe = "dev.ferride.debug"
-lo = "dev.lomio.debug"
+fe = "dev.ferride"
+lo = "dev.lomio"
 coding = os.environ.get("TEST_EDIT") == "true"
 filename = "ferride-coder.gguf" if coding else "ferride-tiny.gguf"
 title = "ferride coder" if coding else "ferride tiny"
