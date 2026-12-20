@@ -351,6 +351,51 @@ def verify_shared_pal():
     print("PocketPal: Android share sheet opened local review; cancelling restored the model list", flush=True)
 
 
+def verify_appearance():
+    def settings():
+        launch(lo)
+        if match(dump(), "^Appearance$") is None:
+            tap("^Open menu$")
+            tap("^Settings$")
+        wait("^Appearance$")
+
+    def check(name, selected, unselected, background):
+        # Read both the accessibility state and the rendered background.
+        # This job uses an API 34 Pixel 6 with a fixed RGBA8888 framebuffer.
+        root = dump()
+        for label in selected + unselected:
+            row = next(n for n in root.iter("node") if n.get("clickable") == "true"
+                       and any(child.get("text") == label for child in n.iter("node")))
+            chosen = row.get("selected") == "true" or row.get("checked") == "true"
+            assert chosen == (label in selected), (name, label, chosen)
+        frame(name)
+        buffer = adb("exec-out", "screencap")
+        size = width * height * 4
+        assert len(buffer) >= size
+        pixel = bytes.fromhex(background + "ff")
+        assert buffer[-size:].count(pixel) > width * height // 5, name + " wrong background"
+
+    settings()
+    tap("^Dark$")
+    tap("^Iris$")
+    tap("^Black background$")
+    night = ["Dark", "Iris", "Black background"]
+    others = ["Light", "System", "Dynamic color", "Lagoon", "Grove", "Ember"]
+    check("theme-black", night, others, "000000")
+    shell("am", "force-stop", lo)
+    settings()
+    check("theme-persisted", night, others, "000000")
+    tap("^Light$")
+    tap("^Grove$")
+    check("theme-light", ["Light", "Grove", "Black background"],
+          ["Dark", "System", "Dynamic color", "Iris"], "f5fbf5")
+    tap("^Dark$")
+    tap("^Black background$")
+    tap("^Ember$")
+    check("theme-ember", ["Dark", "Ember"], ["Light", "Grove", "Black background"], "1c1512")
+    print("Lomio: manual palette, OLED, process restart and light/dark background pixels OK", flush=True)
+
+
 def verify():
     # The real transfer test has left an edited, unsent draft on the screen in Lomio.
     adb("push", str(model), "/sdcard/Download/" + filename, timeout=240)
@@ -436,6 +481,7 @@ def verify():
     frame("local-resumed")
     print("Ferride: select model, real inference, link to Lomio and resume after process death OK", flush=True)
     verify_continuation()
+    verify_appearance()
 
 
 try:
