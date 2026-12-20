@@ -21,7 +21,7 @@ Android 11 or newer · arm64-v8a or x86_64 · free and open source (Apache-2.0)
 
 <img src="docs/screenshots/tablet-split-light.png" width="820" alt="Two editors side by side on a tablet">
 
-<sub>Screenshots from the CI emulator and the app's screenshot tests, with sample projects.</sub>
+<sub>Screenshots from our Android UI tests with sample projects. See <a href="docs/LOCAL-CODING.md">local coding on the Android emulator</a>.</sub>
 
 </div>
 
@@ -84,9 +84,9 @@ build tools). The certificate SHA-256 digest of the current release is:
 - **Editor & syntax highlighting**: `ropey` buffer with coalesced undo/redo, UTF-16/char/byte offset conversions, custom Android editor view with gutter, sticky scroll, indent guides, bracket pair colors, selection handles/toolbar, composing-text IME support, and a touch symbols row. Incremental tree-sitter highlighting across 17 languages (Rust, Python, JavaScript/JSX, TypeScript/TSX, JSON, Markdown, C, C++, Go, Java, Kotlin, HTML, CSS, YAML, TOML, Shell Script, SQL) with automatic language detection.
 - **LSP via Ferrux**: Live language server integration over Ferrux pipes (`ferride-lsp`) supporting diagnostics (inline squiggles + Problems panel), quick fixes, completions, hover cards, document formatting, go-to-definition (F12), references (Shift+F12), navigation back (Alt+Left), server restart, and per-language status in the Languages sidebar.
 - **Go to Symbol** uses the bundled syntax trees. Type `@` in Quick Open to search the file or `#` to search the project, even without a language server.
-- **Integrated Terminal PTY via Ferrux**: Live terminal sessions inside the bottom panel backed by Ferrux PTYs and `dev.ferrux:terminal-view`, plus direct browsing of Ferrux's `$HOME` workspace.
+- **Terminal** opens a shell in the bottom panel through [Ferrux](https://github.com/FerraStack/ferrux). Open a project inside Ferrux Home to save commands for the folder, review and paste a line, or jump from compiler output to a source file.
 - **Git / Source Control**: Native Git engine (`ferride-scm` on `gix`) with status, inline diffs, staging/unstaging, commits, branch switching/creation, and clone/pull/push with Android Keystore-backed credentials.
-- **Search & navigation**: Ripgrep-powered workspace text search, fuzzy Quick Open (`Ctrl+P`), Command Palette (`>`, `:`, `@`, `#`), in-editor Find & Replace widget, and symbol outline.
+- **Search & navigation**: Ripgrep-powered workspace text search, file and line shortcuts like `src/main.rs:12:4`, fuzzy Quick Open (`Ctrl+P`), Command Palette (`>`, `:`, `@`, `#`), in-editor Find & Replace widget, and symbol outline.
 - **Workspaces, encodings & themes**: App-private projects, SAF folder picker, optional all-files access (`foss`), Ferrux `$HOME`, configurable file encodings (UTF-8, UTF-16, Latin-1, Windows-125x, etc.) and line endings (LF/CRLF), `settings.json`, automatic Ember and Dawn themes, Dark/Light Modern, and VS Code color theme loading.
 - **Split editor**: two files side by side on wide screens (`Ctrl+\`), usable with TalkBack.
 - **Markdown preview**: in its own tab or to the side, rendered natively (no WebView, no scripts).
