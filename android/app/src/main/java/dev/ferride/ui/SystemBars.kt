@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 
 // This is also the fallback for translucent custom chrome, matching the launch window.
@@ -47,13 +48,23 @@ private fun Context.findActivity(): Activity? {
     return null
 }
 
+/** Compose dialogs own a different window. Do not recolor the activity underneath. */
+internal fun View.appearanceWindow(): Window? {
+    var ancestor: View? = this
+    while (ancestor != null) {
+        if (ancestor is DialogWindowProvider) return ancestor.window
+        ancestor = ancestor.parent as? View
+    }
+    return context.findActivity()?.window
+}
+
 /** Keeps the Android icon appearance in step with the surfaces drawn behind the bars. */
 @Composable
 internal fun SystemBarAppearance(status: Color, navigation: Color) {
     val view = LocalView.current
     if (view.isInEditMode) return
     SideEffect {
-        val window = view.context.findActivity()?.window ?: return@SideEffect
+        val window = view.appearanceWindow() ?: return@SideEffect
         applySystemBarAppearance(window, view, status, navigation)
     }
 }

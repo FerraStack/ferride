@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # Installs the debug APK on the running emulator, launches it (it opens the
 # sample project's src/main.rs), checks it didn't crash, and saves dark/light
-# screenshots. Usage: emulator-screenshots.sh <apk> <out-dir>
+# screenshots. Usage: emulator-screenshots.sh <apk> <out-dir> [--lomio-only <Lomio APK>]
+# In the optional, separate share job the selection is sent to a freshly
+# installed Lomio. The regular job continues with Copy and all editor checks.
 set -euo pipefail
 apk="$1"
 out="$2"
 mkdir -p "$out"
 
+if [ "$#" -gt 2 ]; then
+  [[ "$#" == 4 && "$3" == --lomio-only ]] || { echo "::error::Expected --lomio-only <Lomio APK>"; exit 1; }
+  adb install "$4"
+fi
 adb install -r "$apk"
 # The slow CI emulator often shows "Pixel Launcher isn't responding" over the
 # app under test; hide system crash/ANR dialogs (Settings.Global.HIDE_ERROR_DIALOGS).
@@ -147,6 +153,13 @@ sleep 2
 expect_text "Copy" "toolbar stays open with Cut/Copy after Select All"
 expect_text "Cut" "toolbar stays open with Cut/Copy after Select All"
 adb exec-out screencap -p > "$out/emulator_selection_dark.png"
+if [[ "${3:-}" == --lomio-only ]]; then
+  # Reuse the same long press, selection and UI helpers as the regular smoke test.
+  source "$(dirname "$0")/emulator-lomio-share.sh"
+  verify_lomio_share
+  python3 -I -B "$(dirname "$0")/emulator-local-chat.py" "$out" model.gguf
+  exit 0
+fi
 read -r cx cy < <(ui_dump | center_of "Copy") || { echo "::error::Copy has no bounds"; exit 1; }
 adb shell input tap "$cx" "$cy"
 sleep 2
@@ -610,15 +623,31 @@ node_bounds() {
 # alternates open above the key (so above the keyboard), then pick one.
 audit_symbols_ime() {
   local theme="$1" kl kt kr kb al at ar ab
-  # The alternates popup is a window of its own: dump all windows while it is open.
-  local UI_DUMP_FLAGS=--windows
+  # InputMethodManager can report shown before the IME insets settle,
+  # especially after rotation. Require a visible key at stable coordinates.
+  local UI_DUMP_FLAGS="" bounds="" previous="" ready=false
   adb shell input tap "$lx" "$ly"
   wait_for_ime true
-  read -r kl kt kr kb < <(node_bounds "(") && [ -n "${kl:-}" ] || {
-    echo "::error::The symbols row has no ( key while the keyboard is shown"
+  for _ in {1..10}; do
+    bounds="$(node_bounds "(" || true)"
+    if [[ -n "$bounds" && "$bounds" == "$previous" ]]; then
+      read -r kl kt kr kb <<<"$bounds"
+      if (( kr > kl && kb > kt && kb < sh )); then
+        ready=true
+        break
+      fi
+    fi
+    previous="$bounds"
+    sleep 0.4
+  done
+  if [[ "$ready" != true ]]; then
+    echo "::error::The symbols row has no stable ( key while the keyboard is shown"
+    ui_dump > "$out/failure.xml" || true
     adb exec-out screencap -p > "$out/failure.png" || true
     return 1
-  }
+  fi
+  # The alternates popup lives in a separate window.
+  UI_DUMP_FLAGS=--windows
   adb shell input swipe "$(((kl + kr) / 2))" "$(((kt + kb) / 2))" "$(((kl + kr) / 2))" "$(((kt + kb) / 2))" 1200
   sleep 1
   expect_text '="()"' 'long press on ( opens its alternates'

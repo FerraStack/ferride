@@ -431,6 +431,41 @@ class FerruxConnectorTest {
     }
 
     @Test
+    fun projectFilesStayUnderTheChosenFerruxHomeFolder() = runBlocking {
+        val files = FakeFiles()
+        files.putFile("a.txt", "untouched".toByteArray())
+        files.putFile("work/My λ project/a.txt", "nested".toByteArray())
+        val gateway = FakeGateway(files = files)
+        val conn = connector(FakeClientApi().apply { connectImpl = { gateway } })
+        val home = gateway.info.home
+        try {
+            val path = "$home/work/My λ project"
+            val (root, project) = checkNotNull(conn.openHomeTree(path))
+            assertEquals(path, root)
+            assertEquals(listOf("a.txt"), project.list("").map { it.name })
+            assertTrue(project.stat("").isDir)
+            assertEquals("nested", project.read("a.txt").decodeToString())
+            project.createDir("src")
+            project.createFile("src/file.rs")
+            project.write("src/file.rs", "content".toByteArray())
+            project.rename("src/file.rs", "a.rs")
+            assertEquals("content", files.readBytes("work/My λ project/a.rs").decodeToString())
+            project.delete("a.txt")
+            assertEquals("untouched", files.readBytes("a.txt").decodeToString())
+            for (invalid in listOf("", "../a.txt", "x/../a.txt", "/a.txt", "a//b")) {
+                assertTrue(runCatching { project.delete(invalid) }.isFailure)
+                assertTrue(runCatching { project.rename("a.rs", invalid) }.isFailure)
+            }
+            assertEquals("content", project.read("a.rs").decodeToString())
+            for (invalid in listOf("$home/a.txt", "$home/../usr", "${home}2/work", "/tmp", "$home//work")) {
+                assertTrue(runCatching { conn.openHomeTree(invalid) }.isFailure)
+            }
+        } finally {
+            conn.close()
+        }
+    }
+
+    @Test
     fun ferruxFilesTreeMapsStatListReadWriteCreateRenameDelete() {
         val files = FakeFiles()
         files.putFile("README.md", "hello".toByteArray())

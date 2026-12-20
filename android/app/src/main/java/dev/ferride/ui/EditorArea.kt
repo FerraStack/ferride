@@ -1,10 +1,16 @@
 package dev.ferride.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -48,10 +54,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -75,11 +85,13 @@ import dev.ferride.editor.Squiggle
 import dev.ferride.scm.GitCommandIds
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.workbench.CommandIds
+import dev.ferride.workbench.rangeIn
 import dev.ferride.workbench.CompletionEntry
 import dev.ferride.workbench.CompletionPopupState
 import dev.ferride.workbench.EditorGroup
 import dev.ferride.workbench.EditorTab
 import dev.ferride.workbench.HoverPopupState
+import dev.ferride.workbench.replySections
 import dev.ferride.workbench.TabKind
 import dev.ferride.workbench.WorkbenchState
 import kotlin.math.roundToInt
@@ -90,7 +102,7 @@ import kotlin.math.roundToInt
  * windows show only the active group.
  */
 @Composable
-fun EditorArea(state: WorkbenchState, modifier: Modifier = Modifier) {
+fun EditorArea(state: WorkbenchState, modifier: Modifier = Modifier, focusMode: Boolean = false) {
     val c = LocalWorkbenchColors.current
     val visible = if (state.compactWindow) listOf(state.activeGroup) else state.groups.toList()
     Row(modifier.fillMaxWidth().background(c.editorBackground)) {
@@ -99,18 +111,18 @@ fun EditorArea(state: WorkbenchState, modifier: Modifier = Modifier) {
             key(group) {
                 // Two groups are told apart by name for screen readers.
                 val named = if (visible.size > 1) Modifier.semantics { paneTitle = "Editor group ${i + 1}" } else Modifier
-                EditorGroupView(state, group, Modifier.weight(1f).fillMaxHeight().then(named))
+                EditorGroupView(state, group, Modifier.weight(1f).fillMaxHeight().then(named), focusMode)
             }
         }
     }
 }
 
 @Composable
-private fun EditorGroupView(state: WorkbenchState, group: EditorGroup, modifier: Modifier) {
+private fun EditorGroupView(state: WorkbenchState, group: EditorGroup, modifier: Modifier, focusMode: Boolean) {
     val c = LocalWorkbenchColors.current
     Column(modifier) {
         val tab = group.activeTab
-        if (group.tabs.isNotEmpty()) TabStrip(state, group)
+        if (!focusMode && group.tabs.isNotEmpty()) TabStrip(state, group)
         val model = tab?.model?.takeIf { !it.isClosed }
         when {
             tab == null -> {
@@ -130,7 +142,7 @@ private fun EditorGroupView(state: WorkbenchState, group: EditorGroup, modifier:
                 SideEffect { state.disposeRetired(null, group) }
             }
             model != null -> {
-                Breadcrumbs(state, group, tab)
+                if (!focusMode) Breadcrumbs(state, group, tab)
                 // Open Preview to the Side: the rendered file next to its editor on wide windows.
                 // The editor stays at one call site in every layout, so opening or
                 // closing the preview keeps the same view (and its scroll position).
@@ -190,6 +202,31 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
     }
     var selectionUi by remember { mutableStateOf<SelectionUi?>(null) }
     val viewRef = remember { arrayOfNulls<CodeEditorView>(1) }
+    val problem = tab.pendingProblem
+    val line = tab.pendingLine
+    val position = tab.pendingReturn
+    LaunchedEffect(tab, problem, line, position, focusedGroup) {
+        if (!focusedGroup || state.activeTab !== tab || model.isClosed) return@LaunchedEffect
+        val view = viewRef[0]?.takeIf { it.model === model } ?: return@LaunchedEffect
+        when {
+            problem != null -> {
+                tab.pendingProblem = null
+                val range = problem.rangeIn(model)
+                view.select(range.start, range.end)
+                state.problemReview = tab to problem
+            }
+            position != null -> {
+                tab.pendingReturn = null
+                if (position.tab.model === model && position.version == model.version) {
+                    view.returnToEdit(position.cursors, position.anchor)
+                }
+            }
+            line != null -> {
+                tab.pendingLine = null
+                view.goToLine(line)
+            }
+        }
+    }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // The defaults follow this editor's own width, not the window's: half a wide window is a narrow pane.
         val paneWidth = maxWidth.value
@@ -221,9 +258,11 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                 // Focus never moves the group: a user's action on this view does, before it takes the keyboard.
                 view.onActivate = { state.focusGroup(state.groups.indexOf(group)) }
                 view.onFocus = { focused ->
-                    val holds = focused && group === state.activeGroup
-                    state.editorFocused = holds
-                    if (holds) state.forgetOwedKeyboard()
+                    if (group.editor === view) {
+                        val holds = focused && group === state.activeGroup
+                        state.editorFocused = holds
+                        if (holds) state.forgetOwedKeyboard()
+                    }
                 }
                 // The Explorer context menu is modal: the focused native editor must not take keyboard input behind it.
                 view.inputInert = state.contextMenu != null
@@ -247,9 +286,15 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                         // Posted: a view only now being attached (a split, an editor after a page) cannot keep the
                         // focus yet. Still owed when it runs: no input, page or group change took over meanwhile.
                         view.post {
-                            if (state.editorFocusPending && view.takesKeyboard) {
+                            if (state.editorFocusPending && view.takesKeyboard &&
+                                group === state.activeGroup && group.editor === view
+                            ) {
                                 state.editorFocusPending = false
-                                view.requestFocus()
+                                // A view that already holds focus receives no second focus callback.
+                                if (view.requestFocus() && view.hasFocus()) {
+                                    state.editorFocused = true
+                                    state.forgetOwedKeyboard()
+                                }
                             }
                         }
                     }
@@ -264,21 +309,37 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                 view.onActivate = null
                 selectionUi = null
                 if (viewRef[0] === view) viewRef[0] = null
-                if (group.editor === view) group.editor = null
+                view.onFocus = null
+                // A released view must not clear the focus of its replacement.
+                if (group.editor === view) {
+                    group.editor = null
+                    if (group === state.activeGroup) state.editorFocused = false
+                }
                 view.setModel(null)
                 state.disposeRetired(null, group)
-                // Only the focused group's view can have held the keyboard (the other group's may be released too).
-                if (group === state.activeGroup) state.editorFocused = false
             },
         )
+        AnimatedVisibility(
+            visible = state.find.visible && focusedGroup,
+            enter = Motion.SlideDownEnter,
+            exit = Motion.SlideUpExit,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 14.dp),
+        ) {
+            FindWidget(state, matches.size, maxWidth)
+        }
         if (state.find.visible && focusedGroup) {
-            FindWidget(state, matches.size, maxWidth, Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 14.dp))
             // Back closes the Find widget first (registered before the selection and popup handlers
             // below, which therefore still win); without it Back left the app with Find open.
             BackHandler { state.closeFind() }
         }
         selectionUi?.let { ui ->
-            SelectionToolbar(ui, onAction = { viewRef[0]?.onSelectionToolbarAction(it) })
+            SelectionToolbar(
+                ui, onAction = { viewRef[0]?.onSelectionToolbarAction(it) },
+                onExplain = if (tab.kind == TabKind.File) ({
+                    state.focusGroup(state.groups.indexOf(group))
+                    state.commands.execute(CommandIds.EXPLAIN_SELECTION)
+                }) else null,
+            )
             BackHandler { viewRef[0]?.hideSelectionControls() }
         }
         val completion = state.lsp.completionPopup?.takeIf { it.path == tab.path && focusedGroup }
@@ -301,6 +362,7 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                 val anchor = viewRef[0]?.caretPopupAnchor(hover.offset) ?: (0f to 48f)
                 val linePx = viewRef[0]?.textLineHeightPx ?: 48f
                 HoverCard(
+                    state = state,
                     hover = hover,
                     anchorPx = anchor,
                     lineHeightPx = linePx,
@@ -311,11 +373,27 @@ private fun CodeEditor(state: WorkbenchState, group: EditorGroup, tab: EditorTab
                 BackHandler { state.lsp.dismissHover() }
             }
         }
+        if (focusedGroup) state.lsp.navigationProgress?.let { title ->
+            val colors = LocalWorkbenchColors.current
+            Row(
+                Modifier.align(Alignment.BottomCenter).padding(8.dp)
+                    .shadow(5.dp, RoundedCornerShape(8.dp))
+                    .background(colors.menuBackground, RoundedCornerShape(8.dp))
+                    .padding(start = 12.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(title, color = colors.menuForeground, fontSize = 13.sp, modifier = Modifier.weight(1f, false))
+                androidx.compose.material3.TextButton(onClick = state.lsp::cancelNavigation) {
+                    Text("Cancel", color = readableOn(colors.textLinkForeground, colors.menuBackground))
+                }
+            }
+            BackHandler { state.lsp.cancelNavigation() }
+        }
     }
 }
 
 @Composable
-private fun TabStrip(state: WorkbenchState, group: EditorGroup) {
+internal fun TabStrip(state: WorkbenchState, group: EditorGroup, modifier: Modifier = Modifier, maxTabWidth: Dp = 240.dp) {
     val c = LocalWorkbenchColors.current
     val listState = rememberLazyListState()
     LaunchedEffect(group.activeIndex) {
@@ -323,14 +401,45 @@ private fun TabStrip(state: WorkbenchState, group: EditorGroup) {
     }
     val tab = group.activeTab
     val focusedGroup = group === state.activeGroup
-    Row(Modifier.fillMaxWidth().height(38.dp).background(c.editorGroupHeaderBackground)) {
-        LazyRow(state = listState, modifier = Modifier.weight(1f).fillMaxHeight()) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .background(c.editorGroupHeaderBackground)
+            .drawBehind {
+                val h = 1.dp.toPx()
+                drawRect(c.tabBorder, topLeft = Offset(0f, size.height - h), size = Size(size.width, h))
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LazyRow(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .drawWithContent {
+                    drawContent()
+                    val fadeW = 16.dp.toPx()
+                    if (listState.canScrollForward) {
+                        drawRect(
+                            Brush.horizontalGradient(
+                                listOf(Color.Transparent, c.editorGroupHeaderBackground),
+                                startX = size.width - fadeW,
+                                endX = size.width,
+                            ),
+                            topLeft = Offset(size.width - fadeW, 0f),
+                            size = Size(fadeW, size.height - 1.dp.toPx()),
+                        )
+                    }
+                },
+        ) {
             // Two tabs of one path (merged copies that both hold unsaved edits) still need distinct keys.
             itemsIndexed(group.tabs, key = { i, t -> if (group.tabs.count { it.path == t.path } > 1) "${t.path}#$i" else t.path }) { index, t ->
                 EditorTabItem(
                     t,
                     active = index == group.activeIndex,
                     focusedGroup = focusedGroup,
+                    maxWidth = maxTabWidth,
                     onSelect = { state.selectTab(index, group) },
                 ) {
                     state.requestCloseTab(index, group)
@@ -339,21 +448,8 @@ private fun TabStrip(state: WorkbenchState, group: EditorGroup) {
         }
         // Editor title actions (VS Code shows these at the right of the tab bar).
         // Markdown files get VS Code's "Open Preview to the Side" title action.
-        if (tab?.kind == TabKind.File && tab.model?.takeIf { !it.isClosed }?.language == "markdown") {
-            val label = if (state.sideBarDocked && state.groups.size == 1 && state.sidePreview == tab.path) {
-                "Close Preview to the Side"
-            } else {
-                "Open Preview to the Side"
-            }
-            Box(
-                Modifier.size(38.dp).clickable(role = Role.Button, onClickLabel = label) {
-                    state.focusGroup(state.groups.indexOf(group))
-                    state.commands.execute(CommandIds.MARKDOWN_PREVIEW_SIDE)
-                },
-                contentAlignment = Alignment.Center,
-            ) {
-                CodiconIcon(Codicon.OPEN_PREVIEW, c.tabActiveForeground, description = label)
-            }
+        if (tab.hasMarkdownPreview()) {
+            PreviewTitleAction(state, group, c.tabActiveForeground, 38.dp)
         }
         if (state.canSplit && tab != null) {
             Box(
@@ -376,24 +472,63 @@ private fun TabStrip(state: WorkbenchState, group: EditorGroup) {
     }
 }
 
+internal fun EditorTab?.hasMarkdownPreview(): Boolean =
+    this?.kind == TabKind.File && model?.takeIf { !it.isClosed }?.language == "markdown"
+
 @Composable
-private fun EditorTabItem(tab: EditorTab, active: Boolean, focusedGroup: Boolean, onSelect: () -> Unit, onClose: () -> Unit) {
+internal fun PreviewTitleAction(state: WorkbenchState, group: EditorGroup, tint: Color, size: Dp) {
+    val tab = group.activeTab ?: return
+    val label = if (state.sideBarDocked && state.groups.size == 1 && state.sidePreview == tab.path) {
+        "Close Preview to the Side"
+    } else {
+        "Open Preview to the Side"
+    }
+    Box(
+        Modifier.size(size).clickable(role = Role.Button, onClickLabel = label) {
+            state.focusGroup(state.groups.indexOf(group))
+            state.commands.execute(CommandIds.MARKDOWN_PREVIEW_SIDE)
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        CodiconIcon(Codicon.OPEN_PREVIEW, tint, description = label)
+    }
+}
+
+@Composable
+private fun EditorTabItem(
+    tab: EditorTab,
+    active: Boolean,
+    focusedGroup: Boolean,
+    maxWidth: Dp,
+    onSelect: () -> Unit,
+    onClose: () -> Unit,
+) {
     val c = LocalWorkbenchColors.current
     // The active tab of an unfocused group has no accent border. Its text is not dimmed
     // (VS Code's tab.unfocused* alpha falls below the 4.5:1 text contrast floor on light themes).
-    val fg = if (active) c.tabActiveForeground else c.tabInactiveForeground
+    val bg by animateColorAsState(
+        if (active) c.tabActiveBackground else c.tabInactiveBackground,
+        animationSpec = Motion.ColorTween,
+        label = "tabBg",
+    )
+    val fg by animateColorAsState(
+        if (active) c.tabActiveForeground else c.tabInactiveForeground,
+        animationSpec = Motion.ColorTween,
+        label = "tabFg",
+    )
+    val closeInteraction = remember { MutableInteractionSource() }
     Box(
         Modifier
             .fillMaxHeight()
-            .widthIn(max = 240.dp)
-            .background(if (active) c.tabActiveBackground else c.tabInactiveBackground)
+            .widthIn(max = maxWidth)
+            .background(bg)
             .semantics { selected = active }
             .clickable(role = Role.Tab, onClick = {
                 if (active) tab.preview = false
                 onSelect()
             }),
     ) {
-        Row(Modifier.fillMaxHeight().padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxHeight().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (tab.kind == TabKind.Settings) {
                 Icon(Icons.Outlined.Settings, null, tint = fg, modifier = Modifier.size(16.dp))
             } else if (tab.kind == TabKind.Welcome) {
@@ -407,36 +542,53 @@ private fun EditorTabItem(tab: EditorTab, active: Boolean, focusedGroup: Boolean
                         .compositeOver(c.editorGroupHeaderBackground.compositeOver(c.editorContentSurface())),
                 )
             }
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(5.dp))
             Text(
                 tab.name,
                 color = fg,
                 fontSize = 13.sp,
+                fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
                 fontStyle = if (tab.preview) FontStyle.Italic else FontStyle.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
+            Spacer(Modifier.width(2.dp))
             Box(
-                Modifier.size(32.dp).clickable(role = Role.Button, onClickLabel = "Close ${tab.name}", onClick = onClose),
+                Modifier
+                    .size(32.dp)
+                    .tactilePressSurface(closeInteraction, c.listHoverBackground, cornerRadius = 6.dp)
+                    .clickable(
+                        interactionSource = closeInteraction,
+                        indication = null,
+                        role = Role.Button,
+                        onClickLabel = "Close ${tab.name}",
+                        onClick = onClose,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 if (tab.dirty) {
                     // A dot alone says nothing to a screen reader.
-                    Box(Modifier.size(9.dp).background(fg, CircleShape).semantics { contentDescription = "Unsaved changes" })
+                    Box(Modifier.size(8.dp).background(fg, CircleShape).semantics { contentDescription = "Unsaved changes" })
                 } else {
-                    Icon(Icons.Default.Close, "Close", tint = fg, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Default.Close, "Close", tint = fg, modifier = Modifier.size(14.dp))
                 }
             }
         }
         // Decoration follows the measured content. It must not make a short tab grow to the cap.
         Box(Modifier.matchParentSize().drawBehind {
-            if (active && focusedGroup) drawRect(c.tabActiveBorderTop, size = Size(size.width, 1.5.dp.toPx()))
+            if (active && focusedGroup) {
+                drawRoundRect(
+                    c.tabActiveBorderTop,
+                    size = Size(size.width, 2.5.dp.toPx()),
+                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
+                )
+            }
             val borderWidth = 1.dp.toPx()
             drawRect(
-                c.tabBorder,
-                topLeft = Offset(size.width - borderWidth, 0f),
-                size = Size(borderWidth, size.height),
+                c.tabBorder.copy(alpha = c.tabBorder.alpha * 0.7f),
+                topLeft = Offset(size.width - borderWidth, 6.dp.toPx()),
+                size = Size(borderWidth, (size.height - 12.dp.toPx()).coerceAtLeast(0f)),
             )
         })
     }
@@ -555,14 +707,17 @@ private fun CompletionPopup(
         }
     }
 
+    val popupShape = RoundedCornerShape(8.dp)
     Column(
         Modifier
             .offset { IntOffset(xPx.roundToInt(), yPx.roundToInt()) }
+            .floatingEntry(initialScale = 0.96f, durationMs = 120)
             .width(popupWidthDp)
             .heightIn(max = maxHeightDp)
-            .shadow(6.dp, RoundedCornerShape(4.dp))
-            .background(c.menuBackground, RoundedCornerShape(4.dp))
-            .border(1.dp, c.menuBorder, RoundedCornerShape(4.dp)),
+            .shadow(10.dp, popupShape, ambientColor = c.widgetShadow, spotColor = c.widgetShadow)
+            .background(c.menuBackground, popupShape)
+            .border(1.dp, c.menuBorder, popupShape)
+            .padding(4.dp),
     ) {
         if (filtered.isEmpty()) {
             Row(
@@ -589,6 +744,7 @@ private fun CompletionPopup(
                             .testTag("completion-row")
                             // One TalkBack stop per row ("fn, Snippet: Function"), announced as selected when highlighted.
                             .semantics(mergeDescendants = true) { this.selected = selected }
+                            .clip(RoundedCornerShape(6.dp))
                             .background(RowColors.completionBackground(selected, c))
                             .clickable { onSelect(item) }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -598,7 +754,7 @@ private fun CompletionPopup(
                             item.label,
                             color = RowColors.completionLabel(selected, c),
                             fontSize = 13.sp,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = JetBrainsMonoFontFamily,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
@@ -623,6 +779,7 @@ private fun CompletionPopup(
 
 @Composable
 private fun HoverCard(
+    state: WorkbenchState,
     hover: HoverPopupState,
     anchorPx: Pair<Float, Float>,
     lineHeightPx: Float,
@@ -649,24 +806,52 @@ private fun HoverCard(
         (anchorPx.second - lineHeightPx - maxCardH).coerceIn(marginPx, (containerH - maxCardH - marginPx).coerceAtLeast(marginPx))
     }
 
+    val cardShape = RoundedCornerShape(8.dp)
     Column(
         Modifier
             .offset { IntOffset(xPx.roundToInt(), yPx.roundToInt()) }
+            .floatingEntry(initialScale = 0.96f, durationMs = 120)
             .widthIn(min = 160.dp, max = maxWidthDp)
             .heightIn(max = maxHeightDp)
-            .shadow(6.dp, RoundedCornerShape(4.dp))
-            .background(c.menuBackground, RoundedCornerShape(4.dp))
-            .border(1.dp, c.menuBorder, RoundedCornerShape(4.dp))
+            .shadow(10.dp, cardShape, ambientColor = c.widgetShadow, spotColor = c.widgetShadow)
+            .background(c.menuBackground, cardShape)
+            .border(1.dp, c.menuBorder, cardShape)
             .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            Text(
-                hover.text,
-                color = c.menuForeground,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-            )
+            key(hover) {
+                val sections = remember(hover.text) { replySections(hover.text.take(16_384)) }
+                Column(
+                    Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    sections.forEach { section ->
+                        val lang = section.language
+                        if (lang != null) {
+                            Box(Modifier.fillMaxWidth().background(c.panelBackground, RoundedCornerShape(5.dp)).padding(7.dp)) {
+                                HighlightedCode(section.text, lang, null, c.descriptionForeground)
+                            }
+                        } else {
+                            val text = remember(section.text, c) { formatExplanation(section.text.trim(), c.textLinkForeground) }
+                            Text(text, color = c.menuForeground, fontSize = 13.sp, lineHeight = 19.sp)
+                        }
+                    }
+                    if (hover.text.length > 16_384) {
+                        Text("Long response shortened", color = c.descriptionForeground, fontSize = 12.sp)
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        for ((label, references) in listOf("Definition" to false, "References" to true)) {
+                            androidx.compose.material3.TextButton(
+                                onClick = { state.lsp.navigate(references) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(3.dp),
+                            ) {
+                                Text(label, color = readableOn(c.textLinkForeground, c.menuBackground), fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.width(8.dp))
             PopupCloseButton("Dismiss hover", c.descriptionForeground, iconSize = 16.dp, onDismiss = onDismiss)
         }

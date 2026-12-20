@@ -20,6 +20,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -47,6 +49,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -685,6 +688,98 @@ class UiAuditTest {
     }
 
     @Test
+    fun offlineCreditsIncludeFontAndLibrarySources() {
+        val assets = compose.activity.assets
+        fun asset(name: String) = assets.open("licenses/$name.txt").bufferedReader().use { it.readText() }
+        assertTrue("CC BY 4.0" in asset("Ferride"))
+        assertTrue("JetBrains Mono" in asset("JetBrainsMono-OFL"))
+        val index = rustNotices(asset("Ferride-Rust"))
+        val ffi = index.single { it.name.startsWith("uniffi-") }
+        assertEquals("MPL-2.0", ffi.license)
+        assertTrue(ffi.texts.any { "Mozilla Public License" in it })
+        assertTrue(index.all { it.url.endsWith("/${it.name}.crate") && it.texts.all(String::isNotBlank) })
+    }
+
+    @Test
+    fun serverSetupOnlyCopiesReviewedCommands() {
+        val command = checkNotNull(serverInstallCommand("python"))
+        assertTrue(command.endsWith("jedi-language-server==0.47.0"))
+        assertEquals(serverInstallCommand("typescript"), serverInstallCommand("typescriptreact"))
+        assertTrue(checkNotNull(serverInstallCommand("json")).contains("vscode-langservers-extracted@"))
+        assertNull(serverInstallCommand("python; echo injected"))
+        assertNull(serverInstallCommand("rust"))
+        val state = WorkbenchState(FakeWorkspaceBackend(), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+        val language = checkNotNull(dev.ferride.workbench.Languages.get("python"))
+        var copied: String? = null
+        state.setClipboard = { copied = it }
+        compose.setContent { LanguageServerSheet(state, language) {} }
+        compose.onNodeWithTag("copy-server-setup").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(command, copied) }
+        assertTrue(state.settings.lspServers.isEmpty())
+        assertFalse(state.panelVisible)
+        assertNull(state.terminalSession)
+    }
+
+    @Test
+    fun nativeServerSetupShowsTheGuideEvenWithoutABrowser() {
+        val state = WorkbenchState(FakeWorkspaceBackend(), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+        val language = checkNotNull(dev.ferride.workbench.Languages.get("toml"))
+        val guide = "https://github.com/FerraStack/ferride/blob/main/docs/LOCAL-CODING.md" +
+            "#building-sql-and-toml-servers-for-ferrux"
+        val opened = mutableListOf<String>()
+        var copied: String? = null
+        state.setClipboard = { copied = it }
+        val unavailable = object : UriHandler {
+            override fun openUri(uri: String) {
+                opened += uri
+                error("No browser")
+            }
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalUriHandler provides unavailable) { LanguageServerSheet(state, language) {} }
+        }
+        compose.runOnIdle { assertTrue(opened.isEmpty()) }
+        compose.onNodeWithTag("native-server-guide").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(guide), opened)
+            assertNull(copied)
+        }
+        compose.onNodeWithTag("native-server-guide").performScrollTo().performClick()
+        compose.onNode(hasText(guide)).performScrollTo().assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(listOf(guide), opened)
+            assertEquals(guide, copied)
+        }
+        assertTrue(state.settings.lspServers.isEmpty())
+        assertNull(state.terminalSession)
+    }
+
+    @Test
+    fun configureLanguageServerPreservesLiteralPathsAndCanRestoreDefaults() {
+        val state = WorkbenchState(FakeWorkspaceBackend(), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+        state.start("src/main.rs")
+        state.showView(SideView.Languages)
+        compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
+        fun save() {
+            compose.onNode(hasText("Save") and hasAnyAncestor(hasTestTag("language-server-settings"))).performClick()
+            compose.waitForIdle()
+        }
+        compose.onNodeWithTag("configure-server-rust").performClick()
+        compose.onNodeWithTag("lsp-automatic").performClick()
+        compose.onNodeWithTag("lsp-program").performTextReplacement("/opt/Server Folder/rust-analyzer")
+        compose.onNodeWithTag("lsp-arguments").performTextReplacement("--log-file\n/folder with spaces/output")
+        save()
+        assertEquals(
+            listOf("/opt/Server Folder/rust-analyzer", "--log-file", "/folder with spaces/output"),
+            state.settings.lspServers["rust"],
+        )
+        compose.onNodeWithTag("configure-server-rust").performClick()
+        compose.onNodeWithTag("lsp-automatic").performClick()
+        save()
+        assertEquals(null, state.settings.lspServers["rust"])
+    }
+
+    @Test
     fun languageServerStopAndRestartAreButtonsWhileReady() =
         languageServerActionsWhile(dev.ferride.workbench.LspServerStatus.Ready("rust-analyzer"))
 
@@ -1165,7 +1260,7 @@ class UiAuditTest {
         state.openSettings()
         compose.setContent { FerrideWorkbench(state, imeVisible = false, hardwareKeyboard = false) }
         compose.onNodeWithContentDescription("Search settings").performTextReplacement("Auto Detect Color Scheme")
-        val checkbox = compose.onNode(hasRole(Role.Checkbox) and hasText("Follow the system light/dark mode with Ferride Light/Dark Modern."))
+        val checkbox = compose.onNode(hasRole(Role.Checkbox) and hasText("Follow the system appearance with Dawn in light mode and Ember in dark mode."))
         checkbox.assertIsOn().assertHasClickAction().performClick()
         checkbox.assertIsOff().performClick()
         checkbox.assertIsOn()
@@ -1293,6 +1388,34 @@ class UiAuditTest {
     }
 
     // ----- UI-022: the window is painted before Compose has any content ------------------------------
+
+    @Test
+    fun fullScreenToolsFollowTheirOwnThemeWithoutChangingTheUnderlyingWindow() {
+        var theme by mutableStateOf(LightModern)
+        var toolWindow: android.view.Window? = null
+        compose.setContent {
+            SystemBarAppearance(Color.Black, Color.Black)
+            CompositionLocalProvider(LocalWorkbenchColors provides theme) {
+                ToolWindow({}) {
+                    val view = androidx.compose.ui.platform.LocalView.current
+                    androidx.compose.runtime.SideEffect { toolWindow = view.appearanceWindow() }
+                }
+            }
+        }
+        fun checkIcons(dark: Boolean) {
+            compose.runOnIdle {
+                val window = checkNotNull(toolWindow)
+                assertTrue(window !== compose.activity.window)
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                assertEquals(dark, controller.isAppearanceLightStatusBars)
+                assertEquals(dark, controller.isAppearanceLightNavigationBars)
+                assertDarkIcons(false)
+            }
+        }
+        checkIcons(true)
+        compose.runOnIdle { theme = DarkModern }
+        checkIcons(false)
+    }
 
     @Test
     fun coldStartWindowIsPaintedBeforeComposeContentExists() {

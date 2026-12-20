@@ -109,6 +109,7 @@ pub struct LspClient {
     closed: Arc<AtomicBool>,
     timeout: Mutex<Duration>,
     capabilities: Mutex<Option<ServerCapabilities>>,
+    folders: Arc<Mutex<Option<Vec<WorkspaceFolder>>>>,
     closer: Mutex<Option<Closer>>,
 }
 
@@ -143,7 +144,9 @@ impl LspClient {
         let writer: SharedWriter = Arc::new(Mutex::new(Box::new(writer)));
         let pending: Pending = Arc::default();
         let closed = Arc::new(AtomicBool::new(false));
+        let folders = Arc::default();
         let ctx = ReaderCtx {
+            folders: Arc::clone(&folders),
             writer: writer.clone(),
             pending: pending.clone(),
             closed: closed.clone(),
@@ -160,6 +163,7 @@ impl LspClient {
             closed,
             timeout: Mutex::new(Duration::from_secs(30)),
             capabilities: Mutex::new(None),
+            folders,
             closer: Mutex::new(Some(Box::new(closer))),
         }
     }
@@ -198,7 +202,14 @@ impl LspClient {
         R::Params: Serialize,
         R::Result: DeserializeOwned,
     {
-        let value = self.request_raw_with(R::METHOD, serde_json::to_value(params).map_err(proto)?, cancel)?;
+        let params = serde_json::to_value(params).map_err(proto)?;
+        let mut value = self.request_raw_with(R::METHOD, params, cancel)?;
+        if matches!(R::METHOD, req::GotoDefinition::METHOD | req::References::METHOD) {
+            match &mut value {
+                Value::Array(rows) => rows.iter_mut().for_each(crate::navigation::normalize_location),
+                row => crate::navigation::normalize_location(row),
+            }
+        }
         serde_json::from_value(value).map_err(proto)
     }
 
@@ -293,7 +304,9 @@ impl LspClient {
     pub fn initialize(&self, root: Option<Uri>, client_name: &str) -> Result<InitializeResult, LspError> {
         #[allow(deprecated)] // root_uri is still what many servers read.
         let params = InitializeParams {
-            process_id: Some(std::process::id()),
+            // Ferrux owns and reaps the child. Ferride's PID belongs to another
+            // Android UID and is not a parent the server can monitor.
+            process_id: None,
             root_uri: root.clone(),
             workspace_folders: root.map(|uri| {
                 let name = uri
@@ -312,7 +325,15 @@ impl LspClient {
             }),
             ..Default::default()
         };
+        *lock(&self.folders) = params.workspace_folders.clone();
         let result = self.request::<req::Initialize>(params)?;
+        if let Some(encoding) = &result.capabilities.position_encoding
+            && *encoding != PositionEncodingKind::UTF16
+        {
+            return Err(LspError::Protocol(format!(
+                "server chose unsupported position encoding {encoding:?}"
+            )));
+        }
         *lock(&self.capabilities) = Some(result.capabilities.clone());
         self.notify::<notif::Initialized>(InitializedParams {})?;
         Ok(result)
@@ -320,7 +341,9 @@ impl LspClient {
 
     /// `shutdown` + `exit`.
     pub fn shutdown(&self) -> Result<(), LspError> {
-        self.request::<req::Shutdown>(())?;
+        // Eclipse JDT LS acknowledges shutdown with {} instead of null.
+        // No payload is needed, but wait for the reply before sending exit.
+        self.request_raw("shutdown", Value::Null)?;
         self.notify::<notif::Exit>(())
     }
 
@@ -364,6 +387,21 @@ impl LspClient {
     }
 
     pub fn did_save(&self, uri: Uri, text: Option<String>) -> Result<(), LspError> {
+        use lsp_types::TextDocumentSyncSaveOptions::{SaveOptions, Supported};
+
+        // Only send the saved snapshot if the negotiated option requires it.
+        let text = match lock(&self.capabilities)
+            .as_ref()
+            .and_then(|c| c.text_document_sync.clone())
+        {
+            Some(TextDocumentSyncCapability::Options(options)) => match options.save {
+                Some(SaveOptions(opt)) if opt.include_text == Some(true) => text,
+                Some(SaveOptions(_) | Supported(true)) => None,
+                Some(Supported(false)) | None => return Ok(()),
+            },
+            Some(TextDocumentSyncCapability::Kind(TextDocumentSyncKind::NONE)) => return Ok(()),
+            _ => None,
+        };
         self.notify::<notif::DidSaveTextDocument>(DidSaveTextDocumentParams {
             text_document: TextDocumentIdentifier { uri },
             text,
@@ -411,6 +449,31 @@ impl LspClient {
     /// Hover contents flattened to Markdown/plain text.
     pub fn hover(&self, uri: Uri, position: Position) -> Result<Option<String>, LspError> {
         self.hover_with(uri, position, None)
+    }
+
+    /// fwcd can return an internal error when a hover races JVM classpath
+    /// indexing. Retry just this read once. Any second error reaches the caller.
+    pub fn server_hover_with(
+        &self,
+        executable: &str,
+        uri: Uri,
+        position: Position,
+        cancel: Option<&CancelToken>,
+    ) -> Result<Option<String>, LspError> {
+        if !crate::is_fwcd(executable) {
+            return self.hover_with(uri, position, cancel);
+        }
+        let first = self.hover_with(uri.clone(), position, cancel);
+        if !matches!(first, Err(LspError::Response { code: -32603, .. })) {
+            return first;
+        }
+        for _ in 0..10 {
+            if cancel.is_some_and(CancelToken::is_cancelled) {
+                return Err(LspError::Cancelled);
+            }
+            thread::sleep(CANCEL_POLL);
+        }
+        self.hover_with(uri, position, cancel)
     }
 
     pub fn hover_with(
@@ -514,6 +577,11 @@ fn hover_to_text(contents: HoverContents) -> String {
 
 fn client_capabilities() -> ClientCapabilities {
     ClientCapabilities {
+        workspace: Some(lsp_types::WorkspaceClientCapabilities {
+            workspace_folders: Some(true),
+            configuration: Some(true),
+            ..Default::default()
+        }),
         general: Some(GeneralClientCapabilities {
             position_encodings: Some(vec![PositionEncodingKind::UTF16]),
             ..Default::default()
@@ -523,6 +591,12 @@ fn client_capabilities() -> ClientCapabilities {
                 did_save: Some(true),
                 ..Default::default()
             }),
+            code_action: Some(crate::actions::capabilities()),
+            definition: Some(lsp_types::GotoCapability {
+                dynamic_registration: Some(false),
+                link_support: Some(true),
+            }),
+            references: Some(lsp_types::ReferenceClientCapabilities::default()),
             completion: Some(CompletionClientCapabilities::default()),
             hover: Some(HoverClientCapabilities {
                 content_format: Some(vec![MarkupKind::Markdown, MarkupKind::PlainText]),
@@ -531,6 +605,7 @@ fn client_capabilities() -> ClientCapabilities {
             formatting: Some(DocumentFormattingClientCapabilities::default()),
             publish_diagnostics: Some(PublishDiagnosticsClientCapabilities {
                 version_support: Some(true),
+                data_support: Some(true),
                 ..Default::default()
             }),
             ..Default::default()
@@ -571,6 +646,7 @@ impl Drop for CloseGuard {
 }
 
 struct ReaderCtx {
+    folders: Arc<Mutex<Option<Vec<WorkspaceFolder>>>>,
     writer: SharedWriter,
     pending: Pending,
     closed: Arc<AtomicBool>,
@@ -640,7 +716,7 @@ impl ReaderCtx {
             // Request from the server.
             (Some(method), Some(id)) => {
                 let params = msg.get_mut("params").map(Value::take).unwrap_or(Value::Null);
-                let reply = match server_request_result(&method, &params) {
+                let reply = match server_request_result(&method, &params, &self.folders) {
                     Some(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
                     None => json!({
                         "jsonrpc": "2.0",
@@ -663,7 +739,11 @@ impl ReaderCtx {
 }
 
 /// Default answers for requests servers commonly send to clients.
-fn server_request_result(method: &str, params: &Value) -> Option<Value> {
+fn server_request_result(
+    method: &str,
+    params: &Value,
+    folders: &Mutex<Option<Vec<WorkspaceFolder>>>,
+) -> Option<Value> {
     match method {
         "workspace/configuration" => {
             let n = params.get("items").and_then(Value::as_array).map_or(0, Vec::len);
@@ -672,18 +752,31 @@ fn server_request_result(method: &str, params: &Value) -> Option<Value> {
         "window/workDoneProgress/create" | "client/registerCapability" | "client/unregisterCapability" => {
             Some(Value::Null)
         }
-        "workspace/workspaceFolders" => Some(Value::Null),
+        "workspace/workspaceFolders" => Some(json!(*lock(folders))),
+        "window/showMessageRequest" => Some(Value::Null),
         "workspace/applyEdit" => Some(json!({"applied": false, "failureReason": "not supported yet"})),
         _ => None,
     }
 }
 
-fn notification_event(method: String, params: Value) -> LspEvent {
+fn notification_event(method: String, mut params: Value) -> LspEvent {
     fn parse<T: DeserializeOwned>(params: &Value) -> Option<T> {
         serde_json::from_value(params.clone()).ok()
     }
     match method.as_str() {
         notif::PublishDiagnostics::METHOD => {
+            crate::navigation::normalize_location(&mut params);
+            if let Some(Value::Array(diagnostics)) = params.get_mut("diagnostics") {
+                for diagnostic in diagnostics {
+                    if let Some(Value::Array(related)) = diagnostic.get_mut("relatedInformation") {
+                        for item in related {
+                            if let Some(location) = item.get_mut("location") {
+                                crate::navigation::normalize_location(location);
+                            }
+                        }
+                    }
+                }
+            }
             if let Some(p) = parse::<lsp_types::PublishDiagnosticsParams>(&params) {
                 return LspEvent::Diagnostics {
                     uri: p.uri,

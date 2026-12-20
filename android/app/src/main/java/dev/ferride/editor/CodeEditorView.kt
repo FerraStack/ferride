@@ -31,6 +31,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.Magnifier
 import android.widget.OverScroller
+import dev.ferride.core.RangeReplacement
 import dev.ferride.core.StyleKind
 import dev.ferride.core.ViewLine
 import java.text.BreakIterator
@@ -92,10 +93,18 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         lineNumberActive = 0xFFCCCCCC.toInt(), indentGuide = 0xFF404040.toInt(), tokens = emptyMap(),
     )
         set(value) {
-            val metricsChanged = field.fontSizeSp != value.fontSizeSp || field.tabSize != value.tabSize
+            val metricsChanged = field.fontSizeSp != value.fontSizeSp ||
+                field.tabSize != value.tabSize ||
+                field.fontFamily != value.fontFamily ||
+                field.lineHeight != value.lineHeight
             val wrapChanged = field.wordWrap != value.wordWrap
             field = value
-            if (metricsChanged) updateMetrics()
+            if (metricsChanged) {
+                // Even at the same point size a new face has different advances.
+                layoutCache.clear()
+                maxLineWidth = 0f
+                updateMetrics()
+            }
             if (metricsChanged || wrapChanged) {
                 wrap = null
                 if (value.wordWrap) sx = 0f
@@ -198,6 +207,20 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     /** Where selection/extracted-text/cursor-anchor updates go (a recorder in tests). */
     var imeSink: ImeSink = ImmSink { imm }
 
+    private val jetBrainsMonoFaces: Array<Typeface>? by lazy {
+        runCatching {
+            val res = context.resources
+            val regular = res.getFont(dev.ferride.R.font.jetbrains_mono_regular)
+            val italic = res.getFont(dev.ferride.R.font.jetbrains_mono_italic)
+            val bold = res.getFont(dev.ferride.R.font.jetbrains_mono_bold)
+            val boldItalic = res.getFont(dev.ferride.R.font.jetbrains_mono_bold_italic)
+            arrayOf(regular, italic, bold, boldItalic)
+        }.getOrNull()
+    }
+
+    private fun activeTypefaces(): Array<Typeface>? =
+        if (style.fontFamily == "JetBrains Mono") jetBrainsMonoFaces else null
+
     init {
         isFocusable = true
         isFocusableInTouchMode = true
@@ -253,11 +276,15 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     private fun updateMetrics() {
+        val baseFace = activeTypefaces()?.get(0) ?: Typeface.MONOSPACE
+        textPaint.typeface = baseFace
+        gutterPaint.typeface = baseFace
         val px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, style.fontSizeSp, resources.displayMetrics)
         textPaint.textSize = px
         gutterPaint.textSize = px
         val fm = textPaint.fontMetrics
-        lineHeight = ceil((fm.descent - fm.ascent) * 1.35f)
+        val mult = style.lineHeight.coerceIn(1.1f, 2.0f)
+        lineHeight = ceil((fm.descent - fm.ascent) * mult)
         baseline = (lineHeight - (fm.descent - fm.ascent)) / 2f - fm.ascent
         charWidth = textPaint.measureText("M").coerceAtLeast(1f)
         requestLayout()
@@ -331,14 +358,9 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     private val layoutCache = HashMap<String, Layout>()
-    private var layoutCacheKey = 0f to 0
 
     private fun layout(text: String): Layout {
-        val key = textPaint.textSize to style.tabSize
-        if (key != layoutCacheKey || layoutCache.size > 2048) {
-            layoutCache.clear()
-            layoutCacheKey = key
-        }
+        if (layoutCache.size > 2048) layoutCache.clear()
         return layoutCache.getOrPut(text) { buildLayout(text) }
     }
 
@@ -406,52 +428,22 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         return if (x - xOf(layout, before) <= xOf(layout, after) - x) before else after
     }
 
-    /**
-     * Visual rows for the whole document (only when wrapping). `rowStart[line]`
-     * is the first visual row of a line; `breaks[line]` are the columns where its
-     * rows start (always beginning with 0); `indent[line]` is the continuation
-     * indent in px.
-     */
-    private class Wrap(
-        val version: Long,
-        val width: Float,
-        val rowStart: IntArray,
-        val breaks: Array<IntArray>,
-        val indent: FloatArray,
-        val texts: List<String>,
-    )
-
-    private var wrap: Wrap? = null
+    private var wrap: WrappedLines? = null
     private val wrapping get() = style.wordWrap && (liveModel?.length ?: 0) <= MAX_WRAP_CHARS
 
     private val textAreaWidth get() = max(charWidth * 8, textRight - textLeft - charWidth)
 
-    private fun wrapInfo(): Wrap? {
+    private fun wrapInfo(): WrappedLines? {
         val m = liveModel ?: return null
         if (!wrapping || width == 0) return null
         val w = textAreaWidth
         wrap?.let { if (it.version == m.version && it.width == w) return it }
-        // Lines end at \n only (a CR before it is part of the terminator), like the core.
-        val texts = m.text().split('\n').map { it.removeSuffix("\r") }
-        val rowStart = IntArray(texts.size + 1)
-        val breaks = arrayOfNulls<IntArray>(texts.size)
-        val indent = FloatArray(texts.size)
-        var row = 0
-        texts.forEachIndexed { i, t ->
-            rowStart[i] = row
-            val (b, ind) = computeBreaks(t, w)
-            breaks[i] = b
-            indent[i] = ind
-            row += b.size
-        }
-        rowStart[texts.size] = row
-        @Suppress("UNCHECKED_CAST")
-        return Wrap(m.version, w, rowStart, breaks as Array<IntArray>, indent, texts).also { wrap = it }
+        return wrapLines(m.text(), m.version, w, wrap, ::computeBreaks).also { wrap = it }
     }
 
     private fun computeBreaks(text: String, width: Float): Pair<IntArray, Float> {
         val lay = layout(text)
-        if (text.isEmpty() || lay.width <= width) return intArrayOf(0) to 0f
+        if (text.isEmpty() || lay.width <= width) return NO_BREAKS to 0f
         val leading = text.indexOfFirst { it != ' ' && it != '\t' }.let { if (it < 0) 0 else it }
         val indentPx = xOf(lay, leading).let { if (it > width / 2) 0f else it }
         val breaks = mutableListOf(0)
@@ -470,9 +462,10 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
                 val before = graphemes.preceding(col)
                 col = if (before > start) before else graphemes.following(col).let { if (it == BreakIterator.DONE) text.length else it }
             }
-            // Prefer breaking after whitespace.
-            val space = text.lastIndexOf(' ', col - 1)
-            if (space >= start + 1 && space + 1 < col) col = space + 1
+            // Keep a member name with its dot. Skip decimal points, ranges and leading
+            // indentation, and never move a grapheme boundary into a combining sequence.
+            val soft = softBreakBefore(text, start, col)
+            if (soft != col && isGraphemeBoundary(text, soft)) col = soft
             if (col <= start) col = start + 1
             breaks += col
             start = col
@@ -505,7 +498,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     }
 
     /** The viewport top as a source position, for [anchors] (null without a model). */
-    private fun captureAnchor(): TopAnchor? {
+    internal fun captureAnchor(): TopAnchor? {
         liveModel ?: return null
         val w = wrapInfo()
         val row = (sy / lineHeight).toInt().coerceIn(0, max(0, totalRows() - 1))
@@ -529,7 +522,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     /** Visual rows in the document: wrapped rows with word wrap, else one per line. */
     internal val visualRowCount: Int get() = totalRows()
 
-    private fun lineOfRow(row: Int, from: Wrap? = wrapInfo()): Int {
+    private fun lineOfRow(row: Int, from: WrappedLines? = wrapInfo()): Int {
         val w = from ?: return row.coerceIn(0, lineCount() - 1)
         val rs = w.rowStart
         var lo = 0
@@ -768,9 +761,10 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
             if (rowX + layout.xs[d1] >= gutterWidth) {
                 textPaint.color = colors[i]
                 val font = fontAt(i)
-                if (font != 0) TokenStyles.apply(textPaint, font)
+                val faces = activeTypefaces()
+                if (font != 0) TokenStyles.apply(textPaint, font, faces)
                 canvas.drawText(layout.display, d0, d1, x0, y, textPaint)
-                if (font != 0) TokenStyles.apply(textPaint, 0)
+                if (font != 0) TokenStyles.apply(textPaint, 0, faces)
             }
             i = j
         }
@@ -2213,6 +2207,16 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         afterSelectionChange(fromIme = false)
     }
 
+    internal fun replaceBatch(expected: EditorModel, edits: List<RangeReplacement>): Boolean {
+        if (liveModel !== expected) return false
+        claimSelection()
+        if (!expected.replaceBatch(edits)) return false
+        // No intermediate callbacks. A placeholder must never mirror a partial batch.
+        endSnippet()
+        afterExternalEdit()
+        return true
+    }
+
     override fun replaceRange(start: Int, end: Int, text: String) {
         claimSelection()
         val m = liveModel ?: return
@@ -2404,17 +2408,34 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         }
     }
 
-    private fun onStickyTouch(event: MotionEvent): Boolean = sticky.onTouch(event, lineHeight, ::goToLine)
+    private fun onStickyTouch(event: MotionEvent): Boolean = sticky.onTouch(event, lineHeight) { goToLine(it) }
 
-    override fun goToLine(line: Int) {
+    /** Restore the viewport as well as the cursors. The keyboard or wrapping may have changed. */
+    internal fun returnToEdit(cursors: Cursors, anchor: TopAnchor?) {
+        val m = beginCursorCommand() ?: return
+        m.setSelections(cursors.all, cursors.primary)
+        pendingAnchor = anchor
+        applyPendingAnchor()
+        afterSelectionChange(fromIme = false)
+    }
+
+    override fun goToLine(line: Int, column: Int) {
         claimSelection()
         val m = liveModel ?: return
         val l = line.coerceIn(0, m.lineCount - 1)
         hideSelectionControls()
         m.sealUndoGroup()
-        m.selection = Sel.caret(m.lineStart(l))
-        // Center the target line.
-        scrollToClamped(0f, rowStartOf(l) * lineHeight - height / 3f)
+        val col = if (column <= 0) 0 else {
+            val text = lineText(l)
+            val requested = column.coerceAtMost(text.length)
+            if (isGraphemeBoundary(text, requested)) requested else graphemes.preceding(requested).coerceAtLeast(0)
+        }
+        clearComposing()
+        preferredX = -1f
+        m.selection = Sel.caret(m.lineStart(l) + col)
+        // Center the visual row containing the requested column, including when wrapped.
+        val row = rowStartOf(l) + if (col == 0) 0 else rowIn(breaksOf(l), col)
+        scrollToClamped(0f, row * lineHeight - height / 3f)
         takeKeyboard()
         afterSelectionChange(fromIme = false)
     }
@@ -2648,3 +2669,23 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
  * (wrapped lines), the px into that row, and the horizontal scroll (px, no-wrap mode).
  */
 internal class TopAnchor(val line: Int, val col: Int, val offsetPx: Float, val sx: Float = 0f)
+
+/** Last useful source boundary that fits. A long identifier still makes progress. */
+internal fun softBreakBefore(text: String, start: Int, limit: Int): Int {
+    if (limit >= text.length || limit <= start + 1) return limit
+    var sawCode = false
+    var candidate = limit
+    for (i in start until limit) {
+        val ch = text[i]
+        if (ch == ' ' || ch == '\t') {
+            if (sawCode) candidate = i + 1
+        } else {
+            if (sawCode && ch == '.' && text[i - 1] != '.' &&
+                (text[i + 1].isLetter() || text[i + 1] == '_')
+            ) candidate = i
+            sawCode = true
+        }
+    }
+    // If the next token already begins at the right edge, keep this row full.
+    return if (text[limit] == '.' || text[limit].isWhitespace()) limit else candidate
+}

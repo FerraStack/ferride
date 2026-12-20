@@ -5,16 +5,19 @@ import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import dev.ferride.editor.CodeEditorView
 import dev.ferride.editor.Sel
 import dev.ferride.workbench.FakeWorkspaceBackend
+import dev.ferride.workbench.PaletteMode
 import dev.ferride.workbench.SideView
 import dev.ferride.workbench.WorkbenchState
 import kotlinx.coroutines.CoroutineScope
@@ -51,6 +54,34 @@ class ActivityKeyPathTest {
     val compose = createEmptyComposeRule()
 
     private fun down(code: Int, meta: Int = 0) = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, code, 0, meta)
+
+    @Test
+    fun ctrlPAfterEscapingALanguagePickerKeepsTheQueryOutOfTheFile() {
+        val state = WorkbenchState(FakeWorkspaceBackend(), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+        state.start("web/app.ts")
+        val activity = Robolectric.buildActivity(KeyRoutingActivity::class.java).also { it.get().state = state }.setup().get()
+        activity.setContent { FerrideWorkbench(state, imeVisible = true, hardwareKeyboard = true) }
+        compose.waitForIdle()
+        val original = state.activeModel!!.text()
+        compose.runOnUiThread { state.showQuickPick(state.languagePick()) }
+        compose.waitForIdle()
+        compose.runOnUiThread {
+            assertTrue(state.paletteOpen)
+            assertTrue(activity.dispatchKeyEvent(down(KeyEvent.KEYCODE_ESCAPE)))
+            assertFalse(state.paletteOpen)
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread {
+            assertTrue(activity.dispatchKeyEvent(down(KeyEvent.KEYCODE_P, KeyEvent.META_CTRL_ON)))
+            assertTrue(state.paletteOpen)
+            assertEquals(PaletteMode.Files, state.paletteMode())
+        }
+        compose.waitForIdle()
+        compose.onNode(hasContentDescription(PaletteMode.Files.placeholder)).performTextInput("main")
+        compose.waitForIdle()
+        assertEquals("main", state.paletteQuery)
+        assertEquals(original, state.activeModel!!.text())
+    }
 
     @Test
     fun longPressMenuOverAFocusedNativeEditorKeepsHardwareAndKeyboardInputOutOfTheFile() {

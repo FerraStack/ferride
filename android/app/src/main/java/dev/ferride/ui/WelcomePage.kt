@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
@@ -64,9 +66,32 @@ fun WelcomePage(state: WorkbenchState, modifier: Modifier = Modifier) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = if (wide) 64.dp else 24.dp, vertical = if (wide) 48.dp else 28.dp),
         ) {
-            Text("Ferride", color = c.editorForeground, fontSize = if (wide) 40.sp else 32.sp, fontWeight = FontWeight.Light)
-            Text("Editing evolved, in your pocket", color = c.descriptionForeground, fontSize = if (wide) 20.sp else 16.sp)
-            Spacer(Modifier.height(if (wide) 40.dp else 28.dp))
+            Text("Ferride", color = c.editorForeground, fontSize = if (wide) 40.sp else 32.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(if (wide) 28.dp else 18.dp))
+            val previous = state.resumeTab
+            if (previous != null) {
+                val interaction = remember { MutableInteractionSource() }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                        .tactilePressSurface(interaction, c.listHoverBackground, 14.dp, c.listActiveSelectionBackground)
+                        .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
+                            state.resumeEditing(previous)
+                        }.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FileIcon(previous.name, c.listActiveSelectionBackground)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Continue editing", fontSize = 12.sp, color = readableOn(c.textLinkForeground, c.listActiveSelectionBackground))
+                        Text(
+                            previous.path.removePrefix(state.backend.root).trimStart('/'),
+                            color = readableOn(c.editorForeground, c.listActiveSelectionBackground),
+                            fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(22.dp))
+            }
             if (wide) {
                 Row(Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f)) {
@@ -126,10 +151,13 @@ private fun RecentSection(state: WorkbenchState) {
 private fun RecentRow(state: WorkbenchState, recent: RecentFolder) {
     val c = LocalWorkbenchColors.current
     val coords = remember { CoordsHolder() }
+    val interaction = remember { MutableInteractionSource() }
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 36.dp)
+            .padding(vertical = 2.dp)
+            .heightIn(min = 40.dp)
+            .tactilePressSurface(interaction, c.listHoverBackground, cornerRadius = 8.dp)
             .onGloballyPositioned { coords.value = it }
             .pointerInput(recent) {
                 detectTapGestures(
@@ -151,7 +179,8 @@ private fun RecentRow(state: WorkbenchState, recent: RecentFolder) {
                     state.openRecent(recent)
                     true
                 }
-            },
+            }
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -181,7 +210,10 @@ private fun HelpSection(state: WorkbenchState) {
     listOf(
         Triple(Codicon.KEYBOARD, "Show All Commands", CommandIds.SHOW_COMMANDS),
         Triple(Codicon.GO_TO_FILE, "Go to File", CommandIds.QUICK_OPEN),
+        Triple(Codicon.EDIT, "Local Chat with Lomio", CommandIds.LOCAL_CHAT),
+        Triple(Codicon.EXTENSIONS, "Browse Extensions", CommandIds.VIEW_EXTENSIONS),
         Triple(Codicon.SETTINGS_GEAR, "Open Settings", CommandIds.OPEN_SETTINGS),
+        Triple(Codicon.OPEN_PREVIEW, "Credits and Licenses", CommandIds.CREDITS),
     ).forEach { (glyph, label, id) ->
         LinkRow(glyph, label, keybinding = state.commands.get(id)?.keybinding) { state.commands.execute(id) }
     }
@@ -197,11 +229,28 @@ private fun LinkRow(
 ) {
     val c = LocalWorkbenchColors.current
     val color = if (enabled) c.textLinkForeground else c.descriptionForeground
+    val interaction = remember { MutableInteractionSource() }
+    val cardShape = RoundedCornerShape(10.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 36.dp)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+            .padding(vertical = 3.dp)
+            .heightIn(min = 44.dp)
+            .tactilePressSurface(
+                interaction,
+                pressedColor = c.listHoverBackground,
+                cornerRadius = 10.dp,
+                restColor = c.sideBarBackground.copy(alpha = 0.65f),
+            )
+            .border(1.dp, c.panelBorder, cardShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CodiconIcon(glyph, color)

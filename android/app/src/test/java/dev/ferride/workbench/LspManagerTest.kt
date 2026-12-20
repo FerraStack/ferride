@@ -7,6 +7,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ferride.editor.CodeEditorView
 import dev.ferride.core.FerruxStatus
 import dev.ferride.core.LspCompletion
+import dev.ferride.core.LspLocation
+import dev.ferride.core.LspQuickFix
 import dev.ferride.core.LspTextEdit
 import dev.ferride.core.WorkspaceKind
 import dev.ferride.editor.EditorModel
@@ -58,15 +60,21 @@ class LspManagerTest {
         var nextCompletions: List<LspCompletion> = emptyList()
         var completionError: Throwable? = null
         var nextHover: String? = null
+        var nextLocations: List<LspLocation>? = null
+        var nextReferences: List<LspLocation>? = null
         var nextFormatting: List<LspTextEdit> = emptyList()
+        var nextFixes: List<LspQuickFix> = emptyList()
         var closed = false
         var shutdownCalled = false
+        var onInitialize: () -> Unit = {}
+        var savedText: String? = null
         val openedLatch = CountDownLatch(1)
         val changeLatch = CountDownLatch(1)
         val saveLatch = CountDownLatch(1)
         val closeDocLatch = CountDownLatch(1)
 
         override fun initialize(rootPath: String?): String {
+            onInitialize()
             initializedRoot = rootPath
             events += "initialize:$rootPath"
             return serverName
@@ -88,7 +96,8 @@ class LspManagerTest {
             return true
         }
 
-        override fun didSave(path: String) {
+        override fun didSave(path: String, text: String) {
+            savedText = text
             events += "didSave:$path"
             saveLatch.countDown()
         }
@@ -109,9 +118,21 @@ class LspManagerTest {
             return nextHover
         }
 
+        override fun locations(
+            path: String, line: Int, column: Int, references: Boolean, cancel: LspCancellationToken,
+        ): List<LspLocation>? {
+            events += "locations:$references:$path:$line:$column"
+            return if (references) nextReferences ?: nextLocations else nextLocations
+        }
+
         override fun formatting(path: String, tabSize: Int, insertSpaces: Boolean, cancel: LspCancellationToken?): List<LspTextEdit> {
             events += "formatting:$path:$tabSize:$insertSpaces"
             return nextFormatting
+        }
+
+        override fun quickFixes(path: String, version: Int, context: String, cancel: LspCancellationToken): List<LspQuickFix> {
+            events += "fix:$path:$version:$context"
+            return nextFixes
         }
 
         override fun supportsFormatting(): Boolean = formattingSupported
@@ -214,6 +235,128 @@ class LspManagerTest {
             io.close()
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun locationsStayInTheProjectAndBackRestoresTheExactSourceSelection() {
+        val root = "/data/user/0/dev.ferrux/files/home/мій проєкт"
+        val path = "$root/lib.rs"
+        val declaration = LspLocation(path, 1, 7, 1, 13)
+        val reference = LspLocation("$root/main.rs", 0, 0, 0, 6)
+        val session = FakeLspSession().apply { nextLocations = listOf(declaration) }
+        val io = Executors.newCachedThreadPool().asCoroutineDispatcher()
+        try {
+            val backend = FakeWorkspaceBackend(
+                root = root, kind = WorkspaceKind.FERRUX,
+                initialFiles = linkedMapOf("main.rs" to "double(2);\n", "lib.rs" to "// twice\npub fn double(x: i32) {}\n"),
+                ferruxProvider = { FerruxStatus.Ready("Ferrux") }, modelFactory = RustEditorModel::create,
+            )
+            val state = WorkbenchState(backend, CoroutineScope(Dispatchers.Unconfined), io,
+                lspLauncher = FakeLspLauncher { _, _ -> session })
+            state.start(openFirst = "main.rs")
+            waitUntil { session.openedLatch.count == 0L }
+            val origin = state.activeTab!!
+            origin.preview = true
+            origin.model!!.selection = Sel.caret(2)
+            assertTrue(state.commands.execute(CommandIds.DEFINITION))
+            waitUntil { state.activeTab?.path == path }
+            assertEquals(Sel(7 + 9, 13 + 9), state.activeModel!!.selection)
+            assertFalse(origin.preview)
+            assertTrue("locations:false:$root/main.rs:0:2" in session.events)
+            assertTrue(state.commands.execute(CommandIds.GO_BACK))
+            assertTrue(state.activeTab === origin)
+            assertEquals(Sel.caret(2), state.activeModel!!.selection)
+            assertFalse(state.navigation.canGoBack)
+
+            session.nextLocations = listOf(reference, declaration, reference, declaration.copy(path = "$root-other/file"))
+            state.lsp.navigate(references = true)
+            waitUntil { state.paletteOpen }
+            val rows = checkNotNull(state.quickPick).items()
+            assertEquals(listOf("main.rs:1:1", "lib.rs:2:8"), rows.map { it.label })
+            origin.model!!.selection = Sel.caret(3)
+            rows.last().run()
+            assertTrue(state.activeTab === origin)
+            assertFalse(state.paletteOpen)
+            assertTrue(state.message.orEmpty().contains("changed"))
+
+            session.nextLocations = listOf(declaration.copy(startLine = 999, endLine = 999))
+            state.lsp.navigate(references = false)
+            waitUntil { state.message.orEmpty().contains("destination changed") }
+            assertTrue(state.activeTab === origin)
+            assertFalse(state.navigation.canGoBack)
+            state.lsp.closeNow()
+        } finally {
+            io.close()
+        }
+    }
+
+    @Test
+    fun kotlinFindsReferencesFromTheResolvedDeclarationInsideTheWorkspace() {
+        val root = "/data/user/0/dev.ferrux/files/home/Київ"
+        val session = FakeLspSession().apply {
+            nextLocations = listOf(LspLocation("$root/math.kt", 0, 4, 0, 10))
+            nextReferences = listOf(LspLocation("$root/main.kt", 0, 12, 0, 18))
+        }
+        val io = Executors.newCachedThreadPool().asCoroutineDispatcher()
+        try {
+            val backend = FakeWorkspaceBackend(
+                root = root,
+                kind = WorkspaceKind.FERRUX,
+                initialFiles = linkedMapOf("main.kt" to "fun main(){ double(21) }\n", "math.kt" to "fun double(n: Int) = 2*n\n"),
+                ferruxProvider = { FerruxStatus.Ready("Ferrux") },
+                modelFactory = RustEditorModel::create,
+            )
+            val state = WorkbenchState(backend, CoroutineScope(Dispatchers.Unconfined), io,
+                lspLauncher = FakeLspLauncher { _, _ -> session })
+            state.start("main.kt")
+            waitUntil { session.openedLatch.count == 0L }
+            state.activeModel!!.selection = Sel.caret(14)
+            state.lsp.navigate(references = true)
+            waitUntil { state.paletteOpen }
+            assertEquals(
+                listOf("locations:false:$root/main.kt:0:14", "locations:true:$root/math.kt:0:4"),
+                session.events.filter { it.startsWith("locations:") },
+            )
+            val rows = checkNotNull(state.quickPick).items()
+            assertEquals(listOf("math.kt:1:5", "main.kt:1:13"), rows.map { it.label })
+            state.dismissQuickPick()
+            session.nextLocations = listOf(LspLocation("/outside/private.kt", 0, 4, 0, 10))
+            state.lsp.navigate(references = true)
+            waitUntil { state.message.orEmpty().startsWith("No references") }
+            assertTrue(session.events.none { "outside" in it })
+            state.lsp.closeNow()
+        } finally {
+            io.close()
+        }
+    }
+
+    @Test
+    fun locationsRejectTraversalInvalidRangesAndStaleFiles() {
+        val row = LspLocation("/root/sub/app.py", 1, 0, 2, 1)
+        assertTrue(row.inside("/root"))
+        assertFalse(row.inside("/root/sub/app"))
+        assertFalse(row.copy(startLine = 3).inside("/root"))
+        assertFalse(row.copy(startColumn = -1).inside("/root"))
+        for (path in listOf("/root2/x", "/root/../a", "/root/./x", "/root//x", "/root/x\u0000.py", "https://example.com")) {
+            assertFalse(path, row.copy(path = path).inside("/root"))
+        }
+        val state = WorkbenchState(
+            FakeWorkspaceBackend(root = "/root", initialFiles = linkedMapOf("main.py" to "🚀 test\n")),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined,
+        )
+        state.start("main.py")
+        val tab = checkNotNull(state.activeTab)
+        val insidePair = LspLocation("/root/main.py", 0, 1, 0, 2)
+        state.navigation.visit(insidePair) { true }
+        assertFalse(state.navigation.canGoBack)
+        val valid = insidePair.copy(startColumn = 3, endColumn = 7)
+        state.navigation.visit(valid) { false }
+        assertFalse(state.navigation.canGoBack)
+        state.navigation.visit(valid) { true }
+        assertEquals(Sel(3, 7), tab.model!!.selection)
+        assertTrue(state.navigation.canGoBack)
+        tab.model!!.insert("new", true)
+        assertFalse(state.navigation.canGoBack)
     }
 
     @Test
@@ -434,6 +577,92 @@ class LspManagerTest {
         assertEquals("the server was started once", 1, launcher.spawns.size)
         assertEquals("the document was opened on it", 0L, launcher.spawns[0].session.openedLatch.count)
         return state
+    }
+
+    @Test
+    fun aDeadCandidateCannotUnregisterItsSuccessfulFallback() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { argv, listener ->
+            FakeLspSession(serverName = argv.first()).apply {
+                if (argv.first() == "basedpyright-langserver") {
+                    onInitialize = { listener.onClosed(); error("early EOF") }
+                }
+            }
+        }
+        val state = rustStateWithServer(launcher, io)
+        // The Languages button can probe a language that has no open file.
+        state.lsp.restartLanguage("python", state.allTabs)
+        io.runPending()
+        assertEquals(3, launcher.spawns.size)
+        val failed = launcher.spawns[1]
+        assertTrue(failed.session.closed)
+        failed.callbacks.onClosed()
+        failed.callbacks.onMessage(1, "from a failed candidate", true)
+        io.runPending()
+        assertEquals(LspServerStatus.Ready("pyright-langserver"), state.lsp.statusForLanguage("python"))
+        assertFalse(state.message == "from a failed candidate")
+        assertFalse(launcher.spawns[2].session.closed)
+        state.closeLspNow()
+    }
+
+    @Test
+    fun unexpectedExitClearsOldDiagnosticsAndReopensOnceButStopSticks() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ -> FakeLspSession() }
+        val state = rustStateWithServer(launcher, io)
+        val first = launcher.spawns.single()
+        val path = state.activeTab!!.path
+        val problem = Diagnostic(0, 0, 0, 1, 1, "late")
+        first.callbacks.onDiagnostics(path, null, listOf(problem))
+        first.callbacks.onClosed()
+        io.runPending()
+        assertEquals(2, launcher.spawns.size)
+        assertTrue(first.session.closed)
+        val second = launcher.spawns.last()
+        assertTrue(second.session.events.any { it.startsWith("didOpen:") })
+        first.callbacks.onDiagnostics(path, null, listOf(problem))
+        second.callbacks.onDiagnostics(path, state.activeModel!!.version.toInt() - 1, listOf(problem))
+        assertNull(state.diagnostics[path])
+        second.callbacks.onClosed()
+        io.runPending()
+        assertEquals(2, launcher.spawns.size)
+        assertTrue(state.lsp.statusForLanguage("rust") is LspServerStatus.Unavailable)
+        state.lsp.restartLanguage("rust", state.allTabs)
+        io.runPending()
+        assertEquals(3, launcher.spawns.size)
+        state.lsp.stopLanguage("rust")
+        state.lsp.syncEnvironment(state.allTabs)
+        state.lsp.triggerCompletion()
+        io.runPending()
+        assertEquals(3, launcher.spawns.size)
+        assertEquals(LspServerStatus.Stopped, state.lsp.statusForLanguage("rust"))
+        state.closeLspNow()
+    }
+
+    @Test
+    fun aFailedInitializationReleasesCompletionAndAnOverrideRetiresTheOldProcess() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { argv, _ ->
+            FakeLspSession().apply { if (argv.first() == "broken") onInitialize = { error("absent") } }
+        }
+        val state = rustStateWithServer(launcher, io)
+        val first = launcher.spawns.single()
+        state.updateSettings { it.copy(lspServers = mapOf("rust" to listOf("broken"))) }
+        state.lsp.triggerCompletion()
+        io.runPending()
+        assertTrue(first.session.closed)
+        assertTrue(first.session.shutdownCalled)
+        assertFalse(state.lsp.completionPopup?.loading == true)
+        assertTrue(state.lsp.statusForLanguage("rust") is LspServerStatus.Unavailable)
+        state.updateSettings { it.copy(lspServers = emptyMap()) }
+        io.runPending()
+        assertEquals(3, launcher.spawns.size)
+        val text = state.activeModel!!.text()
+        state.save()
+        state.activeModel!!.insert("another edit", true)
+        io.runPending()
+        assertEquals(text, launcher.spawns.last().session.savedText)
+        state.closeLspNow()
     }
 
     /** Types [text] at the end of the active file one character at a time, as the keyboard would. */
@@ -922,6 +1151,85 @@ class LspManagerTest {
         state.closeLspNow()
     }
 
+    @Test
+    fun quickFixPreviewsTheFullLineAndUndoReturnsToThePreviousText() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ -> FakeLspSession() }
+        val state = rustStateWithServer(launcher, io)
+        val view = viewFor(state)
+        val tab = state.activeTab!!
+        val model = state.activeModel!!
+        val start = model.text()
+        val diagnostic = Diagnostic(0, 3, 0, 7, 1, "Missing visibility", lspContext = "ctx")
+        launcher.spawns.single().callbacks.onDiagnostics(tab.path, model.version.toInt(), listOf(diagnostic))
+        val problem = state.diagnostics.getValue(tab.path).single()
+        val session = launcher.spawns.single().session
+        session.nextFixes = listOf(
+            LspQuickFix("Public", LspTextEdit(0, 0, 0, 0, "pub ")),
+            LspQuickFix("Outside", LspTextEdit(0, 99, 0, 100, "x")),
+            LspQuickFix("Backwards", LspTextEdit(0, 7, 0, 3, "x")),
+            LspQuickFix("Invisible", LspTextEdit(0, 7, 0, 7, "\u202e")),
+        )
+        var proposals = emptyList<FixPreview>()
+        val dismiss = state.lsp.requestQuickFixes(tab, problem) { proposals = it }
+        io.runPending()
+        assertEquals("fix:${tab.path}:${model.version}:ctx", session.events.last())
+        val preview = proposals.single()
+        assertEquals("fn main() {}", preview.before)
+        assertEquals("pub fn main() {}", preview.after)
+        assertEquals(start, model.text())
+        assertTrue(state.applyFix(preview, problem))
+        dismiss!!.invoke()
+        assertEquals("pub $start", model.text())
+        assertFalse(state.applyFix(preview, problem))
+        view.undo()
+        assertEquals(start, model.text())
+        state.closeLspNow()
+    }
+
+    @Test
+    fun unversionedQuickFixExpiresWhenTheUserEditsBeforeOpeningTheSheet() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ -> FakeLspSession() }
+        val state = rustStateWithServer(launcher, io)
+        val tab = state.activeTab!!
+        val diagnostic = Diagnostic(0, 0, 0, 2, 1, "Example", lspContext = "ctx")
+        launcher.spawns.single().callbacks.onDiagnostics(tab.path, null, listOf(diagnostic))
+        val problem = state.diagnostics.getValue(tab.path).single()
+        val model = requireNotNull(tab.model)
+        assertTrue(problem.isCurrentFor(model))
+        typeAtEnd(state, " ")
+        assertFalse(problem.isCurrentFor(model))
+        assertNull(state.lsp.requestQuickFixes(tab, problem) { error("stale suggestion") })
+        state.closeLspNow()
+    }
+
+    @Test
+    fun dismissingQuickFixCancelsTheRequestAndStaleDiagnosticsAreIgnored() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ -> FakeLspSession() }
+        val state = rustStateWithServer(launcher, io)
+        val tab = state.activeTab!!
+        val version = state.activeModel!!.version.toInt()
+        val diagnostic = Diagnostic(0, 0, 0, 2, 1, "Example", lspContext = "ctx")
+        launcher.spawns.single().callbacks.onDiagnostics(tab.path, version, listOf(diagnostic))
+        val problem = state.diagnostics.getValue(tab.path).single()
+        var deliveries = 0
+        val dismiss = state.lsp.requestQuickFixes(tab, problem) { deliveries++ }
+        val cancel = launcher.cancellations.last()
+        dismiss!!.invoke()
+        io.runPending()
+        assertTrue(cancel.cancelled)
+        assertEquals(0, deliveries)
+        val old = problem.copy(documentVersion = version - 1)
+        state.diagnostics[tab.path] = listOf(old)
+        assertNull(state.lsp.requestQuickFixes(tab, old) { deliveries++ })
+        val foreign = problem.copy(serverGeneration = -1)
+        state.diagnostics[tab.path] = listOf(foreign)
+        assertNull(state.lsp.requestQuickFixes(tab, foreign) { deliveries++ })
+        state.closeLspNow()
+    }
+
     // ----- Format Document while a snippet is being walked ---------------------------------------
 
     private val mirrored = Snippets.parse(
@@ -949,7 +1257,12 @@ class LspManagerTest {
         state.lsp.formatDocument()
         io.runPending()
         assertEquals("each edit lands on the text it was computed for", "fn main() {}\naa | Y | long", model.text())
-        assertFalse("the snippet's walk ended before the batch", view.snippetActive)
+        assertFalse("the snippet's walk ended with the batch", view.snippetActive)
+        view.undo()
+        assertEquals("fn main() {}\naa | X | aa", model.text())
+        assertEquals(Sel(22, 24), model.selection)
+        view.redo()
+        assertEquals("fn main() {}\naa | Y | long", model.text())
         state.closeLspNow()
     }
 
@@ -969,6 +1282,70 @@ class LspManagerTest {
         state.lsp.formatDocument()
         io.runPending()
         assertEquals("fn main() {}\naa | Y | long", model.text())
+        view.undo()
+        assertEquals("fn main() {}\naa | X | aa", model.text())
+        view.redo()
+        assertEquals("fn main() {}\naa | Y | long", model.text())
+        state.closeLspNow()
+    }
+
+    @Test
+    fun malformedFormattingLeavesTheDocumentSnippetAndUndoHistoryIntact() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ -> FakeLspSession() }
+        val state = rustStateWithServer(launcher, io)
+        val view = viewFor(state)
+        val model = state.activeModel!!
+        model.selection = Sel.caret(model.length)
+        state.insertSnippet(mirrored)
+        val version = model.version
+        val first = LspTextEdit(1, 0, 1, 2, "aa")
+        val replace = LspTextEdit(1, 5, 1, 6, "Y")
+        for (invalid in listOf(
+            LspTextEdit(1, 1, 1, 3, "overlap with no-op"),
+            LspTextEdit(1, 5, 1, 5, "insert after replacement"),
+            LspTextEdit(1, 6, 1, 5, "reversed"),
+            LspTextEdit(0, -1, 0, 0, "negative"),
+            LspTextEdit(1, 7, 40, 0, "outside"),
+        )) {
+            launcher.spawns.single().session.nextFormatting = listOf(first, replace, invalid)
+            state.lsp.formatDocument()
+            io.runPending()
+            assertEquals("The language server returned invalid formatting edits", state.message)
+            assertEquals(version, model.version)
+            assertEquals("fn main() {}\naa | X | aa", model.text())
+            assertTrue(view.snippetActive)
+        }
+        view.undo()
+        assertEquals("fn main() {}\n", model.text())
+        state.closeLspNow()
+    }
+
+    @Test
+    fun formattingHonoursUtf16AndInsertionOrderAndClampsColumnsToLineEnd() {
+        val io = ManualDispatcher()
+        val launcher = FakeLspLauncher { _, _ -> FakeLspSession() }
+        val state = rustStateWithServer(launcher, io)
+        val view = viewFor(state)
+        val model = state.activeModel!!
+        model.selection = Sel.caret(model.length)
+        view.insertText("😀abcd")
+        val session = launcher.spawns.single().session
+        session.nextFormatting = listOf(LspTextEdit(1, 1, 1, 2, "split surrogate"))
+        state.lsp.formatDocument()
+        io.runPending()
+        assertEquals("fn main() {}\n😀abcd", model.text())
+        session.nextFormatting = listOf(
+            LspTextEdit(1, 4, 1, Int.MAX_VALUE, "!"),
+            LspTextEdit(1, 2, 1, 2, "a"),
+            LspTextEdit(1, 2, 1, 2, "b"),
+            LspTextEdit(1, 2, 1, 4, "X"),
+        )
+        state.lsp.formatDocument()
+        io.runPending()
+        assertEquals("fn main() {}\n😀abX!", model.text())
+        view.undo()
+        assertEquals("fn main() {}\n😀abcd", model.text())
         state.closeLspNow()
     }
 

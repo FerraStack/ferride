@@ -183,10 +183,17 @@ class FerruxConnector internal constructor(
     /** Ensures an active connection (must not be called on the main thread if not yet connected). */
     suspend fun connect(): Boolean = runCatching { ensureConnected() }.isSuccess
 
-    /** Returns a [FerruxTree] rooted at Ferrux's `$HOME` if connected (connecting if needed). */
-    suspend fun openHomeTree(): Pair<String, FerruxTree>? {
+    /** Use the same absolute root for the editor, new PTYs and LSP workspaceFolders. */
+    suspend fun openHomeTree(project: String? = null): Pair<String, FerruxTree>? {
         val conn = runCatching { ensureConnected() }.getOrNull() ?: return null
-        return conn.info.home to FerruxFilesTree(conn.files)
+        val home = conn.info.home.trimEnd('/')
+        if (project == null) return home to FerruxFilesTree(conn.files)
+        require(home.startsWith('/') && project.startsWith("$home/")) { "Choose a folder in Ferrux Home" }
+        val prefix = project.removePrefix("$home/")
+        require(prefix.isNotEmpty())
+        val tree = FerruxFilesTree(conn.files, prefix = prefix)
+        check(conn.files.stat(prefix).type == FileStat.TYPE_DIR) { "The project folder is unavailable" }
+        return project to tree
     }
 
     override fun status(): CoreFerruxStatus {
@@ -436,48 +443,71 @@ class FerruxConnector internal constructor(
     internal class FerruxFilesTree(
         private val files: FerruxFilesHandle,
         private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        private val prefix: String = "",
     ) : FerruxTree {
+        init {
+            require(prefix.isEmpty() || valid(prefix)) { "Invalid project path" }
+        }
+
+        private fun valid(path: String) = path.split('/').all {
+            it.isNotEmpty() && it != "." && it != ".." && '\u0000' !in it
+        }
+
+        /** Ferrux's Binder API accepts paths relative to Home. Only queries may address the root. */
+        private fun path(rel: String, allowRoot: Boolean = false): String {
+            if (allowRoot && rel.isEmpty()) return prefix
+            require(valid(rel)) { "Invalid relative path" }
+            return if (prefix.isEmpty()) rel else "$prefix/$rel"
+        }
+
         override fun list(rel: String): List<FerruxEntry> = treeCall {
-            files.list(rel).map { it.toEntry() }
+            files.list(path(rel, allowRoot = true)).map { it.toEntry() }
         }
 
         override fun stat(rel: String): FerruxEntry = treeCall {
-            files.stat(rel).toEntry()
+            files.stat(path(rel, allowRoot = true)).toEntry()
         }
 
         override fun read(rel: String): ByteArray = treeCall {
-            files.readBytes(rel)
+            files.readBytes(path(rel))
         }
 
         override fun write(rel: String, bytes: ByteArray) = treeCall {
-            files.writeAtomically(rel, bytes)
+            files.writeAtomically(path(rel), bytes)
         }
 
         override fun createFile(rel: String) = treeCall {
-            if (exists(rel)) throw CoreFerruxException.Failed("$rel already exists")
-            val parent = rel.substringBeforeLast('/', "")
-            if (parent.isNotEmpty()) files.mkdirs(parent)
-            files.writeAtomically(rel, ByteArray(0))
+            val target = path(rel)
+            if (exists(target)) throw CoreFerruxException.Failed("$rel already exists")
+            ensureParent(target)
+            files.writeAtomically(target, ByteArray(0))
         }
 
         override fun createDir(rel: String) = treeCall {
-            if (exists(rel)) throw CoreFerruxException.Failed("$rel already exists")
-            files.mkdirs(rel)
+            val target = path(rel)
+            if (exists(target)) throw CoreFerruxException.Failed("$rel already exists")
+            files.mkdirs(target)
         }
 
         override fun rename(fromRel: String, toRel: String) = treeCall {
-            if (exists(toRel)) throw CoreFerruxException.Failed("$toRel already exists")
-            val parent = toRel.substringBeforeLast('/', "")
-            if (parent.isNotEmpty()) files.mkdirs(parent)
-            files.rename(fromRel, toRel)
+            val from = path(fromRel)
+            val to = path(toRel)
+            if (exists(to)) throw CoreFerruxException.Failed("$toRel already exists")
+            ensureParent(to)
+            files.rename(from, to)
         }
 
         override fun delete(rel: String) = treeCall {
-            files.delete(rel, recursive = true)
+            files.delete(path(rel), recursive = true)
         }
 
-        private suspend fun exists(rel: String): Boolean = try {
-            files.stat(rel)
+        private suspend fun ensureParent(target: String) {
+            val parent = target.substringBeforeLast('/', "")
+            if (parent.isNotEmpty() && parent != prefix) files.mkdirs(parent)
+        }
+
+        private suspend fun exists(target: String): Boolean = try {
+            files.stat(target)
             true
         } catch (e: ClientFerruxException.Api) {
             if (e.isNotFound) false else throw e

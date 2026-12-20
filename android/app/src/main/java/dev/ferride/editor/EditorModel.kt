@@ -5,6 +5,7 @@ import android.os.Looper
 import dev.ferride.core.Document
 import dev.ferride.core.DocumentListener
 import dev.ferride.core.DocumentSymbol
+import dev.ferride.core.RangeReplacement
 import dev.ferride.core.SelectionRange
 import dev.ferride.core.ViewLine
 
@@ -103,6 +104,8 @@ interface EditorModel {
      * line endings are normalized to the file's and CRLF pairs are never split).
      */
     fun replace(start: Int, end: Int, text: String, typing: Boolean): Int
+    /** All ranges use pre-edit UTF-16 offsets. Reject the whole batch on failure, otherwise record one undo step. */
+    fun replaceBatch(edits: List<RangeReplacement>): Boolean
     /**
      * Like [replace], as a follow-up of the edit just made: it joins that edit's
      * undo step, so one Undo (and one Redo) covers both (a snippet's mirrored copies).
@@ -144,8 +147,10 @@ interface EditorModel {
     fun undo(): Boolean
     fun redo(): Boolean
     fun sealUndoGroup()
-    /** Marks [version] (captured before an async write) as saved. */
-    fun markSaved(version: Long = this.version)
+    /** Stable history position for an asynchronous save, even after an undo. */
+    fun captureSavePoint(): Long = version
+    /** Mark the captured save point only once its text has reached disk. */
+    fun markSaved(version: Long = captureSavePoint())
     /** True after [close]; a closed model must not be touched. */
     val isClosed: Boolean
     /** Native Rust document for incremental LSP sync; null for fakes and previews. */
@@ -230,6 +235,8 @@ class RustEditorModel(private val doc: Document, override val fileName: String) 
     override fun replace(start: Int, end: Int, text: String, typing: Boolean): Int =
         doc.replace(start, end, text, typing).end
 
+    override fun replaceBatch(edits: List<RangeReplacement>): Boolean = doc.replaceBatch(edits)
+
     override fun replaceJoined(start: Int, end: Int, text: String): Int =
         doc.replaceJoined(start, end, text).end
 
@@ -279,6 +286,7 @@ class RustEditorModel(private val doc: Document, override val fileName: String) 
     override fun undo(): Boolean = doc.undo().changed
     override fun redo(): Boolean = doc.redo().changed
     override fun sealUndoGroup() = doc.sealUndoGroup()
+    override fun captureSavePoint(): Long = doc.savePoint()
     override fun markSaved(version: Long) = doc.markSavedVersion(version)
 
     override var isClosed: Boolean = false

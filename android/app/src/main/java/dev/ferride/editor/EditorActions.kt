@@ -12,8 +12,8 @@ interface EditorActions {
     fun cut()
     fun paste()
     fun selectedText(): String
-    /** 0-based line. */
-    fun goToLine(line: Int)
+    /** Zero-based logical line and UTF-16 column. */
+    fun goToLine(line: Int, column: Int = 0)
     /** Collapses the selection (Esc). */
     fun escape()
     /** Selects [start]..[end] (UTF-16) and scrolls it into view. */
@@ -71,6 +71,8 @@ data class EditorStyle(
     /** Touch selection handles (VS Code has none; they use the accent, `focusBorder`). */
     val handle: Int = 0xFF0078D4.toInt(),
     val fontSizeSp: Float = 14f,
+    val fontFamily: String = "JetBrains Mono",
+    val lineHeight: Float = 1.35f,
     val tabSize: Int = 4,
     val insertSpaces: Boolean = true,
     val lineNumbers: Boolean = true,

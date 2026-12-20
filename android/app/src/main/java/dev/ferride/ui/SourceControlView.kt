@@ -35,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -53,6 +54,7 @@ import dev.ferride.core.ScmChange
 import dev.ferride.scm.GitCommandIds
 import dev.ferride.scm.ScmMode
 import dev.ferride.scm.ScmState
+import dev.ferride.scm.canReviewLines
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.theme.WorkbenchColors
 import dev.ferride.workbench.WorkbenchState
@@ -260,7 +262,7 @@ private fun RepositoryView(state: WorkbenchState, scm: ScmState) {
                 RowAction(Codicons.goToFile, "Open File") { scm.open(ch) }
                 RowAction(Codicons.add, "Stage Changes") { scm.stage(ch) }
             },
-            onRow = { scm.open(it) },
+            onRow = scm.reviews::open,
         )
         group(
             "staged", "Staged Changes", scm.staged, stagedOpen, { stagedOpen = !stagedOpen },
@@ -269,7 +271,7 @@ private fun RepositoryView(state: WorkbenchState, scm: ScmState) {
                 RowAction(Codicons.goToFile, "Open File") { scm.open(ch) }
                 RowAction(Codicons.remove, "Unstage Changes") { scm.unstage(ch) }
             },
-            onRow = { scm.open(it) },
+            onRow = scm.reviews::open,
         )
         group(
             "changes", "Changes", scm.unstaged, changesOpen, { changesOpen = !changesOpen },
@@ -282,7 +284,7 @@ private fun RepositoryView(state: WorkbenchState, scm: ScmState) {
                 RowAction(Codicons.discard, "Discard Changes") { scm.discard(ch) }
                 RowAction(Codicons.add, "Stage Changes") { scm.stage(ch) }
             },
-            onRow = { scm.open(it) },
+            onRow = scm.reviews::open,
             alwaysShow = true,
         )
     }
@@ -376,8 +378,13 @@ private fun ChangeRow(change: ScmChange, actions: @Composable (ScmChange) -> Uni
     val dir = change.path.substringBeforeLast('/', "")
     val color = c.gitDecoration(change)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 30.dp).clickable(onClickLabel = "Open ${change.path}") { onRow(change) }
-            .padding(start = 22.dp, end = 6.dp),
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 1.dp)
+            .heightIn(min = 32.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClickLabel = if (change.canReviewLines) "Review ${change.path}" else "Open ${change.path}") { onRow(change) }
+            .padding(start = 16.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FileIcon(name, background = c.sideBarSurface())

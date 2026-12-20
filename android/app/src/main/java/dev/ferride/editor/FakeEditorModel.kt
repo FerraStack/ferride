@@ -1,6 +1,7 @@
 package dev.ferride.editor
 
 import dev.ferride.core.BracketMark
+import dev.ferride.core.RangeReplacement
 import dev.ferride.core.StyleKind
 import dev.ferride.core.StyleSpan
 import dev.ferride.core.ViewLine
@@ -26,10 +27,18 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
     override fun close() {
         isClosed = true
     }
-    private class Snapshot(val text: String, val cursors: Cursors)
+    private class Snapshot(val text: String, val cursors: Cursors, val contentVersion: Long)
     private val undoStack = ArrayDeque<Snapshot>()
     private val redoStack = ArrayDeque<Snapshot>()
     private var savedVersion = 0L
+    private var contentVersion = 0L
+
+    private fun currentSnapshot() = Snapshot(sb.toString(), cursors(), contentVersion)
+
+    private fun advanceVersion(restored: Long? = null) {
+        version++
+        contentVersion = restored ?: version
+    }
 
     override var language: String? = languageFor(fileName)
 
@@ -72,7 +81,7 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
     /** Applies one edit per selection (left to right), leaving a caret after each insertion. */
     private fun editEach(edit: (Sel) -> Triple<Int, Int, String>?) {
         live()
-        val before = Snapshot(sb.toString(), cursors())
+        val before = currentSnapshot()
         var shift = 0
         var previousEnd = 0
         var changed = false
@@ -93,7 +102,7 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         if (!changed) return
         undoStack.addLast(before)
         redoStack.clear()
-        version++
+        advanceVersion()
         setSelections(carets, primaryIndex)
     }
 
@@ -182,7 +191,7 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
             }
         }
         if (merged.isEmpty()) return
-        val snapshot = Snapshot(sb.toString(), cursors())
+        val snapshot = currentSnapshot()
         fun moved(at: Int): Int {
             var gone = 0
             for ((start, end) in merged) {
@@ -197,13 +206,13 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         for ((start, end) in merged.asReversed()) sb.delete(start, end)
         undoStack.addLast(snapshot)
         redoStack.clear()
-        version++
+        advanceVersion()
         setSelections(after, primaryIndex)
     }
 
     override val lineCount: Int get() = live().count { it == '\n' } + 1
     override val length: Int get() = live().length
-    override val isDirty: Boolean get() = version != savedVersion
+    override val isDirty: Boolean get() = contentVersion != savedVersion
     override val canUndo: Boolean get() = undoStack.isNotEmpty()
     override val canRedo: Boolean get() = redoStack.isNotEmpty()
 
@@ -287,7 +296,7 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
     }
 
     private fun snapshot() {
-        undoStack.addLast(Snapshot(sb.toString(), cursors()))
+        undoStack.addLast(currentSnapshot())
         redoStack.clear()
     }
 
@@ -297,9 +306,26 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         val b = maxOf(start, end).coerceIn(0, sb.length)
         snapshot()
         sb.replace(a, b, text)
-        version++
+        advanceVersion()
         selection = Sel.caret(a + text.length)
         return a + text.length
+    }
+
+    override fun replaceBatch(edits: List<RangeReplacement>): Boolean {
+        val doc = live()
+        fun boundary(pos: Int) = pos in 0..doc.length && (pos == 0 || pos == doc.length ||
+            (!doc[pos].isLowSurrogate() && !(doc[pos - 1] == '\r' && doc[pos] == '\n')))
+        if (edits.isEmpty()) return true
+        val out = StringBuilder(doc.length)
+        var at = 0
+        for (edit in edits.sortedBy { it.start }) {
+            if (edit.start < at || edit.end < edit.start || !boundary(edit.start) || !boundary(edit.end)) return false
+            out.append(doc, at, edit.start).append(edit.text)
+            at = edit.end
+        }
+        out.append(doc, at, doc.length)
+        replace(0, doc.length, out.toString(), false)
+        return true
     }
 
     /** Calls to [replaceJoined] and [replaceEachJoined] so far (what a test counts per edit). */
@@ -312,7 +338,7 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         val b = maxOf(start, end).coerceIn(0, sb.length)
         // No snapshot of its own: Undo goes back to before the edit it follows.
         sb.replace(a, b, text)
-        version++
+        advanceVersion()
         selection = Sel.caret(a + text.length)
         return a + text.length
     }
@@ -336,7 +362,7 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         out.append(doc, at, doc.length)
         doc.setLength(0)
         doc.append(out)
-        version++
+        advanceVersion()
         selection = Sel.caret(caret)
         return text.length
     }
@@ -387,14 +413,14 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
 
     override fun undo(): Boolean {
         val snapshot = undoStack.removeLastOrNull() ?: return false
-        redoStack.addLast(Snapshot(sb.toString(), cursors()))
+        redoStack.addLast(currentSnapshot())
         restore(snapshot)
         return true
     }
 
     override fun redo(): Boolean {
         val snapshot = redoStack.removeLastOrNull() ?: return false
-        undoStack.addLast(Snapshot(sb.toString(), cursors()))
+        undoStack.addLast(currentSnapshot())
         restore(snapshot)
         return true
     }
@@ -402,7 +428,7 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
     private fun restore(snapshot: Snapshot) {
         sb.setLength(0)
         sb.append(snapshot.text)
-        version++
+        advanceVersion(snapshot.contentVersion)
         setSelections(snapshot.cursors.all, snapshot.cursors.primary)
     }
 
@@ -410,9 +436,14 @@ class FakeEditorModel(text: String, override val fileName: String) : EditorModel
         live()
     }
 
+    override fun captureSavePoint(): Long {
+        live()
+        return contentVersion
+    }
+
     override fun markSaved(version: Long) {
         live()
-        savedVersion = version
+        if (version <= this.version) savedVersion = if (version == this.version) contentVersion else version
     }
 
     private fun highlight(line: String): List<StyleSpan> {

@@ -44,6 +44,9 @@ pub struct Transaction {
     pub changes: Vec<Change>,
     pub selections_before: Selections,
     pub selections_after: Selections,
+    /// Version of the last original edit in this step. Replaying a step never
+    /// changes its identity, even as the document's public version advances.
+    pub(crate) content_version: u64,
     pub(crate) mergeable: bool,
 }
 
@@ -56,6 +59,11 @@ pub(crate) struct History {
 }
 
 impl History {
+    /// The initial content precedes every undoable transaction.
+    pub fn content_version(&self) -> u64 {
+        self.undo.last().map_or(0, |tx| tx.content_version)
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
@@ -79,6 +87,7 @@ impl History {
             && try_merge(last, &tx, paused)
         {
             last.selections_after = tx.selections_after;
+            last.content_version = tx.content_version;
             return;
         }
         self.undo.push(tx);
@@ -93,6 +102,7 @@ impl History {
             Some(last) => {
                 last.changes.extend(tx.changes);
                 last.selections_after = tx.selections_after;
+                last.content_version = tx.content_version;
                 last.mergeable = false;
             }
             None => self.undo.push(tx),

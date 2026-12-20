@@ -21,7 +21,7 @@ Android 11 or newer · arm64-v8a or x86_64 · free and open source (Apache-2.0)
 
 <img src="docs/screenshots/tablet-split-light.png" width="820" alt="Two editors side by side on a tablet">
 
-<sub>Screenshots from the CI emulator and the app's screenshot tests, with sample projects.</sub>
+<sub>Screenshots from our Android UI tests with sample projects. See <a href="docs/LOCAL-CODING.md">local coding on the Android emulator</a>.</sub>
 
 </div>
 
@@ -47,7 +47,10 @@ Android 11 or newer · arm64-v8a or x86_64 · free and open source (Apache-2.0)
 3. Tap **Install**, then **Open**.
 
 For the terminal and language servers, also install
-[Ferrux](https://github.com/FerraStack/ferrux/releases/latest). The editor works without it.
+[Ferrux](https://github.com/FerraStack/ferrux/releases/latest). The two GitHub builds
+need Android 12 or newer to connect to each other. To chat with a model
+on your phone, enable **Settings → Ferride** in [Lomio](https://github.com/FerraStack/lomio/releases/latest).
+Both companions are optional. See [local chat, extensions and language server setup](docs/LOCAL-CODING.md).
 
 ### Update
 
@@ -72,25 +75,32 @@ build tools). The certificate SHA-256 digest of the current release is:
 
 ## Features
 
+- **Phone layout** keeps the filename, Undo and Redo visible while you type. Tap the filename or the files icon for open editors and **Back to Last Edit**. Choose `auto`, `focus`, `tabs` or `classic` in Settings → Phone Layout.
+- **Quick fix** opens from a problem or the lightbulb at the cursor. Review a suggested local spelling correction or a single text edit from the active language server, then tap **Apply fix**. One Undo reverses it. Server commands, multi-file changes and compound edits are excluded.
+- **Source Control** shows a modified text file's diff. Use **Stage change** or **Unstage change** to move one hunk at a time. Save any pending edits to that file first.
+- **Local Chat** uses a model in Lomio. Ask about selected code, review a highlighted replacement or insert a block at the cursor. Apply and undo in the editor. You can link a single conversation to continue in either app.
+- **Extensions** (Ctrl+Shift+X) searches Open VSX and imports local VSIX packages. Preview a theme or snippet pack, check its license, then install, disable or remove it.
+- **Explain** previews the selected code before opening an editable draft in [Lomio](https://github.com/FerraStack/lomio). Confirm the handoff, then send the draft from Lomio when ready.
 - **Editor & syntax highlighting**: `ropey` buffer with coalesced undo/redo, UTF-16/char/byte offset conversions, custom Android editor view with gutter, sticky scroll, indent guides, bracket pair colors, selection handles/toolbar, composing-text IME support, and a touch symbols row. Incremental tree-sitter highlighting across 17 languages (Rust, Python, JavaScript/JSX, TypeScript/TSX, JSON, Markdown, C, C++, Go, Java, Kotlin, HTML, CSS, YAML, TOML, Shell Script, SQL) with automatic language detection.
-- **LSP via Ferrux**: Live language server integration over Ferrux pipes (`ferride-lsp`) supporting diagnostics (inline squiggles + Problems panel), completions, hover cards, document formatting, go-to-definition, document/workspace symbols, server restart, and per-language status in the Languages sidebar.
-- **Integrated Terminal PTY via Ferrux**: Live terminal sessions inside the bottom panel backed by Ferrux PTYs and `dev.ferrux:terminal-view`, plus direct browsing of Ferrux's `$HOME` workspace.
+- **LSP via Ferrux**: Live language server integration over Ferrux pipes (`ferride-lsp`) supporting diagnostics (inline squiggles + Problems panel), quick fixes, completions, hover cards, document formatting, go-to-definition (F12), references (Shift+F12), navigation back (Alt+Left), server restart, and per-language status in the Languages sidebar.
+- **Go to Symbol** uses the bundled syntax trees. Type `@` in Quick Open to search the file or `#` to search the project, even without a language server.
+- **Terminal** opens a shell in the bottom panel through [Ferrux](https://github.com/FerraStack/ferrux). Open a project inside Ferrux Home to save commands for the folder, review and paste a line, or jump from compiler output to a source file.
 - **Git / Source Control**: Native Git engine (`ferride-scm` on `gix`) with status, inline diffs, staging/unstaging, commits, branch switching/creation, and clone/pull/push with Android Keystore-backed credentials.
-- **Search & navigation**: Ripgrep-powered workspace text search, fuzzy Quick Open (`Ctrl+P`), Command Palette (`>`, `:`, `@`, `#`), in-editor Find & Replace widget, and symbol outline.
-- **Workspaces, encodings & themes**: App-private projects, SAF folder picker, optional all-files access (`foss`), Ferrux `$HOME`, configurable file encodings (UTF-8, UTF-16, Latin-1, Windows-125x, etc.) and line endings (LF/CRLF), `settings.json`, Dark/Light Modern themes, and VS Code color theme loading.
+- **Search & navigation**: Ripgrep-powered workspace text search, file and line shortcuts like `src/main.rs:12:4`, fuzzy Quick Open (`Ctrl+P`), Command Palette (`>`, `:`, `@`, `#`), in-editor Find & Replace widget, and symbol outline.
+- **Workspaces, encodings & themes**: App-private projects, SAF folder picker, optional all-files access (`foss`), Ferrux `$HOME`, configurable file encodings (UTF-8, UTF-16, Latin-1, Windows-125x, etc.) and line endings (LF/CRLF), `settings.json`, automatic Ember and Dawn themes, Dark/Light Modern, and VS Code color theme loading.
 - **Split editor**: two files side by side on wide screens (`Ctrl+\`), usable with TalkBack.
 - **Markdown preview**: in its own tab or to the side, rendered natively (no WebView, no scripts).
 - **Snippets**: VS Code snippet format with tab stops, and import of your own snippet file.
 
 ## Why not just VS Code?
 
-Running real VS Code on Android works (see [VSCodroid](https://github.com/rmyndharis/VSCodroid)), but it means a ~200 MB APK, 400–700 MB of RAM, a WebView workbench that wasn't designed for touch, and rebasing dozens of patches every few weeks. Ferride takes the opposite trade: a small native app (tens of MB) designed for thumbs and soft keyboards, that *looks* like VS Code so it's instantly familiar. VS Code extensions don't run; language features come from LSP servers. The full reasoning is in [docs/RESEARCH.md](docs/RESEARCH.md) ("Decision update").
+Running real VS Code on Android works (see [VSCodroid](https://github.com/rmyndharis/VSCodroid)), but it means a ~200 MB APK, 400–700 MB of RAM, a WebView workbench that wasn't designed for touch, and rebasing dozens of patches every few weeks. Ferride takes the opposite trade: a small native app (tens of MB) designed for thumbs and soft keyboards, that *looks* like VS Code so it's instantly familiar. Ferride imports static VS Code themes and snippets. Executable extensions require an extension host that Ferride does not include. Language features come from LSP servers. The full reasoning is in [docs/RESEARCH.md](docs/RESEARCH.md) ("Decision update").
 
 ## About
 
 **A code editor for Android that feels like VS Code, built for phones.** Ferride has its own engine, a **Rust core** (rope buffer, tree-sitter highlighting, LSP client, ripgrep-powered search, `gix` Git support), and a native **Kotlin + Jetpack Compose** UI laid out like VS Code: Activity Bar, Side Bar, tabs, Panel, Status Bar, Command Palette, VS Code command ids, keybindings, `settings.json` keys and color themes. Terminals and language servers run in **[Ferrux](https://github.com/FerraStack/ferrux)**, FerraStack's Linux environment for Android.
 
-Part of [FerraStack](https://github.com/FerraStack): Ferrux (terminal / Linux environment), Ferride (editor), Lomio (local LLM chat). Same stack everywhere: Rust core, Kotlin/Compose UI.
+Ferride is part of [FerraStack](https://github.com/FerraStack). It uses Ferrux for terminals and project tools and Lomio for on-device model inference.
 
 ## Architecture
 
@@ -111,7 +121,18 @@ Details, threading, IME design and milestones: [docs/ARCHITECTURE.md](docs/ARCHI
 
 ## Building
 
-Heavy builds run in GitHub Actions; every PR gets an APK artifact and screenshots posted as a comment.
+GitHub Actions builds the APK and posts screenshots on each PR.
+Use the compiler and Android targets in [rust-toolchain.toml](rust-toolchain.toml)
+for native builds. The release checks exercise both ARM64 and x86_64.
+
+The Android build resolves `dev.ferrux:terminal-view` and `dev.ferrux:ferrux-client`
+from GitHub Packages using `gpr.user` and `gpr.key` in your user Gradle properties.
+See [Ferrux library setup](https://github.com/FerraStack/ferrux/blob/main/docs/REUSE.md#consuming-the-packages)
+for read access and the local Maven alternative. Keep credentials out of the project.
+For a local build, use the Ferrux revision in [the FFI manifest](crates/ferride-ffi/Cargo.toml)
+and set `-Pferrux.publishVersion` to the Ferrux version in
+[the Android version catalog](android/gradle/libs.versions.toml). The terminal widget
+and its native methods must match.
 
 **Rust core** (any Linux/macOS with Rust 1.88+):
 
@@ -134,8 +155,11 @@ cd android
 ./gradlew testPlayDebugUnitTest -Proborazzi.test.record=true   # unit + screenshot tests
 ```
 
-The Gradle task `cargoNdkBuild` builds `libferride_ffi.so` for `arm64-v8a` and `x86_64`, and `uniffiBindgen` generates the Kotlin bindings from it; both are wired into every variant automatically.
+Gradle builds `libferride_ffi.so` for `arm64-v8a` and `x86_64` with `cargoNdkBuild`. `uniffiBindgen` reads the native host build to generate Kotlin bindings. Each app variant runs both tasks.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). License: [Apache-2.0](LICENSE).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Apache-2.0 license](LICENSE).
+**Welcome → Credits and Licenses** includes the [attributions](NOTICE), font terms
+and a searchable list of Rust packages with versioned source links. Licenses for
+downloaded themes and snippets are in **Extensions → Installed**.

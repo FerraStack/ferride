@@ -18,13 +18,16 @@ mod theme;
 mod workspace;
 
 pub use document::{
-    Document, DocumentListener, DocumentSymbol, EditOutcome, LspTextChange, SelectionRange, StyleKind,
-    StyleSpan, ViewLine,
+    Document, DocumentListener, DocumentSymbol, EditOutcome, LspTextChange, RangeReplacement, SelectionRange,
+    StyleKind, StyleSpan, ViewLine,
 };
 pub use host::{
     BridgeSpawnSpec, EnvEntry, HostBridge, HostBridgeError, SpawnedFds, TerminalSession, register_host_bridge,
 };
-pub use lsp::{LspCancellation, LspCompletion, LspDiagnostic, LspListener, LspSession, LspTextEdit};
+pub use lsp::{
+    LspCancellation, LspCompletion, LspDiagnostic, LspListener, LspLocation, LspQuickFix, LspSession,
+    LspTextEdit,
+};
 pub use markdown::{MdAlign, MdBlock, MdKind, MdSpan, markdown_blocks};
 pub use scm::{
     GitError, ScmBranch, ScmCancel, ScmChange, ScmCommit, ScmCredential, ScmDiffLine, ScmFileDiff, ScmGroup,

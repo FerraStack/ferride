@@ -34,6 +34,20 @@ class LanguageModeTest {
     }
 
     @Test
+    fun everyDefaultCommandHasALiveCompatibilityCase() {
+        val source = java.io.File("../../crates/ferride-lsp/tests/servers.json")
+        val cases = org.json.JSONArray(source.readText())
+        val commands = (0 until cases.length()).map {
+            val row = cases.getJSONArray(it)
+            row.getString(1) to row.getString(2)
+        }
+        assertEquals(
+            Languages.all.flatMap { lang -> lang.serverCommands.map { lang.id to it.joinToString(" ") } }.toSet(),
+            commands.toSet(),
+        )
+    }
+
+    @Test
     fun detectionByNameExtensionAndShebang() {
         assertEquals("cpp", languageForFile("include/words.h", null))
         assertEquals("kotlin", languageForFile("build.gradle.kts", null))

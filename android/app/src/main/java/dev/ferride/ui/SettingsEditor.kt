@@ -89,6 +89,25 @@ fun settingDefs(themeNames: List<String>): List<SettingDef> = listOf(
         SettingControl.Number({ it.fontSize }, { s, v -> s.copy(fontSize = v) }, 6..48), commonlyUsed = true,
     ),
     SettingDef(
+        Settings.EDITOR_FONT_FAMILY, SettingGroup.TextEditor, "Editor", "Font Family",
+        "Controls the font family used in the editor.",
+        SettingControl.Choice(
+            listOf(Settings.FONT_JETBRAINS_MONO, Settings.FONT_SYSTEM_MONOSPACE),
+            { it.fontFamily },
+            { s, v -> s.copy(fontFamily = v) },
+        ),
+        commonlyUsed = true,
+    ),
+    SettingDef(
+        Settings.EDITOR_LINE_HEIGHT, SettingGroup.TextEditor, "Editor", "Line Height",
+        "Controls the line height multiplier.",
+        SettingControl.Choice(
+            listOf("1.2", "1.3", "1.35", "1.45", "1.6", "1.8"),
+            { it.lineHeight.toString().trimEnd('0').trimEnd('.') },
+            { s, v -> s.copy(lineHeight = v.toFloatOrNull()?.coerceIn(1.1f, 2.0f) ?: s.lineHeight) },
+        ),
+    ),
+    SettingDef(
         Settings.EDITOR_TAB_SIZE, SettingGroup.TextEditor, "Editor", "Tab Size",
         "The number of spaces a tab is equal to.",
         SettingControl.Number({ it.tabSize }, { s, v -> s.copy(tabSize = v) }, 1..16), commonlyUsed = true,
@@ -163,7 +182,7 @@ fun settingDefs(themeNames: List<String>): List<SettingDef> = listOf(
     ),
     SettingDef(
         Settings.WINDOW_AUTO_DETECT, SettingGroup.Workbench, "Window", "Auto Detect Color Scheme",
-        "Follow the system light/dark mode with Ferride Light/Dark Modern.",
+        "Follow the system appearance with Dawn in light mode and Ember in dark mode.",
         SettingControl.Bool({ it.autoDetectColorScheme }, { s, v -> s.copy(autoDetectColorScheme = v) }),
     ),
     SettingDef(
@@ -173,13 +192,19 @@ fun settingDefs(themeNames: List<String>): List<SettingDef> = listOf(
         commonlyUsed = true,
     ),
     SettingDef(
+        Settings.FERRIDE_PHONE_LAYOUT, SettingGroup.Ferride, "Ferride", "Phone Layout",
+        "Auto shows tabs for multiple files and focuses on one file while typing. Focus and tabs keep one layout. Classic keeps the menu, tabs and breadcrumbs.",
+        SettingControl.Choice(Settings.PHONE_LAYOUTS, { it.phoneLayout }, { s, v -> s.copy(phoneLayout = v) }),
+        commonlyUsed = true,
+    ),
+    SettingDef(
         Settings.FERRIDE_EXTRA_KEYS, SettingGroup.Ferride, "Ferride › Extra Keys", "Enabled",
         "Show the symbols row above the soft keyboard.",
         SettingControl.Bool({ it.extraKeys }, { s, v -> s.copy(extraKeys = v) }),
     ),
     SettingDef(
         Settings.FERRIDE_LSP_ENABLED, SettingGroup.Ferride, "Ferride › LSP", "Enabled",
-        "Enable Language Server Protocol diagnostics, completion, hover, and formatting via Ferrux.",
+        "Get diagnostics, quick fixes, completions, hover information and formatting from language servers via Ferrux.",
         SettingControl.Bool({ it.lspEnabled }, { s, v -> s.copy(lspEnabled = v) }),
     ),
 )
@@ -278,7 +303,7 @@ private fun SettingRow(state: WorkbenchState, def: SettingDef) {
             color = c.editorForeground,
             fontSize = 13.sp,
         )
-        Text(def.key, color = c.descriptionForeground, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        Text(def.key, color = c.descriptionForeground, fontSize = 11.sp, fontFamily = JetBrainsMonoFontFamily)
         Spacer(Modifier.height(4.dp))
         when (val ctl = def.control) {
             is SettingControl.Bool -> Row(

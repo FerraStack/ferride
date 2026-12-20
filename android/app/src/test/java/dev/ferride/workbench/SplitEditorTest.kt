@@ -389,7 +389,7 @@ class SplitEditorTest {
         override fun cut() {}
         override fun paste() {}
         override fun selectedText() = ""
-        override fun goToLine(line: Int) {}
+        override fun goToLine(line: Int, column: Int) {}
         override fun escape() {}
         override fun select(start: Int, end: Int) {
             selects += start to end

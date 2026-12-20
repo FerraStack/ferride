@@ -1,7 +1,10 @@
 package dev.ferride.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -28,17 +32,25 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -64,17 +76,74 @@ import kotlinx.coroutines.withContext
 
 /** Bottom panel: Problems, Output, Terminal. */
 @Composable
-fun Panel(state: WorkbenchState, modifier: Modifier = Modifier) {
+fun Panel(
+    state: WorkbenchState,
+    modifier: Modifier = Modifier,
+    onResizeStart: (() -> Unit)? = null,
+    onResizeDrag: ((Float) -> Unit)? = null,
+    onToggleExpand: (() -> Unit)? = null,
+) {
     val c = LocalWorkbenchColors.current
+    val haptics = LocalHapticFeedback.current
     val liveTerminal = state.panelTab == PanelTab.Terminal && state.ferrux is FerruxStatus.Ready
     Column(modifier.fillMaxWidth().background(c.panelBackground)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.panelBorder))
+        if (onResizeDrag != null) {
+            val start = rememberUpdatedState(onResizeStart)
+            val resize = rememberUpdatedState(onResizeDrag)
+            val toggle = rememberUpdatedState(onToggleExpand)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(14.dp)
+                    .pointerInput(Unit) {
+                        var total = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                total = 0f
+                                start.value?.invoke()
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            },
+                            onVerticalDrag = { _, dragAmount ->
+                                total += dragAmount
+                                resize.value(total)
+                            },
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures(onDoubleTap = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            toggle.value?.invoke()
+                        })
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(c.descriptionForeground.copy(alpha = 0.45f)),
+                )
+            }
+        }
         Row(Modifier.fillMaxWidth().height(36.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             PanelTab.entries.forEach { tab ->
                 val active = tab == state.panelTab
+                val labelColor by animateColorAsState(
+                    if (active) c.panelTitleActiveForeground else c.panelTitleInactiveForeground,
+                    animationSpec = Motion.ColorTween,
+                    label = "panelTabLabel",
+                )
+                val underlineColor by animateColorAsState(
+                    if (active) c.panelTitleActiveBorder else c.panelBackground.copy(alpha = 0f),
+                    animationSpec = Motion.ColorTween,
+                    label = "panelTabUnderline",
+                )
                 Column(
                     Modifier
                         .fillMaxHeight()
+                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
                         .semantics { selected = active }
                         .clickable(role = Role.Tab) { state.panelTab = tab }
                         .padding(horizontal = 10.dp),
@@ -85,8 +154,9 @@ fun Panel(state: WorkbenchState, modifier: Modifier = Modifier) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             tab.title.uppercase(),
-                            color = if (active) c.panelTitleActiveForeground else c.panelTitleInactiveForeground,
+                            color = labelColor,
                             fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                             letterSpacing = 0.5.sp,
                         )
                         val count = state.diagnostics.values.sumOf { it.size }
@@ -96,7 +166,7 @@ fun Panel(state: WorkbenchState, modifier: Modifier = Modifier) {
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Box(Modifier.width(28.dp).height(1.dp).background(if (active) c.panelTitleActiveBorder else c.panelBackground))
+                    Box(Modifier.width(28.dp).height(2.dp).clip(RoundedCornerShape(50)).background(underlineColor))
                 }
             }
             Spacer(Modifier.weight(1f))
@@ -197,10 +267,22 @@ private fun TerminalPanel(state: WorkbenchState) {
     }
 }
 
+// Scope the focused view to the current workbench, never the retained view model.
+internal val LocalFocusedTerminal = staticCompositionLocalOf<MutableState<TerminalView?>?> { null }
+
 @Composable
 private fun TerminalViewport(session: TerminalSessionHandle, state: WorkbenchState, modifier: Modifier = Modifier) {
     val colors = state.colors
+    val focusedTerminal = LocalFocusedTerminal.current
     var terminalView by remember { mutableStateOf<TerminalView?>(null) }
+
+    // The editor can still be focused behind the review sheet. Hand Enter to the
+    // terminal on a successful paste, never on a cancelled review or a new shell.
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(terminalView, session, windowFocused, state.terminalToolsOpen, state.terminalPastePending) {
+        val view = terminalView ?: return@LaunchedEffect
+        if (windowFocused && state.takeTerminalPasteFocus(session)) view.showKeyboard()
+    }
 
     LaunchedEffect(session.sessionId, colors.isDark) {
         withContext(Dispatchers.IO) {
@@ -259,7 +341,14 @@ private fun TerminalViewport(session: TerminalSessionHandle, state: WorkbenchSta
                 isFocusableInTouchMode = true
                 clipToOutline = true
                 // The terminal is a text input too: no editor is owed the keyboard once it has it.
-                setOnFocusChangeListener { _, focused -> if (focused) state.forgetOwedKeyboard() }
+                setOnFocusChangeListener { _, focused ->
+                    if (focused) {
+                        state.forgetOwedKeyboard()
+                        focusedTerminal?.value = this
+                    } else if (focusedTerminal != null && focusedTerminal.value === this) {
+                        focusedTerminal.value = null
+                    }
+                }
             }.also { terminalView = it }
         },
         update = { view ->
@@ -273,7 +362,10 @@ private fun TerminalViewport(session: TerminalSessionHandle, state: WorkbenchSta
             val wantSp = state.settings.fontSize.toFloat().coerceIn(8f, 32f)
             if (view.textSizeSp != wantSp) view.textSizeSp = wantSp
         },
-        onRelease = { if (terminalView === it) terminalView = null },
+        onRelease = {
+            if (focusedTerminal != null && focusedTerminal.value === it) focusedTerminal.value = null
+            if (terminalView === it) terminalView = null
+        },
         modifier = modifier.clipToBounds(),
     )
 }
@@ -369,10 +461,12 @@ private fun ProblemsList(state: WorkbenchState) {
                     CountBadge(list.size)
                 }
             }
-            items(list.sortedWith(compareBy({ it.line }, { it.startColumn })), key = { "d:$path:${it.line}:${it.startColumn}:${it.message}" }) { d ->
+            itemsIndexed(list.sortedWith(compareBy({ it.line }, { it.startColumn })), key = { i, _ -> "d:$path:$i" }) { _, d ->
                 Row(
                     Modifier.fillMaxWidth()
-                        .clickable { state.openFile(path, preview = true, line = d.line) }
+                        .clickable(role = Role.Button, onClickLabel = "Show problem in editor") {
+                            state.openFile(path, preview = true, problem = d)
+                        }
                         .padding(start = 22.dp, top = 3.dp, bottom = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

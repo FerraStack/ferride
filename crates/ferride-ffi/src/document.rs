@@ -93,6 +93,14 @@ pub struct BracketMark {
     pub depth: i32,
 }
 
+/// A single replacement in the original document's UTF-16 coordinates.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RangeReplacement {
+    pub start: i32,
+    pub end: i32,
+    pub text: String,
+}
+
 /// A selection in UTF-16 document offsets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct SelectionRange {
@@ -552,12 +560,16 @@ impl Document {
         self.lock().buffer.is_dirty()
     }
 
+    /// Pair this value with the text captured for an asynchronous write.
+    pub fn save_point(&self) -> i64 {
+        self.lock().buffer.save_point() as i64
+    }
+
     pub fn mark_saved(&self) {
         self.lock().buffer.mark_saved();
     }
 
-    /// Marks `version` as the saved one (use the version captured before an
-    /// async write, so edits typed during the write stay dirty).
+    /// Acknowledge a successfully written save point or the current version.
     pub fn mark_saved_version(&self, version: i64) {
         self.lock().buffer.mark_saved_at(version.max(0) as u64);
     }
@@ -921,6 +933,33 @@ impl Document {
     /// (a snippet's mirrored copies of the text being edited).
     pub fn replace_joined(&self, start: i32, end: i32, text: String) -> Result<EditOutcome, FerrideError> {
         self.replace_kind(start, end, text, EditKind::Joined)
+    }
+
+    /// Apply a formatter response as one undo step. Never snap a bad position into
+    /// another character or widen it to consume the line break beside it.
+    pub fn replace_batch(&self, replacements: Vec<RangeReplacement>) -> bool {
+        let mut inner = self.lock();
+        let b = &inner.buffer;
+        let mut edits = Vec::with_capacity(replacements.len());
+        for change in replacements {
+            if change.start < 0 || change.end < change.start || change.end as usize > b.len_utf16() {
+                return false;
+            }
+            let a = inner.utf16(change.start);
+            let z = inner.utf16(change.end);
+            if b.char_to_utf16(a) != change.start as usize
+                || b.char_to_utf16(z) != change.end as usize
+                || b.widen_crlf(a..z) != (a..z)
+            {
+                return false;
+            }
+            edits.push(Edit::new(a..z, b.normalize_eol(&change.text)));
+        }
+        let Ok(edits) = inner.buffer.apply_formatting(edits) else {
+            return false;
+        };
+        inner.after_edit(&edits, &self.state);
+        true
     }
 
     /// Replaces every range of `ranges` (UTF-16 offsets, all in the text before the batch) with

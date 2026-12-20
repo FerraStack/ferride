@@ -95,15 +95,16 @@ fun ContextMenuOverlay(
 @Composable
 private fun MenuBody(request: ContextMenuRequest, onDismiss: () -> Unit) {
     val c = LocalWorkbenchColors.current
-    val shape = RoundedCornerShape(5.dp)
+    val shape = RoundedCornerShape(10.dp)
     Column(
         Modifier
             .testTag("context-menu")
+            .floatingEntry(initialScale = 0.94f, durationMs = 125)
             .widthIn(min = 220.dp, max = 320.dp)
-            .shadow(8.dp, shape, ambientColor = c.widgetShadow, spotColor = c.widgetShadow)
+            .shadow(14.dp, shape, ambientColor = c.widgetShadow, spotColor = c.widgetShadow)
             .background(c.menuBackground, shape)
             .border(1.dp, c.menuBorder, shape)
-            .padding(4.dp)
+            .padding(6.dp)
             .verticalScroll(rememberScrollState())
             // Swallow taps on the menu's padding so they don't close it.
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
@@ -139,7 +140,7 @@ private fun MenuRow(item: ContextMenuItem, highlighted: Boolean, onClick: () -> 
             .fillMaxWidth()
             .bringIntoViewRequester(reveal)
             .heightIn(min = 36.dp)
-            .clip(RoundedCornerShape(3.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(if (active) c.menuSelectionBackground else Color.Transparent)
             .semantics { selected = highlighted && item.enabled }
             .clickable(interaction, indication = null, enabled = item.enabled, role = Role.Button, onClick = onClick)

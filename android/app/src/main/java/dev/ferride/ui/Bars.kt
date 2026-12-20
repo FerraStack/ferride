@@ -1,11 +1,18 @@
 package dev.ferride.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +38,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FileCopy
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
@@ -47,8 +55,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -74,10 +85,13 @@ import dev.ferride.editor.cursors
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.workbench.CommandIds
 import dev.ferride.workbench.PaletteMode
+import dev.ferride.workbench.problemAtCaret
 import dev.ferride.workbench.PanelTab
 import dev.ferride.workbench.SideView
 import dev.ferride.workbench.TabKind
 import dev.ferride.workbench.WorkbenchState
+import dev.ferrux.terminal.TerminalKeys
+import dev.ferrux.terminal.TerminalView
 
 fun SideView.icon(): ImageVector = when (this) {
     SideView.Explorer -> Icons.Outlined.FileCopy
@@ -128,7 +142,11 @@ internal fun ActivityItem(
     onClick: () -> Unit,
 ) {
     val c = LocalWorkbenchColors.current
-    val tint = if (active) c.activityBarForeground else c.activityBarInactiveForeground
+    val tint by animateColorAsState(
+        if (active) c.activityBarForeground else c.activityBarInactiveForeground,
+        animationSpec = Motion.ColorTween,
+        label = "activityTint",
+    )
     Box(modifier, contentAlignment = if (vertical) Alignment.CenterStart else Alignment.TopCenter) {
         BarIcon(
             icon,
@@ -139,9 +157,13 @@ internal fun ActivityItem(
             iconSize = 24.dp,
             onClick = onClick,
         )
-        if (active) {
-            val indicator = if (vertical) Modifier.width(2.dp).height(48.dp) else Modifier.width(32.dp).height(2.dp)
-            Box(indicator.background(c.activityBarActiveBorder))
+        AnimatedVisibility(
+            visible = active,
+            enter = fadeIn(Motion.FastFloatTween) + scaleIn(Motion.FastFloatTween, initialScale = 0.6f),
+            exit = fadeOut(Motion.FastFloatTween) + scaleOut(Motion.FastFloatTween, targetScale = 0.6f),
+        ) {
+            val indicator = if (vertical) Modifier.width(2.5.dp).height(28.dp) else Modifier.width(28.dp).height(2.5.dp)
+            Box(indicator.clip(RoundedCornerShape(50)).background(c.activityBarActiveBorder))
         }
         if (badge > 0) ActivityBadge(badge, Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = 24.dp))
     }
@@ -163,15 +185,22 @@ private val MENUS: List<Pair<String, List<MenuEntry>>> = listOf(
         MenuEntry("Cut", CommandIds.CUT),
         MenuEntry("Copy", CommandIds.COPY),
         MenuEntry("Paste", CommandIds.PASTE),
+        MenuEntry("Local Chat…", CommandIds.LOCAL_CHAT),
+        MenuEntry("Explain with Lomio…", CommandIds.EXPLAIN_SELECTION),
         MenuEntry("Find", CommandIds.FIND),
         MenuEntry("Replace", CommandIds.REPLACE),
     ),
     "View" to listOf(
         MenuEntry("Command Palette…", CommandIds.SHOW_COMMANDS),
+        MenuEntry("Go Back", CommandIds.GO_BACK),
+        MenuEntry("Back to Last Edit", CommandIds.LAST_EDIT),
+        MenuEntry("Go to Definition", CommandIds.DEFINITION),
+        MenuEntry("Find All References", CommandIds.REFERENCES),
         MenuEntry("Explorer", CommandIds.VIEW_EXPLORER),
         MenuEntry("Search", CommandIds.VIEW_SEARCH),
         MenuEntry("Problems", CommandIds.VIEW_PROBLEMS),
         MenuEntry("Terminal", CommandIds.TOGGLE_TERMINAL),
+        MenuEntry("Terminal Tools…", CommandIds.TERMINAL_TOOLS),
         MenuEntry("Word Wrap", CommandIds.TOGGLE_WORD_WRAP),
         MenuEntry("Toggle Primary Side Bar", CommandIds.TOGGLE_SIDEBAR),
         MenuEntry("Toggle Panel", CommandIds.TOGGLE_PANEL),
@@ -205,6 +234,45 @@ private fun MenuItems(state: WorkbenchState, entries: List<MenuEntry>, dismiss: 
     }
 }
 
+@Composable
+internal fun ApplicationMenuButton(state: WorkbenchState, inSheet: Boolean = false, onCommand: () -> Unit = {}) {
+    val c = LocalWorkbenchColors.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        if (inSheet) {
+            Row(
+                Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Application Menu") { open = true }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.Menu, null, tint = c.inputForeground, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Menu", color = c.inputForeground, fontSize = 14.sp)
+            }
+        } else {
+            BarIcon(Icons.Default.Menu, "Application Menu", c.activityBarForeground, size = 36.dp, iconSize = 20.dp) {
+                open = true
+            }
+        }
+        DropdownMenu(open, { open = false }, Modifier.background(c.quickInputBackground)) {
+            MENUS.forEachIndexed { i, (title, entries) ->
+                if (i > 0) HorizontalDivider(color = c.panelBorder)
+                Text(
+                    title.uppercase(),
+                    color = c.descriptionForeground,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+                MenuItems(state, entries) {
+                    open = false
+                    onCommand()
+                }
+            }
+        }
+    }
+}
+
 /**
  * Title bar: menus (a "File Edit View" menu bar on wide screens, a hamburger
  * on phones), VS Code's command center pill in the middle, and the palette button.
@@ -231,36 +299,24 @@ fun TitleBar(state: WorkbenchState, wide: Boolean) {
                         }
                     }
                 } else {
-                    var open by remember { mutableStateOf(false) }
-                    Box {
-                        BarIcon(Icons.Default.Menu, "Application Menu", c.activityBarForeground, size = 36.dp, iconSize = 20.dp) {
-                            open = true
-                        }
-                        DropdownMenu(open, { open = false }, Modifier.background(c.quickInputBackground)) {
-                            MENUS.forEachIndexed { i, (title, entries) ->
-                                if (i > 0) HorizontalDivider(color = c.panelBorder)
-                                Text(
-                                    title.uppercase(),
-                                    color = c.descriptionForeground,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                )
-                                MenuItems(state, entries) { open = false }
-                            }
-                        }
-                    }
+                    ApplicationMenuButton(state)
                 }
             }
             // Command center.
+            val commandCenterShape = RoundedCornerShape(10.dp)
+            val centerInteraction = remember { MutableInteractionSource() }
             Row(
                 Modifier
                     .align(Alignment.Center)
                     .fillMaxWidth(if (wide) 0.38f else 0.66f)
-                    .heightIn(min = 26.dp)
-                    .background(c.inputBackground, RoundedCornerShape(6.dp))
-                    .border(1.dp, c.inputBorder, RoundedCornerShape(6.dp))
-                    .clickable(onClickLabel = "Search files") { state.openPalette(PaletteMode.Files) },
+                    .heightIn(min = 30.dp)
+                    .tactilePressSurface(centerInteraction, c.listHoverBackground, cornerRadius = 10.dp, restColor = c.inputBackground)
+                    .border(1.dp, c.inputBorder, commandCenterShape)
+                    .clickable(
+                        interactionSource = centerInteraction,
+                        indication = null,
+                        onClickLabel = "Search files",
+                    ) { state.openPalette(PaletteMode.Files) },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
@@ -464,6 +520,49 @@ private fun StatusLabel(text: String) {
 /** Touch target of a symbols-row key (Material's 48 dp minimum). */
 private val KEY_SIZE = 48.dp
 
+private data class ShellKey(val label: String, val description: String, val send: (TerminalView) -> Unit)
+private val SHELL_KEYS = listOf(
+    ShellKey("Esc", "Escape") { it.sendKey(TerminalKeys.ESCAPE) },
+    ShellKey("Tab", "Tab") { it.sendKey(TerminalKeys.TAB) },
+    ShellKey("↑", "up") { it.sendKey(TerminalKeys.UP) },
+    ShellKey("↓", "down") { it.sendKey(TerminalKeys.DOWN) },
+    ShellKey("/", "slash") { it.sendText("/") },
+    ShellKey("←", "left") { it.sendKey(TerminalKeys.LEFT) },
+    ShellKey("→", "right") { it.sendKey(TerminalKeys.RIGHT) },
+    ShellKey("Ctrl+C", "interrupt") { it.sendText("\u0003") },
+    ShellKey("Home", "Home") { it.sendKey(TerminalKeys.HOME) },
+    ShellKey("End", "End") { it.sendKey(TerminalKeys.END) },
+    ShellKey("-", "hyphen") { it.sendText("-") },
+    ShellKey("|", "pipe") { it.sendText("|") },
+    ShellKey("~", "tilde") { it.sendText("~") },
+)
+
+@Composable
+private fun RowScope.TerminalExtraKeys(state: WorkbenchState, view: TerminalView) {
+    val c = LocalWorkbenchColors.current
+    val session = state.terminalSession
+    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+        SHELL_KEYS.forEach { key ->
+            val interaction = remember { MutableInteractionSource() }
+            Box(
+                Modifier.height(KEY_SIZE).widthIn(min = KEY_SIZE)
+                    .padding(horizontal = 1.dp, vertical = 4.dp)
+                    .tactilePressSurface(interaction, c.listHoverBackground, cornerRadius = 8.dp)
+                    .semantics(mergeDescendants = true) { contentDescription = "Terminal ${key.description}" }
+                    .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
+                        if (view.isAttachedToWindow && view.hasFocus() && session != null &&
+                            state.terminalSession === session && state.terminalExitCode == null && state.terminalError == null
+                        ) key.send(view)
+                    }
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(key.label, color = c.sideBarForeground, fontSize = 14.sp, fontFamily = JetBrainsMonoFontFamily)
+            }
+        }
+    }
+}
+
 /** A key of the symbols row: what it shows, what it inserts/does, and long-press alternates. */
 private data class ExtraKey(
     val label: String,
@@ -476,13 +575,13 @@ private fun ins(s: String, vararg alternates: String) =
     ExtraKey(s, s, alternates.toList()) { _, e -> e.insertText(s) }
 
 private val EXTRA_KEYS: List<ExtraKey> = listOf(
-    ExtraKey("Esc", "Escape") { st, _ -> st.escape() },
-    ExtraKey("⇥", "Tab") { _, e -> e.indent() },
     ExtraKey("←", "Cursor left") { _, e -> e.moveCursor(EditorActions.Direction.Left) },
-    ExtraKey("↑", "Cursor up") { _, e -> e.moveCursor(EditorActions.Direction.Up) },
-    ExtraKey("↓", "Cursor down") { _, e -> e.moveCursor(EditorActions.Direction.Down) },
     ExtraKey("→", "Cursor right") { _, e -> e.moveCursor(EditorActions.Direction.Right) },
     ins("(", "()", "[", "]", "{", "}"),
+    ExtraKey("⇥", "Tab") { _, e -> e.indent() },
+    ExtraKey("Esc", "Escape") { st, _ -> st.escape() },
+    ExtraKey("↑", "Cursor up") { _, e -> e.moveCursor(EditorActions.Direction.Up) },
+    ExtraKey("↓", "Cursor down") { _, e -> e.moveCursor(EditorActions.Direction.Down) },
     ins(")", "]", "}"),
     ins("{", "{}", "}"),
     ins("}"),
@@ -520,6 +619,7 @@ private val EXTRA_KEYS: List<ExtraKey> = listOf(
 @Composable
 fun SymbolsRow(state: WorkbenchState, leading: (@Composable () -> Unit)? = null) {
     val c = LocalWorkbenchColors.current
+    val haptics = LocalHapticFeedback.current
     val popupGap = with(LocalDensity.current) { 4.dp.roundToPx() }
     val popupPosition = remember(popupGap) { KeyAlternatesPosition(popupGap) }
     Column(Modifier.fillMaxWidth().background(c.sideBarBackground)) {
@@ -532,28 +632,42 @@ fun SymbolsRow(state: WorkbenchState, leading: (@Composable () -> Unit)? = null)
                 leading()
                 Box(Modifier.width(1.dp).height(24.dp).background(c.panelBorder))
             }
+            val terminal = LocalFocusedTerminal.current?.value
+            if (terminal != null) {
+                TerminalExtraKeys(state, terminal)
+                return@Row
+            }
+            EditingActions(state)
             Row(
                 Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 EXTRA_KEYS.forEach { key ->
                     var showAlternates by remember { mutableStateOf(false) }
+                    val keyInteraction = remember { MutableInteractionSource() }
                     Box(
                         Modifier
                             .width(KEY_SIZE)
                             .height(KEY_SIZE)
+                            .padding(horizontal = 1.dp, vertical = 4.dp)
+                            .tactilePressSurface(keyInteraction, c.listHoverBackground, cornerRadius = 8.dp)
                             // "⇥" and "←" are read out as symbol names; say what the key does instead.
                             .semantics(mergeDescendants = true) {
                                 contentDescription = key.description
                                 role = Role.Button
                             }
                             .combinedClickable(
+                                interactionSource = keyInteraction,
+                                indication = null,
                                 onClickLabel = key.description,
-                                onLongClick = if (key.alternates.isNotEmpty()) ({ showAlternates = true }) else null,
+                                onLongClick = if (key.alternates.isNotEmpty()) ({
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    showAlternates = true
+                                }) else null,
                             ) { state.editor?.let { key.action(state, it) } },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(key.label, color = c.sideBarForeground, fontSize = 16.sp, fontFamily = FontFamily.Monospace)
+                        Text(key.label, color = c.sideBarForeground, fontSize = 15.sp, fontFamily = JetBrainsMonoFontFamily)
                         if (key.alternates.isNotEmpty()) {
                             // Small hint dot for keys with alternates.
                             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(3.dp).background(c.descriptionForeground, RoundedCornerShape(50)))
@@ -561,8 +675,10 @@ fun SymbolsRow(state: WorkbenchState, leading: (@Composable () -> Unit)? = null)
                         if (showAlternates) {
                             Popup(popupPositionProvider = popupPosition, onDismissRequest = { showAlternates = false }) {
                                 Row(
-                                    Modifier.background(c.quickInputBackground, RoundedCornerShape(6.dp))
-                                        .border(1.dp, c.panelBorder, RoundedCornerShape(6.dp))
+                                    Modifier
+                                        .floatingEntry(initialScale = 0.92f, durationMs = 110)
+                                        .background(c.quickInputBackground, RoundedCornerShape(8.dp))
+                                        .border(1.dp, c.panelBorder, RoundedCornerShape(8.dp))
                                         .padding(4.dp),
                                 ) {
                                     key.alternates.forEach { alt ->
@@ -577,7 +693,7 @@ fun SymbolsRow(state: WorkbenchState, leading: (@Composable () -> Unit)? = null)
                                                 alt.replace("\n", "⏎"),
                                                 color = c.inputForeground,
                                                 fontSize = 15.sp,
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = JetBrainsMonoFontFamily,
                                                 modifier = Modifier.padding(horizontal = 6.dp),
                                             )
                                         }
@@ -587,14 +703,8 @@ fun SymbolsRow(state: WorkbenchState, leading: (@Composable () -> Unit)? = null)
                         }
                     }
                 }
-                Box(Modifier.width(1.dp).height(24.dp).background(c.panelBorder))
-                BarIcon(Icons.AutoMirrored.Filled.Undo, "Undo", c.sideBarForeground, size = KEY_SIZE, iconSize = 20.dp) {
-                    state.editor?.undo()
-                }
-                BarIcon(Icons.AutoMirrored.Filled.Redo, "Redo", c.sideBarForeground, size = KEY_SIZE, iconSize = 20.dp) {
-                    state.editor?.redo()
-                }
             }
+            ReviewAtCaret(state)
         }
     }
 }
@@ -614,5 +724,35 @@ internal class KeyAlternatesPosition(private val gap: Int) : PopupPositionProvid
             x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
             y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)),
         )
+    }
+}
+
+/** Keep the high-frequency actions in place when scrolling to punctuation. */
+@Composable
+private fun EditingActions(state: WorkbenchState) {
+    val c = LocalWorkbenchColors.current
+    val tab = state.activeTab ?: return
+    tab.revision
+    val model = tab.model?.takeUnless { it.isClosed } ?: return
+    BarIcon(Icons.AutoMirrored.Filled.Undo, "Undo", c.sideBarForeground, size = KEY_SIZE, iconSize = 20.dp, enabled = model.canUndo) {
+        state.editor?.undo()
+    }
+    BarIcon(Icons.AutoMirrored.Filled.Redo, "Redo", c.sideBarForeground, size = KEY_SIZE, iconSize = 20.dp, enabled = model.canRedo) {
+        state.editor?.redo()
+    }
+    Box(Modifier.width(1.dp).height(24.dp).background(c.panelBorder))
+}
+
+/** The trailing edge is free. Inserting this before Undo would move the keys under a typing thumb. */
+@Composable
+private fun ReviewAtCaret(state: WorkbenchState) {
+    val tab = state.activeTab ?: return
+    val problem = state.problemAtCaret() ?: return
+    val c = LocalWorkbenchColors.current
+    Box(Modifier.size(KEY_SIZE), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(38.dp).background(c.buttonBackground, RoundedCornerShape(10.dp)))
+        BarIcon(Icons.Outlined.Lightbulb, "Review problem", c.buttonForeground, size = KEY_SIZE, iconSize = 22.dp) {
+            state.problemReview = tab to problem
+        }
     }
 }

@@ -1,19 +1,23 @@
 package dev.ferride.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -79,6 +83,7 @@ import dev.ferride.core.FerruxStatus
 import dev.ferride.core.FileNode
 import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.theme.WorkbenchColors
+import dev.ferride.workbench.LanguageInfo
 import dev.ferride.workbench.Languages
 import dev.ferride.workbench.LspServerStatus
 import dev.ferride.workbench.SideView
@@ -144,6 +149,7 @@ private fun explorerRows(state: WorkbenchState): List<ExplorerRow> {
 @Composable
 private fun ColumnScope.Explorer(state: WorkbenchState) {
     val c = LocalWorkbenchColors.current
+    val haptics = LocalHapticFeedback.current
     val headerCoords = remember { CoordsHolder() }
     // Section header with VS Code's title actions (always visible on touch).
     Row(
@@ -153,6 +159,7 @@ private fun ColumnScope.Explorer(state: WorkbenchState) {
             .onGloballyPositioned { headerCoords.value = it }
             .pointerInput(state.backend.root) {
                 detectTapGestures(onLongPress = { at ->
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     val p = headerCoords.value?.localToRoot(at) ?: at
                     state.openExplorerMenu(FileNode(state.backend.name, state.backend.root, "", true, false), p.x, p.y)
                 })
@@ -213,6 +220,7 @@ private fun ExplorerAction(glyph: Char, description: String, onClick: () -> Unit
 @Composable
 private fun TreeRow(state: WorkbenchState, node: FileNode, depth: Int, active: Boolean) {
     val c = LocalWorkbenchColors.current
+    val haptics = LocalHapticFeedback.current
     val coords = remember { CoordsHolder() }
     fun activate() {
         if (node.isDir) {
@@ -224,18 +232,26 @@ private fun TreeRow(state: WorkbenchState, node: FileNode, depth: Int, active: B
     }
     val expanded = node.path in state.expanded
     val background = explorerRowSurface(c, active)
+    val rowFill by animateColorAsState(
+        if (active) c.listActiveSelectionBackground else Color.Transparent,
+        animationSpec = Motion.ColorTween,
+        label = "explorerRowFill",
+    )
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 30.dp)
+            .padding(horizontal = 6.dp, vertical = 1.dp)
+            .heightIn(min = 32.dp)
+            .clip(RoundedCornerShape(6.dp))
             // Only the selection layer is painted here: the side bar already painted its own layer,
             // so repainting a composited colour would stack the translucent layers twice.
-            .background(if (active) c.listActiveSelectionBackground else Color.Transparent)
+            .background(rowFill)
             .onGloballyPositioned { coords.value = it }
             .pointerInput(node.path) {
                 detectTapGestures(
                     onTap = { activate() },
                     onLongPress = { at ->
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         val p = coords.value?.localToRoot(at) ?: at
                         state.openExplorerMenu(node, p.x, p.y)
                     },
@@ -258,7 +274,7 @@ private fun TreeRow(state: WorkbenchState, node: FileNode, depth: Int, active: B
                     true
                 }
             }
-            .padding(start = (8 + depth * 12).dp),
+            .padding(start = (6 + depth * 12).dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RowIcon(node.isDir, expanded, node.name, background)
@@ -467,12 +483,15 @@ private fun SearchView(state: WorkbenchState) {
                             text,
                             color = c.sideBarForeground,
                             fontSize = 12.sp,
+                            fontFamily = JetBrainsMonoFontFamily,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                .clip(RoundedCornerShape(6.dp))
                                 .clickable { state.openFile(hit.path, preview = true, line = hit.line)
                                     if (!state.sideBarDocked) state.sideBarVisible = false }
-                                .padding(start = 24.dp, top = 3.dp, bottom = 3.dp),
+                                .padding(start = 20.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                         )
                     }
                 }
@@ -503,6 +522,8 @@ private fun Toggle(label: String, description: String, on: Boolean, onChange: (B
 @Composable
 private fun LanguagesView(state: WorkbenchState) {
     val c = LocalWorkbenchColors.current
+    var configuring by remember { mutableStateOf<LanguageInfo?>(null) }
+    configuring?.let { lang -> LanguageServerSheet(state, lang) { configuring = null } }
     state.lsp.lspRevision // observe server status transitions
     val ferruxReady = state.ferrux is FerruxStatus.Ready
     val activeLang = state.activeTab?.model?.takeIf { !it.isClosed }?.language
@@ -510,6 +531,12 @@ private fun LanguagesView(state: WorkbenchState) {
         Languages.all.sortedBy { if (it.id == activeLang) 0 else 1 }
     }
     LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Text(
+                "Browse Extensions", color = c.textLinkForeground, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { state.extensions.open() }.padding(14.dp),
+            )
+        }
         items(languages, key = { it.id }) { lang ->
             val spec = state.lsp.serverSpecFor(lang.id)
             val status = state.lsp.statusForLanguage(lang.id)
@@ -527,7 +554,6 @@ private fun LanguagesView(state: WorkbenchState) {
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(lang.name, color = c.sideBarForeground, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Syntax highlighting: built in (tree-sitter)", color = c.descriptionForeground, fontSize = 11.sp)
                     val (statusText, statusColor) = when {
                         !state.settings.lspEnabled -> "Language server: $serverName (disabled)" to c.descriptionForeground
                         !ferruxReady -> "Language server: $serverName — requires Ferrux" to c.descriptionForeground
@@ -536,10 +562,15 @@ private fun LanguagesView(state: WorkbenchState) {
                             LspServerStatus.Stopped -> "Language server: $serverName (idle)" to c.descriptionForeground
                             LspServerStatus.Starting -> "Language server: $serverName (starting…)" to c.focusBorder
                             is LspServerStatus.Ready -> "Language server: ${status.serverName} (ready)" to c.sideBarForeground
-                            is LspServerStatus.Unavailable -> "Language server: $serverName (unavailable: ${status.reason})" to c.errorForeground
+                            is LspServerStatus.Unavailable -> "$serverName (unavailable)" to c.errorForeground
                         }
                     }
-                    Text(statusText, color = statusColor, fontSize = 11.sp)
+                    Text(statusText, color = statusColor, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "Configure", color = c.textLinkForeground, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable(role = Role.Button) { configuring = lang }
+                            .testTag("configure-server-${lang.id}").padding(vertical = 8.dp),
+                    )
                 }
                 if (ferruxReady && state.settings.lspEnabled && spec != null) {
                     if (status is LspServerStatus.Ready || status is LspServerStatus.Starting) {
@@ -549,17 +580,17 @@ private fun LanguagesView(state: WorkbenchState) {
                             fontSize = 11.sp,
                             modifier = Modifier
                                 .clickable(role = Role.Button) { state.lsp.stopLanguage(lang.id) }
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                .padding(horizontal = 8.dp, vertical = 14.dp),
                         )
                     }
                     Text(
                         if (status is LspServerStatus.Ready || status is LspServerStatus.Starting) "Restart" else "Start",
-                        color = c.focusBorder,
-                        fontSize = 11.sp,
+                        color = c.textLinkForeground,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier
                             .clickable(role = Role.Button) { state.lsp.restartLanguage(lang.id, state.allTabs) }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .padding(horizontal = 8.dp, vertical = 14.dp),
                     )
                 }
             }

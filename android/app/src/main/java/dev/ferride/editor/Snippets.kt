@@ -9,7 +9,14 @@ import dev.ferride.core.parseSnippetsStrict
  * A snippet in VS Code's format (`*.code-snippets` / `snippets/<lang>.json`):
  * `{ "Name": { "prefix": "fn", "body": ["fn ${1:name}() {", "\t$0", "}"], "description": "…" } }`.
  */
-data class Snippet(val name: String, val prefixes: List<String>, val body: String, val description: String?)
+data class Snippet(
+    val name: String,
+    val prefixes: List<String>,
+    val body: String,
+    val description: String?,
+    /** Pack-provided templates may expand workspace variables, but never read the system clipboard. */
+    val fromExtension: Boolean = false,
+)
 
 /** A snippet body expanded for one insertion: the text and its tab stops (UTF-16 offsets into [text]). */
 data class ExpandedSnippet(val text: String, val stops: List<TabStop>) {

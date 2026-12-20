@@ -19,8 +19,11 @@ import dev.ferride.core.SearchReport
 import dev.ferride.core.SymbolHit
 import dev.ferride.core.TerminalSession
 import dev.ferride.core.WorkspaceKind
+import dev.ferrux.terminal.TerminalNative
 import dev.ferride.core.markdownBlocks
 import dev.ferride.editor.CodeEditorView
+import dev.ferride.editor.Cursors
+import dev.ferride.editor.cursors
 import dev.ferride.editor.EditorActions
 import dev.ferride.editor.EditorModel
 import dev.ferride.editor.Sel
@@ -35,8 +38,8 @@ import dev.ferride.scm.NoScmProvider
 import dev.ferride.scm.ScmProvider
 import dev.ferride.scm.ScmState
 import dev.ferride.theme.BuiltInThemes
-import dev.ferride.theme.DarkModern
-import dev.ferride.theme.LightModern
+import dev.ferride.theme.FerraStackDawn
+import dev.ferride.theme.FerraStackEmber
 import dev.ferride.theme.WorkbenchColors
 import java.io.Closeable
 import java.util.Calendar
@@ -112,7 +115,18 @@ class EditorTab(val path: String, val model: EditorModel?, val kind: TabKind = T
     var revision by mutableIntStateOf(0)
     /** Bumped only when the text changes (not for caret moves): what the Markdown preview re-parses on. */
     var contentRevision by mutableIntStateOf(0)
+    // A pending jump belongs to this tab, never the view still showing the preceding tab.
+    internal var pendingProblem by mutableStateOf<Diagnostic?>(null)
+    internal var pendingLine by mutableStateOf<Int?>(null)
+    internal var pendingReturn by mutableStateOf<EditPosition?>(null)
 }
+
+internal class EditPosition(
+    val tab: EditorTab,
+    val version: Long,
+    val cursors: Cursors,
+    val anchor: TopAnchor?,
+)
 
 /**
  * The Explorer's inline name box (VS Code edits names in the tree itself):
@@ -125,9 +139,9 @@ data class ExplorerEdit(val kind: Kind, val parent: String, val target: FileNode
 }
 
 enum class PaletteMode(val prefix: String, val placeholder: String) {
-    Files("", "Search files by name (append : to go to line or @ to go to symbol)"),
+    Files("", "Search files by name or path:line:column"),
     Commands(">", "Search commands"),
-    GotoLine(":", "Type a line number to go to"),
+    GotoLine(":", "Line or line:column"),
     Symbols("@", "Go to symbol in editor"),
     WorkspaceSymbols("#", "Go to symbol in workspace"),
     /** A command's own list ([WorkbenchState.quickPick]), e.g. Change Language Mode. */
@@ -173,6 +187,8 @@ interface WorkspaceHost {
     fun openLocal(path: String): WorkspaceBackend
     /** Opens Ferrux's `$HOME` directory when connected (blocks; called on the IO dispatcher). */
     fun openFerruxHome(): WorkspaceBackend? = null
+    /** Absolute path of a selected directory below Ferrux Home. */
+    fun openFerruxProject(path: String): WorkspaceBackend? = null
     /** Reopens a Recent entry (blocks; called on the IO dispatcher). Fails if its grant is gone. */
     fun openRecent(recent: RecentFolder): WorkspaceBackend = openLocal(recent.root)
     fun loadRecents(): List<RecentFolder> = emptyList()
@@ -184,6 +200,8 @@ interface TerminalSessionHandle : Closeable {
     val sessionId: Long
     fun resize(rows: Int, cols: Int)
     fun signal(signo: Int)
+    fun screenText(): String? = null
+    fun paste(text: String): Boolean = false
     fun kill()
     /** Blocks until the remote process exits; returns exit code (`0..255`) or `-signal`. */
     fun waitForExit(): Int
@@ -202,6 +220,11 @@ object RustTerminalLauncher : TerminalLauncher {
             override val sessionId: Long get() = session.sessionId()
             override fun resize(rows: Int, cols: Int) = session.resize(rows, cols)
             override fun signal(signo: Int) = session.signal(signo)
+            override fun screenText(): String? = TerminalNative.screenText(sessionId)
+            override fun paste(text: String): Boolean {
+                TerminalNative.paste(sessionId, text)
+                return true
+            }
             override fun kill() = session.kill()
             override fun waitForExit(): Int = session.wait()
             override fun close() {
@@ -234,13 +257,19 @@ class WorkbenchState(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
     private val settingsStore: SettingsStore = InMemorySettingsStore(),
-    val extraThemes: List<WorkbenchColors> = emptyList(),
+    extraThemes: List<WorkbenchColors> = emptyList(),
     var host: WorkspaceHost? = null,
     scmProvider: ScmProvider = NoScmProvider,
     credentialStore: CredentialStore = InMemoryCredentialStore(),
     var terminalLauncher: TerminalLauncher? = null,
     lspLauncher: LspLauncher? = null,
+    extensionRoot: java.io.File? = null,
 ) {
+    private val personalThemes = extraThemes
+    internal val extensions = dev.ferride.extensions.ExtensionManager(this, scope, io, extensionRoot)
+    val extraThemes: List<WorkbenchColors> get() = personalThemes + extensions.themes
+
+    internal var creditsVisible by mutableStateOf(false)
     val commands = CommandRegistry()
 
     /** Language Server Protocol manager (diagnostics, completion, hover, formatting). */
@@ -288,8 +317,37 @@ class WorkbenchState(
         }
     }
 
+    private var previousFile: EditorTab? = null
+    private var lastEdit by mutableStateOf<EditPosition?>(null)
+    internal val navigation = SourceNavigation(this)
+
+    // The same document can stay open in another group after the original tab closes.
+    internal val lastEditedTab: EditorTab?
+        get() {
+            val position = lastEdit ?: return null
+            val model = position.tab.model?.takeUnless { it.isClosed } ?: return null
+            if (model.version != position.version) return null
+            return allTabs.firstOrNull { it === position.tab } ?: allTabs.firstOrNull { it.model === model }
+        }
+
+    internal val resumeTab: EditorTab?
+        get() = lastEditedTab ?: tabs.firstOrNull { it === previousFile } ?: tabs.lastOrNull { it.kind == TabKind.File }
+
+    internal fun resumeEditing(tab: EditorTab) {
+        val group = groups.firstOrNull { tab in it.tabs } ?: return
+        val index = group.tabs.indexOf(tab)
+        if (tab === lastEditedTab) {
+            tab.pendingProblem = null
+            tab.pendingLine = null
+            tab.pendingReturn = lastEdit
+        }
+        if (!sideBarDocked) sideBarVisible = false
+        selectTab(index, group)
+    }
+
     /** Help: Welcome — the Get Started page as an editor tab. */
     fun openWelcome() {
+        activeTab?.takeIf { it.kind == TabKind.File }?.let { previousFile = it }
         val i = tabs.indexOfFirst { it.kind == TabKind.Welcome }
         if (i >= 0) activeIndex = i else addTab(EditorTab(WELCOME_PATH, null, TabKind.Welcome).also { it.preview = false })
     }
@@ -386,16 +444,32 @@ class WorkbenchState(
 
     /** File path → problems (from language servers; injected in tests). */
     val diagnostics = mutableStateMapOf<String, List<Diagnostic>>()
+    internal var assistant by mutableStateOf(LocalAssistant())
+        private set
+    internal var explanationDraft by mutableStateOf<String?>(null)
+    internal var problemReview by mutableStateOf<Pair<EditorTab, Diagnostic>?>(null)
     val errorCount: Int get() = diagnostics.values.sumOf { d -> d.count { it.severity == 1 } }
     val warningCount: Int get() = diagnostics.values.sumOf { d -> d.count { it.severity == 2 } }
 
     val output = mutableStateListOf<String>()
-    var message by mutableStateOf<String?>(null)
+    internal var appliedChatEdit by mutableStateOf<AppliedChatEdit?>(null)
+    private var currentMessage by mutableStateOf<String?>(null)
+    var message: String?
+        get() = currentMessage
+        set(value) {
+            appliedChatEdit = null
+            currentMessage = value
+        }
     var ferrux by mutableStateOf<FerruxStatus>(FerruxStatus.NotInstalled)
         private set
     var branch by mutableStateOf<String?>(null)
         private set
 
+    internal var terminalToolsOpen by mutableStateOf(false)
+    internal var terminalPastePending by mutableStateOf(false)
+        private set
+    internal var terminalRoot by mutableStateOf<String?>(null)
+        private set
     var terminalSession by mutableStateOf<TerminalSessionHandle?>(null)
         private set
     var terminalStarting by mutableStateOf(false)
@@ -494,7 +568,7 @@ class WorkbenchState(
             val named = (BuiltInThemes + extraThemes).firstOrNull { it.name == settings.colorTheme }
             return when {
                 named != null && !settings.autoDetectColorScheme -> named
-                else -> if (systemDark) DarkModern else LightModern
+                else -> if (systemDark) FerraStackEmber else FerraStackDawn
             }
         }
 
@@ -549,6 +623,11 @@ class WorkbenchState(
             return false
         }
         lsp.closeAll()
+        navigation.clear()
+        terminalToolsOpen = false
+        terminalPastePending = false
+        quickPick = null
+        paletteOpen = false
         allTabs.forEach { retire(it.model) }
         val closing = groups.toList()
         while (groups.size > 1) groups.removeAt(groups.lastIndex)
@@ -564,6 +643,8 @@ class WorkbenchState(
         searchResult = null
         searchError = null
         diagnostics.clear()
+        assistant = LocalAssistant()
+        explanationDraft = null
         backend = next
         log("Opened workspace ${next.name} (${next.root})")
         rememberRecent(next)
@@ -618,13 +699,25 @@ class WorkbenchState(
     }
 
     /** Opens Ferrux's `$HOME` directory as the workspace when connected. */
-    fun openFerruxHome() {
+    fun openFerruxHome() = openFerruxFolder(null)
+
+    private fun openFerruxFolder(project: String?) {
         val h = host ?: return
+        val previous = backend
+        if (project != null && (previous.kind != WorkspaceKind.FERRUX ||
+                !project.startsWith(previous.root.trimEnd('/') + "/"))) return
         scope.launch {
-            val r = withContext(io) { runCatching { h.openFerruxHome() } }
+            val r = withContext(io) {
+                runCatching { if (project == null) h.openFerruxHome() else h.openFerruxProject(project) }
+            }
+            if (backend !== previous) return@launch
             r.onSuccess { b ->
-                if (b != null) openWorkspace(b) else message = "Couldn't connect to Ferrux"
-            }.onFailure { message = "Couldn't open Ferrux home: ${it.message}" }
+                if (b == null) message = "Couldn't connect to Ferrux"
+                else if (openWorkspace(b) && project != null) {
+                    activeView = SideView.Explorer
+                    sideBarVisible = true
+                }
+            }.onFailure { message = "Couldn't open Ferrux folder: ${it.message}" }
         }
     }
 
@@ -640,6 +733,8 @@ class WorkbenchState(
         if (terminalStarting || ferrux !is FerruxStatus.Ready) return
         val previous = terminalSession
         terminalSession = null
+        terminalPastePending = false
+        terminalRoot = null
         terminalExitCode = null
         terminalError = null
         terminalTitle = null
@@ -661,6 +756,7 @@ class WorkbenchState(
             }
             terminalStarting = false
             spawned.onSuccess { session ->
+                terminalRoot = cwd
                 terminalSession = session
                 log("Started terminal shell (/system/bin/sh)")
                 launchTerminalWait(generation, session)
@@ -669,6 +765,24 @@ class WorkbenchState(
                 log("Terminal failed: $terminalError")
             }
         }
+    }
+
+    /** Only paste a reviewed single line into the same terminal, without adding Enter. */
+    internal fun pasteProjectCommand(session: TerminalSessionHandle, line: String): Boolean {
+        if (!terminalToolsOpen || session !== terminalSession || terminalExitCode != null || terminalError != null ||
+            backend.kind != WorkspaceKind.FERRUX || terminalRoot != backend.root ||
+            ferrux !is FerruxStatus.Ready || !ProjectCommands.valid(line)) return false
+        if (!runCatching { session.paste(line) }.getOrDefault(false)) return false
+        forgetOwedKeyboard()
+        terminalPastePending = true
+        return true
+    }
+
+    /** Claim the keyboard once, after the review window has returned focus to the activity. */
+    internal fun takeTerminalPasteFocus(session: TerminalSessionHandle): Boolean {
+        if (!terminalPastePending || terminalToolsOpen || session !== terminalSession) return false
+        terminalPastePending = false
+        return terminalExitCode == null && terminalError == null && panelVisible && panelTab == PanelTab.Terminal
     }
 
     fun restartTerminal() {
@@ -702,6 +816,8 @@ class WorkbenchState(
         terminalGeneration++
         val old = terminalSession
         terminalSession = null
+        terminalPastePending = false
+        terminalRoot = null
         terminalStarting = false
         terminalExitCode = null
         terminalError = null
@@ -716,6 +832,8 @@ class WorkbenchState(
         terminalGeneration++
         val old = terminalSession
         terminalSession = null
+        terminalPastePending = false
+        terminalRoot = null
         terminalStarting = false
         terminalExitCode = null
         terminalError = null
@@ -1013,6 +1131,9 @@ class WorkbenchState(
             if (node.isDir) {
                 add(ContextMenuItem("New File…") { startNewFile(dir) })
                 add(ContextMenuItem("New Folder…") { startNewFolder(dir) })
+                if (host != null && backend.kind == WorkspaceKind.FERRUX && dir != backend.root) {
+                    add(ContextMenuItem("Open as Project") { openFerruxFolder(dir) })
+                }
             }
             add(ContextMenuItem("Copy Path", keybinding = "Shift+Alt+C", separatorBefore = node.isDir) { copyPath(node, relative = false) })
             add(ContextMenuItem("Copy Relative Path") { copyPath(node, relative = true) })
@@ -1089,6 +1210,7 @@ class WorkbenchState(
 
     /** Activates tab [index] of [group] (the focused one by default) and focuses that group. */
     fun selectTab(index: Int, group: EditorGroup = activeGroup) {
+        if (group.tabs.getOrNull(index) !== activeTab) lsp.cancelNavigation()
         if (index !in group.tabs.indices) return
         if (group.activeIndex != index) {
             lsp.dismissCompletion()
@@ -1100,12 +1222,24 @@ class WorkbenchState(
         if (target >= 0 && target != activeGroupIndex) focusGroup(target) else syncEditorKeyboard()
     }
 
-    fun openFile(path: String, preview: Boolean = true, line: Int? = null) {
+    fun openFile(path: String, preview: Boolean = true, line: Int? = null, problem: Diagnostic? = null) {
         val existing = tabs.indexOfFirst { it.path == path }
         if (existing >= 0) {
             selectTab(existing)
             if (!preview) tabs[existing].preview = false
-            line?.let { l -> editor?.goToLine(l) }
+            val target = tabs[existing]
+            if (problem != null || line != null) {
+                target.pendingReturn = null
+                target.pendingProblem = problem
+                target.pendingLine = null
+                if (problem == null && line != null) {
+                    // During a tab switch AndroidView may still be showing another document.
+                    val view = editor
+                    if (view is CodeEditorView && view.model !== target.model) target.pendingLine = line
+                    else if (view != null) view.goToLine(line)
+                    else target.pendingLine = line
+                }
+            }
             return
         }
         // The file is open in the other group: a new tab here shares that document (VS Code).
@@ -1116,6 +1250,7 @@ class WorkbenchState(
             addTab(
                 EditorTab(path, shared.model).also {
                     it.preview = preview
+                    it.pendingProblem = problem
                     it.dirty = shared.dirty
                     it.encoding = shared.encoding
                     it.encodingLabel = shared.encodingLabel
@@ -1123,23 +1258,39 @@ class WorkbenchState(
             )
             return
         }
+        loadTab(path) { tab ->
+            if (line != null) tab.model?.let { it.selection = Sel.caret(it.offsetAt(line, 0)) }
+            tab.preview = preview
+            tab.pendingProblem = problem
+            true
+        }
+    }
+
+    /** A navigation request may expire before opening and parsing the destination finishes. */
+    internal fun loadTab(path: String, accept: (EditorTab) -> Boolean) {
+        val source = backend
         scope.launch {
             // Reading and the initial parse both happen off the main thread.
             val loaded = withContext(io) {
                 runCatching {
-                    val opened = backend.openText(path)
-                    opened to backend.createModel(opened.text, path.substringAfterLast('/'))
+                    val opened = source.openText(path)
+                    opened to source.createModel(opened.text, path.substringAfterLast('/'))
                 }
             }
+            if (source !== backend) {
+                loaded.getOrNull()?.second?.close()
+                return@launch
+            }
             loaded.onFailure { message = it.message }.onSuccess { (opened, model) ->
-                if (line != null) model.selection = Sel.caret(model.offsetAt(line, 0))
-                addTab(
-                    EditorTab(path, model).also {
-                        it.preview = preview
-                        it.encoding = opened.encoding
-                        it.encodingLabel = opened.encodingLabel
-                    },
-                )
+                val tab = EditorTab(path, model).also {
+                    it.encoding = opened.encoding
+                    it.encodingLabel = opened.encodingLabel
+                }
+                if (!accept(tab)) {
+                    model.close()
+                    return@onSuccess
+                }
+                addTab(tab)
                 if (opened.lossy) {
                     message = "${path.substringAfterLast('/')} was opened as ${opened.encodingLabel}, but some bytes " +
                         "couldn't be decoded. Pick another with Reopen with Encoding (status bar)."
@@ -1205,6 +1356,9 @@ class WorkbenchState(
     }
 
     private fun retire(model: EditorModel?) {
+        if (model != null) navigation.retire(model)
+        if (model != null && lastEdit?.tab?.model === model) lastEdit = null
+        if (model != null && previousFile?.model === model) previousFile = null
         if (model != null && retired.none { it === model }) retired += model
     }
 
@@ -1438,7 +1592,14 @@ class WorkbenchState(
 
     /** Called by the editor view after each edit or cursor move. */
     fun onEditorChanged(tab: EditorTab, contentChanged: Boolean) {
-        if (contentChanged) tab.preview = false
+        if (contentChanged) {
+            tab.preview = false
+            val model = tab.model
+            if (tab.kind == TabKind.File && model != null && !model.isClosed) {
+                val view = activeGroup.editorView?.takeIf { it.model === model }
+                lastEdit = EditPosition(tab, model.version, model.cursors(), view?.captureAnchor())
+            }
+        }
         // Every tab showing this document (split editors) redraws, shows the dirty dot and
         // re-parses a Markdown preview of it.
         for (t in allTabs) {
@@ -1452,13 +1613,13 @@ class WorkbenchState(
     }
 
     /**
-     * Saves a tab. The version is captured before the (async) write, so edits
+     * Saves a tab. Its history position is captured before the write, so edits
      * typed while writing stay dirty. [then] runs after a successful save.
      */
     fun save(tab: EditorTab? = activeTab, then: () -> Unit = {}) {
         tab ?: return
         val model = tab.model ?: return
-        val version = model.version
+        val savePoint = model.captureSavePoint()
         val text = model.text()
         if (tab.kind == TabKind.SettingsJson) {
             runCatching { settingsStore.write(text) }
@@ -1472,7 +1633,7 @@ class WorkbenchState(
                         onFailure = { settingsError = it.message; message = "settings.json has errors: ${it.message}" },
                     )
                     if (!model.isClosed) {
-                        model.markSaved(version)
+                        model.markSaved(savePoint)
                         allTabs.filter { it.model === model }.forEach { it.dirty = model.isDirty }
                     }
                     log("Saved settings.json")
@@ -1485,11 +1646,11 @@ class WorkbenchState(
             val r = withContext(io) { runCatching { backend.writeText(tab.path, text, tab.encoding) } }
             r.onSuccess {
                 if (!model.isClosed) {
-                    model.markSaved(version)
+                    model.markSaved(savePoint)
                     allTabs.filter { it.model === model }.forEach { it.dirty = model.isDirty }
                 }
                 log("Saved ${tab.name}")
-                lsp.onSaved(tab)
+                lsp.onSaved(tab, text)
                 scm.refresh()
                 then()
             }.onFailure { message = "Couldn't save ${tab.name}: ${it.message}" }
@@ -1643,6 +1804,11 @@ class WorkbenchState(
         paletteOpen = true
     }
 
+    internal fun dismissQuickPick() {
+        paletteOpen = false
+        quickPick = null
+    }
+
     fun showQuickPick(pick: QuickPick) {
         quickPick = pick
         paletteQuery = ""
@@ -1676,6 +1842,9 @@ class WorkbenchState(
     private fun runFromPalette(c: Command) {
         paletteOpen = false
         recordRecent(c.id)
+        // Return the keyboard as the palette closes. A later server response must never steal
+        // focus from a terminal or text field the user moved to while waiting for formatting.
+        if (c.id == CommandIds.FORMAT && activeGroup.showsEditor) editorFocusPending = true
         c.run()
     }
 
@@ -1712,10 +1881,24 @@ class WorkbenchState(
                 }
             }
             PaletteMode.GotoLine -> {
-                val line = q.toIntOrNull()
-                val max = activeModel?.lineCount ?: 0
-                if (line == null) listOf(PaletteItem("Type a line number between 1 and $max to navigate to") {})
-                else listOf(PaletteItem("Go to line $line") { paletteOpen = false; editor?.goToLine(line - 1) })
+                val model = activeModel ?: return listOf(PaletteItem("Open a file first") {})
+                val parts = q.split(':', limit = 2)
+                val line = parts.first().trim().toIntOrNull()
+                val column = if (parts.size == 1) 1 else parts[1].trim().toIntOrNull()
+                if (line == null || line !in 1..model.lineCount) {
+                    listOf(PaletteItem("Line 1–${model.lineCount} or line:column") {})
+                } else {
+                    val max = model.lineEnd(line - 1) - model.lineStart(line - 1) + 1
+                    if (column == null || column !in 1..max) {
+                        listOf(PaletteItem("Line $line · column 1–$max") {})
+                    } else {
+                        val label = if (parts.size == 1) "Go to line $line" else "Go to line $line, column $column"
+                        listOf(PaletteItem(label) {
+                            paletteOpen = false
+                            if (activeModel === model && !model.isClosed) navigation.jumpToLine(line - 1, column - 1)
+                        })
+                    }
+                }
             }
             PaletteMode.Symbols -> {
                 // Go to Symbol in Editor: document order, the container as description.
@@ -1760,15 +1943,22 @@ class WorkbenchState(
                     }
                 }
             }
-            PaletteMode.Files -> fileHits.map { hit ->
-                val name = hit.relPath.substringAfterLast('/')
-                PaletteItem(
-                    label = name,
-                    detail = hit.relPath.substringBeforeLast('/', ""),
-                    matches = fuzzyPositions(q, name),
-                ) {
-                    paletteOpen = false
-                    openFile(hit.path, preview = true)
+            PaletteMode.Files -> {
+                val source = backend
+                val point = ProjectPosition.parse(q, source.root)
+                fileHits.map { hit ->
+                    val name = hit.relPath.substringAfterLast('/')
+                    PaletteItem(
+                        label = name,
+                        description = point?.let { "${it.line}:${it.column}" },
+                        detail = hit.relPath.substringBeforeLast('/', ""),
+                        matches = fuzzyPositions(point?.relative?.substringAfterLast('/') ?: q, name),
+                    ) {
+                        paletteOpen = false
+                        if (source === backend) {
+                            if (point != null) navigation.openHit(hit, point) else openFile(hit.path, preview = true)
+                        }
+                    }
                 }
             }
         }
@@ -1894,6 +2084,7 @@ class WorkbenchState(
         cmd(CommandIds.OPEN_FOLDER, "Open Folder…", "File", enabled = { host != null }) { host?.pickFolder() }
         cmd(CommandIds.EXPLORER_NEW_FILE, "New File…", "File") { startNewFile() }
         cmd(CommandIds.WELCOME, "Welcome", "Help") { openWelcome() }
+        cmd(CommandIds.CREDITS, "Credits and Licenses", "Help") { creditsVisible = true }
         cmd(CommandIds.SPLIT_EDITOR, "Split Editor", "View", KeyChord.ctrl(KeyEvent.KEYCODE_BACKSLASH), { canSplit && activeTab != null }) {
             splitEditor()
         }
@@ -1925,6 +2116,18 @@ class WorkbenchState(
             "File",
             enabled = { host != null && ferrux is FerruxStatus.Ready },
         ) { openFerruxHome() }
+        cmd(CommandIds.GO_BACK, "Go Back", "Go", KeyChord(KeyEvent.KEYCODE_DPAD_LEFT, alt = true), { navigation.canGoBack }) {
+            navigation.back()
+        }
+        cmd(CommandIds.DEFINITION, "Go to Definition", "Go", KeyChord(KeyEvent.KEYCODE_F12), hasEditor) {
+            lsp.navigate(references = false)
+        }
+        cmd(CommandIds.REFERENCES, "Find All References", "Go", KeyChord(KeyEvent.KEYCODE_F12, shift = true), hasEditor) {
+            lsp.navigate(references = true)
+        }
+        cmd(CommandIds.LAST_EDIT, "Back to Last Edit", "Go", enabled = { lastEditedTab != null }) {
+            lastEditedTab?.let(::resumeEditing)
+        }
         cmd(CommandIds.GOTO_LINE, "Go to Line/Column…", "Go", KeyChord.ctrl(KeyEvent.KEYCODE_G), hasEditor) {
             openPalette(PaletteMode.GotoLine)
         }
@@ -1991,7 +2194,14 @@ class WorkbenchState(
         cmd(CommandIds.VIEW_SCM, "Show Source Control", "View", KeyChord.ctrl(KeyEvent.KEYCODE_G, shift = true)) {
             showView(SideView.SourceControl)
         }
-        cmd(CommandIds.VIEW_LANGUAGES, "Show Languages", "View", KeyChord.ctrl(KeyEvent.KEYCODE_X, shift = true)) {
+        cmd(CommandIds.VIEW_EXTENSIONS, "Show Extensions", "View", KeyChord.ctrl(KeyEvent.KEYCODE_X, shift = true)) {
+            extensions.open()
+        }
+        cmd(CommandIds.INSTALL_VSIX, "Install from VSIX…", "Extensions", enabled = { extensions.picker != null }) {
+            extensions.open()
+            extensions.picker?.invoke()
+        }
+        cmd(CommandIds.VIEW_LANGUAGES, "Show Languages", "View") {
             showView(SideView.Languages)
         }
         cmd(CommandIds.VIEW_PROBLEMS, "Focus Problems", "View", KeyChord.ctrl(KeyEvent.KEYCODE_M, shift = true)) {
@@ -2003,12 +2213,20 @@ class WorkbenchState(
         cmd(CommandIds.TOGGLE_TERMINAL, "Toggle Terminal", "View", KeyChord.ctrl(KeyEvent.KEYCODE_GRAVE)) {
             showPanel(PanelTab.Terminal)
         }
+        cmd(CommandIds.TERMINAL_TOOLS, "Terminal Tools", "View", enabled = {
+            backend.kind == WorkspaceKind.FERRUX && ferrux is FerruxStatus.Ready && terminalLauncher != null
+        }) {
+            panelVisible = true
+            panelTab = PanelTab.Terminal
+            startTerminalIfNeeded()
+            terminalToolsOpen = true
+        }
         cmd(CommandIds.OPEN_SETTINGS, "Open Settings", "Preferences", KeyChord.ctrl(KeyEvent.KEYCODE_COMMA)) {
             openSettings()
         }
         cmd(CommandIds.OPEN_SETTINGS_JSON, "Open User Settings (JSON)", "Preferences") { openSettingsJson() }
         cmd(CommandIds.TOGGLE_THEME, "Toggle between Light/Dark Themes", "Preferences") {
-            val next = if (colors.isDark) LightModern else DarkModern
+            val next = if (colors.isDark) FerraStackDawn else FerraStackEmber
             updateSettings { it.copy(colorTheme = next.name, autoDetectColorScheme = false) }
         }
         // Text-editing chords only fire while the editor has focus, so Ctrl+C/V/X/A/Z
@@ -2019,6 +2237,8 @@ class WorkbenchState(
         editCmd(CommandIds.REDO, "Redo", "Edit", KeyChord.ctrl(KeyEvent.KEYCODE_Y)) { editor?.redo() }
         editCmd("redo.alt", "Redo", "Edit", KeyChord.ctrl(KeyEvent.KEYCODE_Z, shift = true), inPalette = false) { editor?.redo() }
         editCmd(CommandIds.SELECT_ALL, "Select All", "Selection", KeyChord.ctrl(KeyEvent.KEYCODE_A)) { editor?.selectAll() }
+        cmd(CommandIds.LOCAL_CHAT, "Open Local Chat", "Lomio") { assistant.open(this) }
+        cmd(CommandIds.EXPLAIN_SELECTION, "Explain Selection…", "Lomio", enabled = hasFile) { previewExplanation() }
         editCmd(CommandIds.COPY, "Copy", "Edit", KeyChord.ctrl(KeyEvent.KEYCODE_C)) { editor?.copy() }
         editCmd(CommandIds.ADD_NEXT_MATCH, "Add Selection to Next Find Match", "Selection", KeyChord.ctrl(KeyEvent.KEYCODE_D)) {
             editor?.addSelectionToNextFindMatch()
@@ -2139,13 +2359,13 @@ class WorkbenchState(
             it.encoding = encoding
             it.encodingLabel = label
         }
+        val savePoint = model.captureSavePoint()
         val text = model.text()
-        val version = model.version
         scope.launch {
             val r = withContext(io) { runCatching { backend.writeText(tab.path, text, encoding) } }
             r.onSuccess {
                 if (!model.isClosed) {
-                    model.markSaved(version)
+                    model.markSaved(savePoint)
                     allTabs.filter { it.model === model }.forEach { it.dirty = model.isDirty }
                 }
                 log("Saved ${tab.name} as $label")
@@ -2216,7 +2436,9 @@ class WorkbenchState(
     /** The snippets that apply to [tab]'s language, offered by prefix as the user types. */
     fun snippetsFor(tab: EditorTab?): List<Snippet> {
         val model = tab?.model?.takeIf { !it.isClosed && tab.kind == TabKind.File } ?: return emptyList()
-        return runCatching { snippetLoader(model.language ?: Languages.PLAIN_TEXT_ID) }.getOrDefault(emptyList())
+        val language = model.language ?: Languages.PLAIN_TEXT_ID
+        val own = runCatching { snippetLoader(language) }.getOrDefault(emptyList())
+        return own + extensions.snippets(language)
     }
 
     /** Snippets: Insert Snippet — the active language's snippets by prefix and name. */
@@ -2264,7 +2486,9 @@ class WorkbenchState(
         val variables = snippetVariables(
             tab.name, tab.path, backend.root, backend.name, selected, lineText, line, snippetClock(),
             currentWord = lineText.substring(wordStart, wordEnd),
-            clipboard = runCatching { getClipboard() }.getOrNull().orEmpty(),
+            clipboard = if (!snippet.fromExtension && "CLIPBOARD" in snippet.body) {
+                runCatching { getClipboard() }.getOrNull().orEmpty()
+            } else "",
             workspaceFolder = backend.root.takeIf { it.startsWith('/') }.orEmpty(),
         )
         // A body past the expansion limits is refused before anything is written: the document stays as it is.

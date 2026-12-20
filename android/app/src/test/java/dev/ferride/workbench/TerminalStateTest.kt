@@ -2,6 +2,7 @@ package dev.ferride.workbench
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ferride.core.FerruxStatus
+import dev.ferride.core.FileNode
 import dev.ferride.core.WorkspaceKind
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -34,6 +35,8 @@ class TerminalStateTest {
     ) : TerminalSessionHandle {
         val resizes = java.util.concurrent.CopyOnWriteArrayList<Pair<Int, Int>>()
         val resizedLatch = CountDownLatch(1)
+        val pasted = mutableListOf<String>()
+        override fun paste(text: String) = pasted.add(text)
         @Volatile var killed = false
         @Volatile var closed = false
 
@@ -162,6 +165,84 @@ class TerminalStateTest {
             io.close()
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun toolsOnlyPasteTheReviewedLineIntoTheRequestedProjectSession() {
+        val pool = Executors.newCachedThreadPool()
+        val io = pool.asCoroutineDispatcher()
+        val gate = CountDownLatch(1)
+        try {
+            val launcher = FakeLauncher { FakeSession(it, exitGate = gate) }
+            fun backend(path: String) = FakeWorkspaceBackend(
+                root = path, kind = WorkspaceKind.FERRUX,
+                ferruxProvider = { FerruxStatus.Ready("Ferrux") },
+            )
+            val state = WorkbenchState(
+                backend("/home/project"), CoroutineScope(Dispatchers.Unconfined), io, terminalLauncher = launcher,
+            )
+            state.start(openFirst = null)
+            waitUntil { state.ferrux is FerruxStatus.Ready }
+            assertTrue(state.commands.execute(CommandIds.TERMINAL_TOOLS))
+            waitUntil { state.terminalSession != null }
+            val session = launcher.sessions.single()
+            assertTrue(session.pasted.isEmpty())
+            assertFalse(state.pasteProjectCommand(session, "echo one\necho two"))
+            assertFalse(state.terminalPastePending)
+            state.editorFocusPending = true
+            assertTrue(state.pasteProjectCommand(session, "python main.py"))
+            assertFalse(state.editorFocusPending)
+            assertFalse(state.takeTerminalPasteFocus(session))
+            state.terminalToolsOpen = false
+            assertTrue(state.takeTerminalPasteFocus(session))
+            assertFalse(state.takeTerminalPasteFocus(session))
+            assertFalse(state.pasteProjectCommand(session, "ls"))
+            state.openWorkspace(backend("/home/another"))
+            assertTrue(state.commands.execute(CommandIds.TERMINAL_TOOLS))
+            assertFalse(state.pasteProjectCommand(session, "python main.py"))
+            assertEquals(listOf("python main.py"), session.pasted)
+            assertEquals(1, launcher.calls.size)
+            state.closeTerminalNow()
+        } finally {
+            gate.countDown()
+            io.close()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun openSubdirectoryAsProjectUsesItsPathForNewProcesses() {
+        val home = "/data/user/0/dev.ferrux/files/home"
+        val project = "$home/work/my project"
+        fun backendAt(path: String) = FakeWorkspaceBackend(
+            root = path, name = path.substringAfterLast('/'), kind = WorkspaceKind.FERRUX,
+            ferruxProvider = { FerruxStatus.Ready("Ferrux (API v1)") },
+        )
+        val host = object : WorkspaceHost {
+            override val projectsDir = "/tmp"
+            override fun pickFolder() {}
+            override fun openLocal(path: String): WorkspaceBackend = error("Unexpected local path")
+            override fun openFerruxProject(path: String) = backendAt(path)
+            override fun openFerruxHome() = backendAt(home)
+        }
+        val launcher = FakeLauncher()
+        val state = WorkbenchState(
+            backendAt(home), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined,
+            host = host, terminalLauncher = launcher,
+        )
+        state.start(openFirst = null)
+        state.showView(SideView.Explorer)
+        state.openExplorerMenu(FileNode("my project", project, "work/my project", true, false), 10f, 10f)
+        state.contextMenu!!.items.single { it.label == "Open as Project" }.onClick()
+        assertEquals(project, state.backend.root)
+        assertEquals(SideView.Explorer, state.activeView)
+        assertTrue(state.sideBarVisible)
+        state.openExplorerMenu(FileNode("my project", project, "", true, false), 10f, 10f)
+        assertFalse(state.contextMenu!!.items.any { it.label == "Open as Project" })
+        state.showPanel(PanelTab.Terminal)
+        assertEquals(project, launcher.calls.single().cwd)
+        state.openFerruxHome()
+        assertEquals(home, state.backend.root)
     }
 
     @Test

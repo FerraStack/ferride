@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Cross-app E2E test with the debug Ferride (dev.ferride.debug) and a Ferrux
 # installed as dev.ferrux (CONTRIBUTING.md, "Debug builds") on the emulator: verifies Ferrux API permission grant (knownSigner/signature),
-# live LSP over Ferrux pipes (diagnostics, completion, hover, formatting, save),
+# live LSP over Ferrux pipes (diagnostics, quick fix, completion, hover, formatting, save),
 # live Terminal PTY execution in Ferrux, and Open Ferrux Home file tree.
 # Usage: emulator-ferrux-e2e.sh <ferride-apk> <ferrux-apk> <out-dir>
 set -euo pipefail
@@ -18,6 +18,7 @@ log() { echo "== e2e: $*"; }
 fail() {
   echo "::error::Ferrux E2E: $1" >&2
   adb exec-out screencap -p > "$OUT/e2e_failure.png" || true
+  ui_dump > "$OUT/e2e_failure.xml" || true
   adb logcat -d -t 600 > "$OUT/e2e_logcat.txt" || true
   exit 1
 }
@@ -78,10 +79,11 @@ expect_language_in_panel() {
 }
 
 expect_text() {
-  local want="$1" desc="$2" i found=0
+  local want="$1" desc="$2" i found=0 dump
   for i in $(seq 1 15); do
     dismiss_system_dialogs
-    if ui_dump | grep -Fq "$want"; then
+    dump="$(ui_dump || true)"
+    if grep -Fq -- "$want" <<< "$dump"; then
       found=1
       break
     fi
@@ -93,9 +95,10 @@ expect_text() {
 }
 
 expect_no_text() {
-  local unwanted="$1" desc="$2" i found=1
+  local unwanted="$1" desc="$2" i found=1 dump
   for i in $(seq 1 15); do
-    if ! ui_dump | grep -Fq "$unwanted"; then
+    dump="$(ui_dump || true)"
+    if [[ "$dump" == *'<hierarchy'* ]] && ! grep -Fq -- "$unwanted" <<< "$dump"; then
       found=0
       break
     fi
@@ -165,9 +168,50 @@ grep -q "$FERRUX.permission.API: granted=true" <<< "$pkg_dump" \
   || fail "$FERRIDE was not granted $FERRUX.permission.API"
 log "ok: $FERRUX.permission.API granted to $FERRIDE"
 
+if [[ "${4:-}" == --servers ]]; then
+  # shellcheck source=emulator-servers.sh
+  source "$(dirname "$0")/emulator-servers.sh"
+  exit 0
+fi
+
 # Seed settings.json with a lightweight /system/bin/sh mock LSP server for Rust
 # so Ferride exercises real LspSession.spawn -> FerruxApiService.spawn -> pipes.
-mock_lsp_sh='send() { printf "Content-Length: %d\r\n\r\n%s" "${#1}" "$1"; }; len=""; while IFS= read -r line; do line=$(printf "%s" "$line" | tr -d "\r"); case "$line" in Content-Length:*) len=$(printf "%s" "${line#*:}" | tr -d " ") ;; "") [ -n "$len" ] || continue; body=$(dd bs=1 count="$len" 2>/dev/null); len=""; id=$(printf "%s" "$body" | sed -n "s/.*\"id\":\([0-9]*\).*/\1/p"); case "$body" in *"\"method\":\"initialize\""*) send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"hoverProvider\":true,\"documentFormattingProvider\":true},\"serverInfo\":{\"name\":\"e2e-mock-lsp\",\"version\":\"1.0\"}}}" ;; *"\"method\":\"textDocument/didOpen\""*) uri=$(printf "%s" "$body" | sed -n "s/.*\"uri\":\"\([^\"]*\)\".*/\1/p"); send "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"$uri\",\"diagnostics\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":2}},\"severity\":1,\"source\":\"e2e\",\"message\":\"e2e diagnostic\"}]}}" ;; *"\"method\":\"textDocument/completion\""*) send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":[{\"label\":\"e2e_println\",\"detail\":\"e2e macro\",\"insertText\":\"e2e_println!()\"}]}" ;; *"\"method\":\"textDocument/hover\""*) send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"contents\":{\"kind\":\"plaintext\",\"value\":\"e2e hover info\"}}}" ;; *"\"method\":\"textDocument/formatting\""*) send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":[]}" ;; *"\"method\":\"shutdown\""*) send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":null}" ;; *"\"method\":\"exit\""*) exit 0 ;; esac ;; esac; done'
+mock_lsp_sh="$(cat <<'LSP'
+send() { printf "Content-Length: %d\r\n\r\n%s" "${#1}" "$1"; }
+len=""
+while IFS= read -r line; do
+  line=$(printf "%s" "$line" | tr -d "\r")
+  case "$line" in
+    Content-Length:*) len=$(printf "%s" "${line#*:}" | tr -d " ") ;;
+    "")
+      [ -n "$len" ] || continue
+      body=$(dd bs=1 count="$len" 2>/dev/null)
+      len=""
+      id=$(printf "%s" "$body" | sed -n "s/.*\"id\":\([0-9]*\).*/\1/p")
+      case "$body" in
+        *"\"method\":\"initialize\""*)
+          send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"hoverProvider\":true,\"documentFormattingProvider\":true,\"codeActionProvider\":true},\"serverInfo\":{\"name\":\"e2e-mock-lsp\",\"version\":\"1.0\"}}}" ;;
+        *"\"method\":\"textDocument/didOpen\""*|*"\"method\":\"textDocument/didChange\""*)
+          uri=$(printf "%s" "$body" | sed -n "s/.*\"uri\":\"\([^\"]*\)\".*/\1/p")
+          # Full sync: report the problem again only when the module comment is absent.
+          diagnostics='[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":2}},"severity":1,"source":"rustc","code":"missing_docs","message":"Missing crate documentation"}]'
+          case "$body" in *'//! Counts words.'*) diagnostics='[]' ;; esac
+          send "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"$uri\",\"diagnostics\":$diagnostics}}" ;;
+        *"\"method\":\"textDocument/codeAction\""*)
+          start='{"line":0,"character":0}'
+          send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":[{\"title\":\"Document this module\",\"kind\":\"quickfix\",\"edit\":{\"changes\":{\"$uri\":[{\"range\":{\"start\":$start,\"end\":$start},\"newText\":\"//! Counts words.\\n\"}]}}}]}" ;;
+        *"\"method\":\"textDocument/completion\""*)
+          send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":[{\"label\":\"e2e_println\",\"detail\":\"e2e macro\",\"insertText\":\"e2e_println!()\"}]}" ;;
+        *"\"method\":\"textDocument/hover\""*)
+          send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"contents\":{\"kind\":\"plaintext\",\"value\":\"e2e hover info\"}}}" ;;
+        *"\"method\":\"textDocument/formatting\""*) send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":[]}" ;;
+        *"\"method\":\"shutdown\""*) send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":null}" ;;
+        *"\"method\":\"exit\""*) exit 0 ;;
+      esac ;;
+  esac
+done
+LSP
+)"
 
 settings_json="$(python3 -c 'import json,sys; print(json.dumps({"ferride.lsp.enabled": True, "ferride.lsp.servers": {"rust": ["/system/bin/sh", "-c", sys.argv[1]]}}, indent=2))' "$mock_lsp_sh")"
 
@@ -189,9 +233,44 @@ log "ok: LSP server ready via Ferrux pipes"
 adb shell input keyevent 111
 sleep 1
 run_palette_command "Focus%sProblems"
-expect_text "e2e diagnostic" "Problems panel shows LSP diagnostic"
+expect_text "Missing crate documentation" "Problems panel shows LSP diagnostic"
 adb exec-out screencap -p > "$OUT/e2e_lsp_problems.png"
 log "ok: LSP diagnostics received"
+
+# Exercise a real code action round trip and the review sheet before committing any edit.
+read -r px py < <(ui_dump | center_of 'Missing crate documentation[^"]*') || fail "diagnostic row has no bounds"
+# Manual CI runs also capture the interaction. An emulator without a video
+# encoder still verifies the same UI and produces the same screenshots.
+recorder=""
+if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
+  adb shell 'echo $$ > /data/local/tmp/ferride-demo.pid
+    exec screenrecord --size 720x1600 --time-limit 70 --bit-rate 3000000 /sdcard/ferride-quick-fix.mp4' </dev/null &
+  recorder=$!
+  sleep 1
+fi
+adb shell input tap "$px" "$py"
+expect_text "Document this module" "the quick fix title came back from the server"
+expect_text "//! Counts words." "the preview shows the proposed insertion"
+expect_text "Apply fix" "the action is visible when the server answers"
+adb exec-out screencap -p > "$OUT/e2e_lsp_quick_fix.png"
+read -r px py < <(ui_dump | center_of "Apply fix") || fail "no Apply fix button"
+adb shell input tap "$px" "$py"
+expect_no_text "Apply fix" "the review is dismissed"
+expect_text "//! Counts words." "the change is in the editor"
+expect_no_text "Missing crate documentation" "the server cleared the resolved problem"
+adb exec-out screencap -p > "$OUT/e2e_lsp_applied.png"
+adb shell input keycombination 113 54 # Ctrl+Z
+expect_no_text "//! Counts words." "one Undo reverts the change"
+expect_text "collections::HashMap;" "the original import is still present"
+expect_text "Missing crate documentation" "the server reported the problem again after Undo"
+adb exec-out screencap -p > "$OUT/e2e_lsp_undone.png"
+log "ok: reviewed an LSP edit, applied it and undid it"
+if [ -n "$recorder" ]; then
+  adb shell 'pid=$(cat /data/local/tmp/ferride-demo.pid)
+    if grep -q ferride-quick-fix.mp4 /proc/"$pid"/cmdline; then kill -INT "$pid"; fi' || true
+  wait "$recorder" || true
+  adb pull /sdcard/ferride-quick-fix.mp4 "$OUT/" || true
+fi
 
 # Close panel via its Close button.
 if read -r px py < <(ui_dump | center_of_desc "Close Panel") && [ -n "${px:-}" ]; then
@@ -214,7 +293,12 @@ fi
 sleep 1
 expect_no_text "e2e hover info" "hover card closed by its Dismiss button"
 log "ok: LSP hover displayed and dismissed from its button"
+expect_no_text "Unsaved changes" "undo reached the saved revision"
 
+# Undo restores the diagnostic selection within "use". Start completion on
+# the empty line after the import so that selection cannot filter out the mock item.
+adb shell input keyevent 123 # MOVE_END
+adb shell input keyevent 22 # DPAD_RIGHT
 run_palette_command "Trigger%sSuggest"
 expect_text "e2e_println" "Completion popup shows LSP suggestion"
 adb exec-out screencap -p > "$OUT/e2e_lsp_completion.png"
@@ -225,6 +309,7 @@ else
   adb shell input keyevent 66
 fi
 sleep 1
+expect_text "e2e_println!()" "the completion was inserted into the editor"
 run_palette_command "File:%sSave"
 alive "LSP completion and save"
 log "ok: LSP completion accepted and saved"

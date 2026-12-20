@@ -66,6 +66,7 @@ import dev.ferride.theme.LocalWorkbenchColors
 import dev.ferride.theme.WorkbenchColors
 import dev.ferride.workbench.PaletteItem
 import dev.ferride.workbench.PaletteMode
+import dev.ferride.workbench.ProjectPosition
 import dev.ferride.workbench.WorkbenchState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -77,7 +78,7 @@ import kotlinx.coroutines.withContext
  * categories dimmed, keybindings right-aligned.
  */
 @Composable
-fun CommandPalette(state: WorkbenchState, maxWidth: Dp, autoFocus: Boolean = true) {
+fun CommandPalette(state: WorkbenchState, maxWidth: Dp, autoFocus: Boolean = true, cardModifier: Modifier = Modifier) {
     val c = LocalWorkbenchColors.current
     val mode = state.paletteMode()
     val symbolHits by produceState(emptyList<SymbolHit>(), state.paletteQuery, mode) {
@@ -90,15 +91,19 @@ fun CommandPalette(state: WorkbenchState, maxWidth: Dp, autoFocus: Boolean = tru
             emptyList()
         }
     }
-    val fileHits by produceState(emptyList<FileHit>(), state.paletteQuery, mode) {
-        value = if (mode == PaletteMode.Files) {
-            withContext(Dispatchers.Default) {
-                runCatching { state.backend.findFiles(state.paletteQuery.trim(), 30) }.getOrDefault(emptyList())
-            }
-        } else {
-            emptyList()
+    val fileHits = if (mode == PaletteMode.Files) {
+        val backend = state.backend
+        val query = state.paletteQuery.trim()
+        val path = ProjectPosition.parse(query, backend.root)?.relative ?: query
+        // A new query must not momentarily offer a file from the previous one.
+        androidx.compose.runtime.key(backend, path) {
+            produceState(emptyList<FileHit>()) {
+                value = withContext(Dispatchers.Default) {
+                    runCatching { backend.findFiles(path, 30) }.getOrDefault(emptyList())
+                }
+            }.value
         }
-    }
+    } else emptyList()
     val items = state.paletteItems(fileHits, symbolHits)
     val focus = remember { FocusRequester() }
 
@@ -110,23 +115,24 @@ fun CommandPalette(state: WorkbenchState, maxWidth: Dp, autoFocus: Boolean = tru
             onClickLabel = "Close",
         ) { state.paletteOpen = false },
     )
-    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(top = 8.dp), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(top = 12.dp), contentAlignment = Alignment.TopCenter) {
+        val cardShape = RoundedCornerShape(10.dp)
         Column(
-            Modifier
+            cardModifier
                 .width(minOf(600.dp, maxWidth - 16.dp))
-                .shadow(16.dp, RoundedCornerShape(8.dp))
+                .shadow(18.dp, cardShape, ambientColor = c.widgetShadow, spotColor = c.widgetShadow)
                 // An opaque base under the quick input coat: the row surface is then known (WorkbenchColors.paletteRowSurface),
                 // and it is the editor surface the theme's ink is chosen for, not the (possibly opposite) activity bar.
-                .background(c.paletteBaseSurface(), RoundedCornerShape(8.dp))
-                .background(c.quickInputBackground, RoundedCornerShape(8.dp))
-                .border(1.dp, c.panelBorder, RoundedCornerShape(8.dp))
-                .padding(6.dp),
+                .background(c.paletteBaseSurface(), cardShape)
+                .background(c.quickInputBackground, cardShape)
+                .border(1.dp, c.panelBorder, cardShape)
+                .padding(8.dp),
         ) {
             Box(
                 Modifier.fillMaxWidth()
-                    .background(c.inputBackground, RoundedCornerShape(4.dp))
-                    .border(1.dp, c.focusBorder, RoundedCornerShape(4.dp))
-                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                    .background(c.inputBackground, RoundedCornerShape(6.dp))
+                    .border(1.dp, c.focusBorder, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
             ) {
                 val typed = state.paletteQuery.removePrefix(mode.prefix)
                 if (typed.isEmpty()) {
@@ -230,7 +236,7 @@ private fun PaletteRow(item: PaletteItem, selected: Boolean, files: Boolean, c: 
         Modifier.fillMaxWidth()
             .heightIn(min = if (touch) MinTouchTarget else 0.dp)
             .testTag("palette-row")
-            .background(RowColors.pickerBackground(selected, c), RoundedCornerShape(4.dp))
+            .background(RowColors.pickerBackground(selected, c), RoundedCornerShape(6.dp))
             .clickable { item.run() }
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

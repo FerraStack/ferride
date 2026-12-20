@@ -708,7 +708,7 @@ dependencies = [
 [[package]]
 name = "ferrux-jni-core"
 version = "0.1.0"
-source = "git+https://github.com/FerraStack/ferrux?rev=8aa8af4fbcfee16312cd10ff8b27d52b348657ac#8aa8af4fbcfee16312cd10ff8b27d52b348657ac"
+source = "git+https://github.com/FerraStack/ferrux?rev=5df9b1f8f52d09f0a77a0955251d07d897b0b15c#5df9b1f8f52d09f0a77a0955251d07d897b0b15c"
 dependencies = [
  "android_logger",
  "ferrux-pty",
@@ -722,7 +722,7 @@ dependencies = [
 [[package]]
 name = "ferrux-pty"
 version = "0.1.0"
-source = "git+https://github.com/FerraStack/ferrux?rev=8aa8af4fbcfee16312cd10ff8b27d52b348657ac#8aa8af4fbcfee16312cd10ff8b27d52b348657ac"
+source = "git+https://github.com/FerraStack/ferrux?rev=5df9b1f8f52d09f0a77a0955251d07d897b0b15c#5df9b1f8f52d09f0a77a0955251d07d897b0b15c"
 dependencies = [
  "libc",
  "log",
@@ -733,7 +733,7 @@ dependencies = [
 [[package]]
 name = "ferrux-session"
 version = "0.1.0"
-source = "git+https://github.com/FerraStack/ferrux?rev=8aa8af4fbcfee16312cd10ff8b27d52b348657ac#8aa8af4fbcfee16312cd10ff8b27d52b348657ac"
+source = "git+https://github.com/FerraStack/ferrux?rev=5df9b1f8f52d09f0a77a0955251d07d897b0b15c#5df9b1f8f52d09f0a77a0955251d07d897b0b15c"
 dependencies = [
  "ferrux-pty",
  "ferrux-term",
@@ -744,7 +744,7 @@ dependencies = [
 [[package]]
 name = "ferrux-term"
 version = "0.1.0"
-source = "git+https://github.com/FerraStack/ferrux?rev=8aa8af4fbcfee16312cd10ff8b27d52b348657ac#8aa8af4fbcfee16312cd10ff8b27d52b348657ac"
+source = "git+https://github.com/FerraStack/ferrux?rev=5df9b1f8f52d09f0a77a0955251d07d897b0b15c#5df9b1f8f52d09f0a77a0955251d07d897b0b15c"
 dependencies = [
  "alacritty_terminal",
  "log",

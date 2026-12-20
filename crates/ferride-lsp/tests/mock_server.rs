@@ -18,6 +18,7 @@ fn spawn_mock(stream: UnixStream) -> thread::JoinHandle<Vec<Value>> {
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut writer = stream;
         let mut seen = Vec::new();
+        let mut first_hover = true;
         let send =
             |w: &mut UnixStream, v: Value| codec::write_message(w, &serde_json::to_vec(&v).unwrap()).unwrap();
         while let Some(body) = codec::read_message(&mut reader).unwrap() {
@@ -29,9 +30,12 @@ fn spawn_mock(stream: UnixStream) -> thread::JoinHandle<Vec<Value>> {
                     &mut writer,
                     json!({"jsonrpc": "2.0", "id": id, "result": {
                         "capabilities": {
-                            "textDocumentSync": 2,
+                            "textDocumentSync": {"openClose": true, "change": 2, "save":{"includeText":true}},
                             "completionProvider": {"triggerCharacters": ["."]},
                             "hoverProvider": true,
+                            "definitionProvider": {},
+                            "referencesProvider": true,
+                            "codeActionProvider": {"codeActionKinds": ["quickfix"]},
                             "documentFormattingProvider": true
                         },
                         "serverInfo": {"name": "mock", "version": "1"}
@@ -39,6 +43,10 @@ fn spawn_mock(stream: UnixStream) -> thread::JoinHandle<Vec<Value>> {
                 ),
                 Some("textDocument/didOpen") => {
                     let uri = msg["params"]["textDocument"]["uri"].clone();
+                    send(
+                        &mut writer,
+                        json!({"jsonrpc":"2.0", "id":"ws", "method":"workspace/workspaceFolders"}),
+                    );
                     // A server→client request the client must answer.
                     send(
                         &mut writer,
@@ -57,8 +65,21 @@ fn spawn_mock(stream: UnixStream) -> thread::JoinHandle<Vec<Value>> {
                             "range": {"start": {"line": 0, "character": 3},
                                       "end": {"line": 0, "character": 7}},
                             "severity": 1,
-                            "message": "unknown name"
+                            "message": "unknown name", "code": 2304, "data": {"key": 7}
                         }]}}),
+                    );
+                }
+                Some("textDocument/codeAction") => {
+                    let params = &msg["params"];
+                    let uri = params["textDocument"]["uri"].as_str().unwrap();
+                    let edit = json!({"range": params["range"], "newText": "main"});
+                    send(
+                        &mut writer,
+                        json!({"jsonrpc":"2.0","id":id,"result":[
+                            {"title":"Command only", "command":"ignored"},
+                            {"title":"Alternative","kind":"quickfix", "edit":{"changes":{(uri):[edit]}}},
+                            {"title":"Preferred","kind":"quickfix","isPreferred":true, "edit":{"changes":{(uri):[edit]}}},
+                        ]}),
                     );
                 }
                 Some("textDocument/completion") => {
@@ -69,6 +90,38 @@ fn spawn_mock(stream: UnixStream) -> thread::JoinHandle<Vec<Value>> {
                             "isIncomplete": false,
                             "items": [{"label": format!("item{line}")}, {"label": "println!"}]
                         }}),
+                    );
+                }
+                Some("textDocument/definition") => {
+                    let start = json!({"line": 4, "character": 3});
+                    let end = json!({"line": 4, "character": 6});
+                    send(
+                        &mut writer,
+                        json!({"jsonrpc": "2.0", "id": id, "result": [{
+                            "targetUri": "file:///root%20моя папка/lib.rs",
+                            "targetRange": {"start": {"line": 4, "character": 0}, "end": end},
+                            "targetSelectionRange": {"start": start, "end": end}
+                        }]}),
+                    );
+                }
+                Some("textDocument/references") => {
+                    assert_eq!(msg["params"]["context"]["includeDeclaration"], true);
+                    let p = &msg["params"]["position"];
+                    send(
+                        &mut writer,
+                        json!({"jsonrpc": "2.0", "id": id, "result": [{
+                            "uri": msg["params"]["textDocument"]["uri"], "range": {"start": p, "end": p}
+                        }]}),
+                    );
+                }
+                Some("textDocument/hover")
+                    if msg["params"]["position"]["line"] == 5
+                        || (msg["params"]["position"]["line"] == 4 && first_hover) =>
+                {
+                    first_hover = false;
+                    send(
+                        &mut writer,
+                        json!({"jsonrpc":"2.0", "id":id, "error":{"code":-32603, "message":"indexing"}}),
                     );
                 }
                 Some("textDocument/hover") => send(
@@ -96,6 +149,36 @@ fn spawn_mock(stream: UnixStream) -> thread::JoinHandle<Vec<Value>> {
         }
         seen
     })
+}
+
+#[test]
+fn only_fwcd_retries_an_internal_hover_error_and_only_once() {
+    for (server, line, requests, success) in [
+        ("/bin/kotlin-language-server", 4, 2, true),
+        ("kotlin-language-server", 5, 2, false),
+        ("clangd", 4, 1, false),
+        ("kotlin-language-server", 1, 1, true),
+    ] {
+        let (a, b) = UnixStream::pair().unwrap();
+        let mock = spawn_mock(b);
+        let client = LspClient::start(a.try_clone().unwrap(), a, |_| {});
+        let uri = file_uri("/work/Main.kt").unwrap();
+        let reply = client.server_hover_with(server, uri, Position::new(line, 0), None);
+        if success {
+            assert_eq!(reply.unwrap().as_deref(), Some("**fn** main()"));
+        } else {
+            assert!(matches!(reply, Err(LspError::Response { code: -32603, .. })));
+        }
+        client.shutdown().unwrap();
+        let seen = mock.join().unwrap();
+        let mut hover = seen.iter().filter(|msg| msg["method"] == "textDocument/hover");
+        let first = hover.next().unwrap();
+        assert_eq!(hover.clone().count() + 1, requests);
+        for retry in hover {
+            assert_eq!(retry["params"], first["params"]);
+            assert_ne!(retry["id"], first["id"]);
+        }
+    }
 }
 
 #[test]
@@ -134,6 +217,12 @@ fn full_session_against_mock_server() {
             assert_eq!(diagnostics.len(), 1);
             assert_eq!(diagnostics[0].severity, Some(DiagnosticSeverity::ERROR));
             assert_eq!(diagnostics[0].range.start, Position::new(0, 3));
+            let context = ferride_lsp::diagnostic_context(&diagnostics[0]).unwrap();
+            let fixes = client.quick_fixes_with(uri.clone(), 1, &context, None).unwrap();
+            assert_eq!(fixes.len(), 2);
+            assert_eq!(fixes[0].0, "Preferred");
+            assert_eq!(fixes[0].1.range, diagnostics[0].range);
+            assert_eq!(fixes[0].1.new_text, "main");
         }
         other => panic!("expected diagnostics, got {other:?}"),
     }
@@ -142,12 +231,28 @@ fn full_session_against_mock_server() {
         .did_change_full(uri.clone(), 2, "fn main() { x }".into())
         .unwrap();
 
+    client
+        .did_save(uri.clone(), Some("saved version".into()))
+        .unwrap();
     let items = client.completion(uri.clone(), Position::new(4, 2)).unwrap();
     let labels: Vec<_> = items.iter().map(|i| i.label.as_str()).collect();
     assert_eq!(labels, ["item4", "println!"]);
 
     let hover = client.hover(uri.clone(), Position::new(0, 4)).unwrap();
     assert_eq!(hover.as_deref(), Some("**fn** main()"));
+    let position = Position::new(0, 4);
+    let definitions = client
+        .locations_with(uri.clone(), position, false, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(definitions[0].uri, file_uri("/root моя папка/lib.rs").unwrap());
+    assert_eq!(definitions[0].range.start, Position::new(4, 3));
+    let uses = client
+        .locations_with(uri.clone(), position, true, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(uses[0].uri, uri);
+    assert_eq!(uses[0].range.start, position);
 
     let edits = client.formatting(uri.clone(), 4, true).unwrap();
     assert_eq!(edits.len(), 1);
@@ -186,9 +291,13 @@ fn full_session_against_mock_server() {
             "initialize",
             "initialized",
             "textDocument/didOpen",
+            "textDocument/codeAction",
             "textDocument/didChange",
+            "textDocument/didSave",
             "textDocument/completion",
             "textDocument/hover",
+            "textDocument/definition",
+            "textDocument/references",
             "textDocument/formatting",
             "broken",
             "never",
@@ -203,6 +312,22 @@ fn full_session_against_mock_server() {
         json!(["utf-16"])
     );
     assert_eq!(init_params["workspaceFolders"][0]["name"], json!("proj"));
+    assert_eq!(init_params.get("processId"), Some(&Value::Null));
+    let ws = seen.iter().find(|m| m["id"] == "ws").unwrap();
+    assert_eq!(ws["result"], init_params["workspaceFolders"]);
+    let saved = seen
+        .iter()
+        .find(|m| m["method"] == "textDocument/didSave")
+        .unwrap();
+    assert_eq!(saved["params"]["text"], "saved version");
+    let action = seen
+        .iter()
+        .find(|m| m["method"] == "textDocument/codeAction")
+        .unwrap();
+    let context = &action["params"]["context"];
+    assert_eq!(context["only"], json!(["quickfix"]));
+    assert_eq!(context["diagnostics"][0]["code"], 2304);
+    assert_eq!(context["diagnostics"][0]["data"]["key"], 7);
     let did_change = seen
         .iter()
         .find(|m| m["method"] == "textDocument/didChange")

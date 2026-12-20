@@ -236,6 +236,26 @@ class UiAuditScreenshotTest {
         return state
     }
 
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun extensionTemplatesOpenInAnInertPreview() {
+        val pack = dev.ferride.extensions.Vsix.read(dev.ferride.extensions.sampleVsix()).pack
+        val state = WorkbenchState(FakeWorkspaceBackend(), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+        compose.setContent { SnippetBrowser(pack, state.extensions, true) {} }
+        compose.onNodeWithText("starter", useUnmergedTree = false).performClick()
+        text("Snippet template").assertExists()
+        capture("extension_template_phone", dark = true, wholeScreen = true)
+    }
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun offlineCreditsCanBeOpenedFromHelp() {
+        show(dark = true) { it.commands.execute(dev.ferride.workbench.CommandIds.CREDITS) }
+        text("Rust components and sources").assertExists()
+        capture("credits_phone", dark = true, wholeScreen = true)
+        text("App, icons and contributors").performClick()
+        compose.waitForIdle()
+        capture("credits_acknowledgments_phone", dark = true, wholeScreen = true)
+    }
+
     private fun capture(name: String, dark: Boolean, wholeScreen: Boolean = false) {
         val path = "build/outputs/roborazzi/${name}_${if (dark) "dark" else "light"}.png"
         if (wholeScreen) captureScreenRoboImage(path) else compose.onRoot().captureRoboImage(path)
@@ -876,7 +896,7 @@ class UiAuditScreenshotTest {
 
     private fun longCommandCenter(dark: Boolean) {
         val name = "a-very-long-project-folder-name-that-cannot-fit-in-the-command-center"
-        show(dark, backend = FakeWorkspaceBackend(name = name))
+        show(dark, backend = FakeWorkspaceBackend(name = name), settings = """{"ferride.phoneLayout":"classic"}""")
         val title = compose.onAllNodesWithText(name, useUnmergedTree = true).onFirst()
         val bounds = title.assertWholeText(allowEllipsis = true)
         val pill = compose.onNode(hasClickAction() and hasAnyDescendant(hasText(name)), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
@@ -889,6 +909,33 @@ class UiAuditScreenshotTest {
 
     @Test @Config(qualifiers = NARROW)
     fun longCommandCenterDark() = longCommandCenter(true)
+
+    @Test @Config(qualifiers = NARROW)
+    fun longWorkspaceInCompactHeader() {
+        val name = "a-very-long-project-folder-name-that-cannot-fit-in-the-phone-header"
+        show(dark = true, backend = FakeWorkspaceBackend(name = name))
+        val title = text("$name / src").assertWholeText(allowEllipsis = true)
+        val button = compose.onNodeWithTag("phone-open-editors").fetchSemanticsNode().boundsInRoot
+        assertTrue("the path stays within the editor button", title.left >= button.left && title.right <= button.right)
+        text("main.rs").assertWholeText()
+        capture("ui_phone_header_long_title", dark = true)
+    }
+
+    @Test @Config(qualifiers = NARROW)
+    fun narrowMarkdownTabKeepsCloseAndPreviewVisible() {
+        val file = "how-to-configure-the-workbench-from-a-phone.md"
+        val backend = FakeWorkspaceBackend(initialFiles = mapOf("src/main.rs" to "fn main() {}", file to "## Guide"))
+        show(dark = true, backend = backend) { it.openFile("${backend.root}/$file", preview = false) }
+        val tab = hasText(file) and hasRole(Role.Tab)
+        compose.onNode(tab).assertIsSelected()
+        compose.onNode(hasText(file) and hasAnyAncestor(hasRole(Role.Tab)), useUnmergedTree = true)
+            .assertWholeText(allowEllipsis = true)
+        val close = compose.onNode(hasContentDescription("Close") and hasRole(Role.Button) and hasAnyAncestor(tab))
+        val bounds = close.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(compose.activity.resources.displayMetrics.density * 32, bounds.width, 1f)
+        compose.onNode(hasContentDescription("Open Preview to the Side")).assertIsDisplayed()
+        capture("ui_phone_markdown_tab", dark = true)
+    }
 
     private fun longProblems(dark: Boolean) {
         val file = "a-very-long-source-file-name-that-does-not-fit-the-problems-panel.rs"
@@ -1055,18 +1102,20 @@ class UiAuditScreenshotTest {
         return frame[(b.left - 2f).toInt().coerceAtLeast(0), b.center.y.toInt()]
     }
 
-    /** The colour the node's text was actually drawn with (the resolved style of its laid-out text), not a recomputed one. */
+    /** The colour the node's text or vector icon was actually drawn with, not a recomputed one. */
     private fun renderedInk(node: SemanticsNode): Color {
+        node.config.getOrNull(FileIconTint)?.let { return it }
         val layouts = mutableListOf<TextLayoutResult>()
         node.config.getOrNull(SemanticsActions.GetTextLayoutResult)!!.action!!(layouts)
         return layouts.single().layoutInput.style.color
     }
 
-    /** The text node of the badge held by [box] (the box itself carries no text). */
+    /** The file icon or text badge node held by [box] (the box itself carries neither). */
     private fun badgeLabelNode(box: SemanticsNode): SemanticsNode {
         fun find(n: SemanticsNode): SemanticsNode? =
-            if (n.config.getOrNull(SemanticsProperties.Text) != null) n else n.children.firstNotNullOfOrNull { find(it) }
-        return find(box) ?: error("the badge box ${box.boundsInRoot} holds no lettering")
+            if (n.config.getOrNull(FileIconTint) != null || n.config.getOrNull(SemanticsProperties.Text) != null) n
+            else n.children.firstNotNullOfOrNull { find(it) }
+        return find(box) ?: error("the badge box ${box.boundsInRoot} holds no lettering or icon")
     }
 
     private fun assertRenderedBadge(label: String, frame: PixelMap, node: SemanticsNode, expected: Color, sample: Offset? = null) {
@@ -1075,7 +1124,8 @@ class UiAuditScreenshotTest {
         assertEquals("$label red", expected.red, painted.red, tolerance)
         assertEquals("$label green", expected.green, painted.green, tolerance)
         assertEquals("$label blue", expected.blue, painted.blue, tolerance)
-        val text = node.config.getOrNull(SemanticsProperties.Text)!!.joinToString("") { it.text }
+        val text = node.config.getOrNull(FileIconLabel)
+            ?: node.config.getOrNull(SemanticsProperties.Text)!!.joinToString("") { it.text }
         // The ink FileIcon really used, against the surface really painted behind it.
         val ink = renderedInk(node)
         val ratio = contrastRatio(ink, painted)
@@ -1101,7 +1151,10 @@ class UiAuditScreenshotTest {
         }
     }
 
-    private fun badgeNodes(label: String) = compose.onAllNodes(hasText(label), useUnmergedTree = true).fetchSemanticsNodes()
+    private fun badgeNodes(label: String) = compose.onAllNodes(
+        SemanticsMatcher.expectValue(FileIconLabel, label) or hasText(label),
+        useUnmergedTree = true,
+    ).fetchSemanticsNodes()
 
     private fun quickOpenOverDockedSideBar(dark: Boolean) {
         val backend = FakeWorkspaceBackend(initialFiles = linkedMapOf("src/alpha.rs" to "fn a() {}\n", "src/beta.rs" to "fn b() {}\n"))
@@ -1259,9 +1312,12 @@ class UiAuditScreenshotTest {
         // badge label but sits outside any box), sample the padding between the box edge and the icon, and check the
         // badge's own ink against what is really painted there.
         val rootBounds = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        // LazyColumn can retain a precomposed row outside the viewport. Compose
+        // clips the bounds of those nodes, so sample fully visible boxes only.
         val rows = compose.onAllNodesWithTag("language-badge", useUnmergedTree = true).fetchSemanticsNodes()
+            .filter { it.boundsInRoot.height >= 36 * density - 1f }
             .filter { it.boundsInRoot.top >= rootBounds.top && it.boundsInRoot.bottom <= rootBounds.bottom }
-        assertTrue("the Languages list shows badge boxes", rows.size >= 3)
+        assertTrue("expected 3+ fully visible Languages badges, got ${rows.size}", rows.size >= 3)
         rows.forEach { box ->
             val b = box.boundsInRoot
             assertTrue("a Languages badge box is 36 dp wide: $b", kotlin.math.abs(b.width - 36 * density) <= 1f)
@@ -1309,6 +1365,17 @@ class UiAuditScreenshotTest {
     private val loadingMessage = "Loading suggestions…"
     private val emptyMessage = "No suggestions"
     private val hoverMessage = "fn main()"
+
+    @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
+    fun hoverSplitsRealSignatureFromDocumentation() {
+        val state = show(true)
+        val signature = "function double(quantity: number): number"
+        val text = "```typescript\n$signature\n```\n\nTwice the **original** `quantity`."
+        compose.runOnIdle { state.lsp.showHoverForTest(HoverPopupState(state.activeTab!!.path, 0, text)) }
+        compose.onNodeWithText(signature).assertIsDisplayed()
+        compose.onNodeWithText("Twice the original quantity.").assertIsDisplayed()
+        capture("ui_hover_typescript", true)
+    }
 
     @Test @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
     fun completionLoadingPhoneLight() = popupFrame(false, "ui_completion_loading_phone", false, true, loadingMessage, "Dismiss suggestions")

@@ -2,6 +2,7 @@ package dev.ferride.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -14,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -23,6 +25,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -35,7 +39,7 @@ import dev.ferride.theme.WorkbenchColors
 import dev.ferride.workbench.Languages
 import dev.ferride.workbench.Settings
 
-/** A square, touch-friendly icon button without Material's ripple container styling. */
+/** A square, touch-friendly icon button with smooth rounded press feedback. */
 @Composable
 fun BarIcon(
     icon: ImageVector,
@@ -44,28 +48,52 @@ fun BarIcon(
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
     iconSize: Dp = 22.dp,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val c = LocalWorkbenchColors.current
+    val interaction = remember { MutableInteractionSource() }
     Box(
-        modifier.size(size).clickable(role = Role.Button, onClickLabel = description, onClick = onClick),
+        modifier
+            .size(size)
+            .tactilePressSurface(interaction, c.listHoverBackground, cornerRadius = 8.dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                enabled = enabled,
+                onClickLabel = description,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(iconSize))
+        Icon(icon, contentDescription = description, tint = if (enabled) tint else tint.copy(alpha = 0.4f), modifier = Modifier.size(iconSize))
     }
 }
 
-/** Seti-style file badge: a short colored label per file type. */
+/** Semantics metadata exposing the file-type label and resolved WCAG tint on vector [FileIcon]s. */
+internal val FileIconLabel = SemanticsPropertyKey<String>("FileIconLabel")
+internal val FileIconTint = SemanticsPropertyKey<Color>("FileIconTint")
+
+/** Crisp category vector file icon, tinted to keep WCAG AA contrast against [background]. */
 @Composable
 fun FileIcon(name: String, background: Color, modifier: Modifier = Modifier) {
     val (label, color) = fileBadge(name)
-    Box(modifier.width(20.dp), contentAlignment = Alignment.Center) {
-        Text(
-            label,
-            color = badgeColorOn(color, background),
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
-            maxLines = 1,
+    val tint = badgeColorOn(color, background)
+    Box(
+        modifier
+            .width(20.dp)
+            .semantics {
+                this[FileIconLabel] = label
+                this[FileIconTint] = tint
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = FileIcons.forName(name),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(16.dp),
         )
     }
 }
@@ -189,6 +217,8 @@ fun editorStyle(
     minimap = minimap,
     minimapSlider = colors.minimapSliderBackground.toArgb(),
     fontSizeSp = settings.fontSize.toFloat(),
+    fontFamily = settings.fontFamily,
+    lineHeight = settings.lineHeight,
     tabSize = settings.tabSize,
     insertSpaces = settings.insertSpaces,
     lineNumbers = settings.lineNumbers,
