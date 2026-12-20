@@ -83,6 +83,10 @@ FILES
     printf '%s\t%s\t%s\t%s\n' "$package" "${file##*/}" "$hash" "$actual" | tee -a results/verified.tsv
   done
 }
+if [[ "$LOCALES" == true ]]; then
+  verify_release lomio 1.3.0 dev.lomio c446124ae30802f97a63b9f81c9396ff11118328263f2e918a728018ab1c2572 updated
+  exit 0
+fi
 if [[ "$TERMINAL_ONLY" == true ]]; then
   for entry in baseline:1.2.0 updated:1.2.1; do
     verify_release ferrux "${entry#*:}" dev.ferrux 69feea703d182ad6190b761c674ed15646a09c63892a87c9ac6908ede658fb83 "${entry%:*}"

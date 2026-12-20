@@ -160,6 +160,10 @@ def about(stage):
     wait("^Termux project")
     wait("^Ferrux package sources")
     frame(stage + "-terminal-about")
+    return contrast(stage, label)
+
+
+def contrast(stage, label):
     left, top, right, bottom = map(int, re.findall(r"\d+", label.get("bounds")))
     assert 0 <= left < right <= width and 0 <= top < bottom <= height
     for attempt in range(3):
@@ -241,8 +245,50 @@ def sessions(before):
     print("Confirmed latched modifier, package links, offline credits and Rust license lookup", flush=True)
 
 
+def languages():
+    pkg = "dev.lomio"
+    for lang, menu, settings, theme, palette, about_page, credits, library, add, transfer, weights, pal in [
+        ("en", "Open menu", "Settings", "Dark", "Iris", "About", "Credits and licenses", "Models",
+         "Add model", "From PocketPal AI", "Choose a GGUF file", "Choose Pal JSON"),
+        ("ru", "Открыть меню", "Настройки", "Светлая", "Хвоя", "О приложении", "Авторы и лицензии", "Модели",
+         "Добавить модель", "Из PocketPal AI", "Выбрать файл GGUF", "Выбрать JSON профиля Pal"),
+        ("uk", "Відкрити меню", "Налаштування", "Темна", "Бурштин", "Про застосунок", "Автори й ліцензії", "Моделі",
+         "Додати модель", "З PocketPal AI", "Вибрати файл GGUF", "Вибрати JSON профілю Pal"),
+    ]:
+        shell("am", "force-stop", pkg)
+        shell("cmd", "locale", "set-app-locales", pkg, "--user", 0, "--locales", lang)
+        shell("am", "start", "-W", "-n", "dev.lomio/dev.lomio.MainActivity")
+        if lang == "en":
+            tap("^Get started$")
+            tap("^Skip for now$")
+
+        def select(*labels):
+            for text in labels:
+                tap("^" + re.escape(text) + "$")
+
+        select(menu, settings, theme, palette)
+        frame(lang+"-theme")
+        select(menu, about_page)
+        label = wait(r"^Lomio .*PocketPal AI")
+        wait("PocketPal AI .*GitHub")
+        frame(lang+"-about")
+        assert contrast(lang, label) >= 4.5
+        select(credits)
+        wait("github.com/a-ghorbani/pocketpal-ai")
+        frame(lang+"-notices")
+        shell("input", "keyevent", 4)
+        select(menu, library, add, transfer)
+        wait("^" + weights + "$")
+        wait("^" + pal + "$")
+        frame(lang+"-pocketpal")
+        print("Lomio 1.3.0", lang, "settings, About contrast, offline notices and both transfer options OK", flush=True)
+
+
 try:
-    setup()
+    if os.environ.get("LOCALES") == "true":
+        languages()
+    else:
+        setup()
 except Exception:
     frame("terminal-failure")
     (out / "terminal-failure.xml").write_bytes(ET.tostring(dump(), encoding="utf-8"))
