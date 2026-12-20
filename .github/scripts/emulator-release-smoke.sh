@@ -7,7 +7,9 @@
 # snippets file, one that is not made of snippets, and one whose prefix is too long), in both themes: a frame of the command in the
 # palette, one of the system picker listing the file, one of the result, and one of the snippet in the
 # editor (the light run inserts text of its own, so its frame cannot be the dark run's).
-# Usage: emulator-release-smoke.sh <apk> <out-dir>
+# Usage: emulator-release-smoke.sh <apk> <out-dir> [--arm-startup]
+# The ARM64 split loads through the Google APIs image's native bridge and
+# uses its own install. A passing x86_64 run cannot catch a JNI failure there.
 set -euo pipefail
 apk="$1"
 out="$2"
@@ -82,6 +84,9 @@ expect_language_in_panel() {
 
 adb uninstall dev.ferride.debug > /dev/null 2>&1 || true
 adb install -r "$apk"
+if [[ "${3:-}" == --arm-startup ]]; then
+  adb shell dumpsys package dev.ferride.debug | grep 'primaryCpuAbi=arm64-v8a' || fail "ARM64 split did not install"
+fi
 adb shell cmd uimode night yes
 adb logcat -c || true
 adb shell am start -W -n dev.ferride.debug/dev.ferride.MainActivity
@@ -101,6 +106,12 @@ adb shell input keyevent 66
 sleep 2
 alive "Quick Open"
 expect_language_in_panel "TypeScript" "language after opening app.ts"
+if [[ "${3:-}" == --arm-startup ]]; then
+  adb logcat -d -b crash > "$out/crash.txt"
+  if grep -Eq 'dev\.ferride|v\.ferride\.debug' "$out/crash.txt"; then fail "ARM64 crash during startup"; fi
+  echo "ARM64 R8 startup, native Rust editor and Quick Open: OK"
+  exit 0
+fi
 
 # Command Palette (Ctrl+Shift+P).
 adb shell input keycombination 113 59 44
