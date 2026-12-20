@@ -19,7 +19,7 @@ verify_release() {
     test "$pkg" = "$package"
     "$bt/apksigner" verify --print-certs "$file" > "$file.certs"
     grep -E 'certificate.*SHA-256' "$file.certs" || head -5 "$file.certs"
-    actual="$(sed -n 's/^Signer .*certificate SHA-256 digest: //p' "$file.certs" | tr -d '[:space:]' | tr A-F a-f)"
+    actual="$(sed -n 's/^.*certificate SHA-256 digest: //p' "$file.certs" | sort -u | tr -d '[:space:]' | tr A-F a-f)"
     if [[ "$actual" != "$expected" ]]; then
       echo "::error::$repo signing certificate digest reported as '$actual', expected '$expected'"
       exit 1
