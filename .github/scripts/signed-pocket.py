@@ -50,7 +50,8 @@ def test_pal():
     wait("^On this device$")
     print("Lomio is ready with an empty model list", flush=True)
 
-    launch(pp)
+    shell("am", "start", "-W", "-n", pp + "/com.pocketpal.MainActivity")
+    time.sleep(4)
     wait(r"^Skip( for now)?$|Show me Around", 90)
     for step in range(8):
         tree = record("start-" + str(step))
