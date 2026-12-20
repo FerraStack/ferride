@@ -250,7 +250,23 @@ def verify_snippet_use(before):
     wait(r"^\(python\)$")
     shell("input", "keyevent", 66)
     wait("^Open Local Chat$")
-    shell("input", "keycombination", 113, 59, 52)
+    # Wait for the editor to regain keyboard focus after the picker, and
+    # only repeat if there is no extension view and the document is intact.
+    time.sleep(1.2)
+    assert editor_text() == before
+    for attempt in range(2):
+        shell("input", "keycombination", 113, 59, 52)
+        try:
+            wait(r"^Installed \(2\)$", 10)
+            break
+        except RuntimeError:
+            frame("shortcut-" + str(attempt))
+            if attempt or match(dump(), "^Open Local Chat$") is None:
+                raise
+            assert editor_text() == before
+            if "mInputShown=true" in shell("dumpsys", "input_method"):
+                shell("input", "keyevent", 4)
+                time.sleep(1)
     tap(r"^Installed \(2\)$")
     tap("^Browse snippets$")
     wait("^Name, prefix or language$")
