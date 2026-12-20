@@ -33,7 +33,7 @@ lsp-types.workspace = true
 log.workspace = true
 thiserror.workspace = true
 uniffi.workspace = true
-ferrux-jni-core = { git = "https://github.com/FerraStack/ferrux", rev = "8aa8af4fbcfee16312cd10ff8b27d52b348657ac" }
+ferrux-jni-core = { git = "https://github.com/FerraStack/ferrux", rev = "64f41e94363b11b86ff5c8d9a83c13a82efd2366" }
 jni = "0.22"
 
 [dev-dependencies]
