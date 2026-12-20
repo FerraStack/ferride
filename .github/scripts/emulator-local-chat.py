@@ -32,8 +32,19 @@ width, height = (int(n) for n in re.findall(r"(\d+)x(\d+)", shell("wm", "size"))
 def dump():
     for _ in range(4):
         try:
+            shell("rm", "-f", "/sdcard/local-chat.xml")
             shell("uiautomator", "dump", "/sdcard/local-chat.xml")
-            return ET.fromstring(adb("exec-out", "cat", "/sdcard/local-chat.xml"))
+            root = ET.fromstring(adb("exec-out", "cat", "/sdcard/local-chat.xml"))
+            # The stock launcher can hang during a cold AVD boot. Only dismiss
+            # the unrelated launcher prompt. App ANRs remain fatal.
+            if match(root, r"^Pixel Launcher isn't responding$") is not None:
+                button = match(root, r"^Wait$")
+                if button is not None:
+                    frame("launcher-dialog")
+                    shell("input", "tap", *point(button))
+                    time.sleep(1)
+                    continue
+            return root
         except (ET.ParseError, subprocess.CalledProcessError):
             time.sleep(1)
     raise RuntimeError("No UI tree")
