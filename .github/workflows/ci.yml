@@ -63,7 +63,7 @@ jobs:
           sign apk/app-play-debug.apk apk/paired.apk dev.ferride.debug
           sign apk/app-debug.apk apk/companion.apk dev.ferrux
       - name: Cross-compile the native server for the emulator
-        if: startsWith(matrix.group, 'device-')
+        if: startsWith(matrix.group, 'device-') && matrix.group != 'device-pylsp'
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370" >/dev/null
           case "$TARGET" in
@@ -75,6 +75,15 @@ jobs:
             bash scripts/build-android-server.sh "$program" "$arch"
             (cd "target/android-servers/$arch" && sha256sum -c "$program.sha256")
           done
+      - name: Build UltraJSON for Ferrux Python on both supported ABIs
+        if: matrix.group == 'device-pylsp'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370" >/dev/null
+          for arch in aarch64 x86_64; do
+            bash scripts/ferrux-ujson.sh "$arch"
+            (cd "target/android-servers/$arch" && sha256sum -c ujson.sha256)
+          done
+          cp .github/scripts/ferrux-pylsp.sh .github/scripts/emulator-servers.sh
       - name: Isolated Android Node.js runtime for vtsls and basedpyright
         if: matrix.group == 'node-alternate'
         env:
