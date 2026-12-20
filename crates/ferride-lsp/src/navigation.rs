@@ -7,6 +7,31 @@ use lsp_types::{
 
 use crate::{CancelToken, LspClient, LspError};
 
+/// JDT LS and Marksman can emit unescaped Unicode alongside valid escapes.
+/// Normalize only document identifiers, never source text or opaque server data.
+pub(crate) fn normalize_location(value: &mut serde_json::Value) {
+    const HEX: &[u8] = b"0123456789ABCDEF";
+    for field in ["uri", "targetUri"] {
+        let Some(serde_json::Value::String(uri)) = value.get_mut(field) else {
+            continue;
+        };
+        if !uri.starts_with("file:/") || (uri.is_ascii() && !uri.contains(' ')) {
+            continue;
+        }
+        let mut encoded = String::with_capacity(uri.len());
+        for b in uri.bytes() {
+            if b.is_ascii() && b != b' ' {
+                encoded.push(char::from(b));
+            } else {
+                encoded.push('%');
+                encoded.push(char::from(HEX[(b >> 4) as usize]));
+                encoded.push(char::from(HEX[(b & 15) as usize]));
+            }
+        }
+        *uri = encoded;
+    }
+}
+
 impl LspClient {
     /// None means the server did not advertise this operation. A supported
     /// operation with no matches returns an empty list.

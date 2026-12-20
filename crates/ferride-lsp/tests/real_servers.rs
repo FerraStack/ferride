@@ -22,7 +22,7 @@ fn stdio_compatibility() {
     let mut total = 0;
     for case in cases.iter().filter(|c| c.0 == group) {
         total += 1;
-        let path = std::env::temp_dir().join(format!("Ferride λ-{}-{total}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("Ferride λ Київ-{}-{total}", std::process::id()));
         fs::create_dir(&path).unwrap();
         let title = format!("{} / {}", case.1, case.2);
         println!("Starting {title}");
@@ -114,17 +114,19 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
         useful |= hover.is_some_and(|value| !value.trim().is_empty());
     }
     for references in [false, true] {
-        let hits = client.locations_with(uri.clone(), pos, references, None).inspect_err(|_| {
-            // Only this synthetic fixture may log the response for diagnosis.
-            let operation = if references { "references" } else { "definition" };
-            let params = json!({
-                "textDocument":{"uri":uri}, "position":pos, "context":{"includeDeclaration":true}
-            });
-            if let Ok(value) = client.request_raw(&format!("textDocument/{operation}"), params) {
-                let sample: String = value.to_string().chars().take(800).collect();
-                eprintln!("{operation} fixture response: {sample}");
-            }
-        })?;
+        let hits = client
+            .locations_with(uri.clone(), pos, references, None)
+            .inspect_err(|_| {
+                // Only this synthetic fixture may log the response for diagnosis.
+                let operation = if references { "references" } else { "definition" };
+                let params = json!({
+                    "textDocument":{"uri":uri}, "position":pos, "context":{"includeDeclaration":true}
+                });
+                if let Ok(value) = client.request_raw(&format!("textDocument/{operation}"), params) {
+                    let sample: String = value.to_string().chars().take(800).collect();
+                    eprintln!("{operation} fixture response: {sample}");
+                }
+            })?;
         if let Some(hits) = hits {
             let method = if references { "References" } else { "Definitions" };
             println!("{method}: {}", hits.len());

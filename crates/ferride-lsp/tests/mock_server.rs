@@ -97,7 +97,7 @@ fn spawn_mock(stream: UnixStream) -> thread::JoinHandle<Vec<Value>> {
                     send(
                         &mut writer,
                         json!({"jsonrpc": "2.0", "id": id, "result": [{
-                            "targetUri": "file:///root/lib.rs",
+                            "targetUri": "file:///root%20моя папка/lib.rs",
                             "targetRange": {"start": {"line": 4, "character": 0}, "end": end},
                             "targetSelectionRange": {"start": start, "end": end}
                         }]}),
@@ -204,7 +204,7 @@ fn full_session_against_mock_server() {
         .locations_with(uri.clone(), position, false, None)
         .unwrap()
         .unwrap();
-    assert_eq!(definitions[0].uri.as_str(), "file:///root/lib.rs");
+    assert_eq!(definitions[0].uri, file_uri("/root моя папка/lib.rs").unwrap());
     assert_eq!(definitions[0].range.start, Position::new(4, 3));
     let uses = client
         .locations_with(uri.clone(), position, true, None)

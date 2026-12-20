@@ -202,7 +202,14 @@ impl LspClient {
         R::Params: Serialize,
         R::Result: DeserializeOwned,
     {
-        let value = self.request_raw_with(R::METHOD, serde_json::to_value(params).map_err(proto)?, cancel)?;
+        let params = serde_json::to_value(params).map_err(proto)?;
+        let mut value = self.request_raw_with(R::METHOD, params, cancel)?;
+        if matches!(R::METHOD, req::GotoDefinition::METHOD | req::References::METHOD) {
+            match &mut value {
+                Value::Array(rows) => rows.iter_mut().for_each(crate::navigation::normalize_location),
+                row => crate::navigation::normalize_location(row),
+            }
+        }
         serde_json::from_value(value).map_err(proto)
     }
 
@@ -727,12 +734,24 @@ fn server_request_result(
     }
 }
 
-fn notification_event(method: String, params: Value) -> LspEvent {
+fn notification_event(method: String, mut params: Value) -> LspEvent {
     fn parse<T: DeserializeOwned>(params: &Value) -> Option<T> {
         serde_json::from_value(params.clone()).ok()
     }
     match method.as_str() {
         notif::PublishDiagnostics::METHOD => {
+            crate::navigation::normalize_location(&mut params);
+            if let Some(Value::Array(diagnostics)) = params.get_mut("diagnostics") {
+                for diagnostic in diagnostics {
+                    if let Some(Value::Array(related)) = diagnostic.get_mut("relatedInformation") {
+                        for item in related {
+                            if let Some(location) = item.get_mut("location") {
+                                crate::navigation::normalize_location(location);
+                            }
+                        }
+                    }
+                }
+            }
             if let Some(p) = parse::<lsp_types::PublishDiagnosticsParams>(&params) {
                 return LspEvent::Diagnostics {
                     uri: p.uri,
