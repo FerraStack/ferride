@@ -515,6 +515,7 @@ def verify_history(stage):
         shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
               "-d", "file:///sdcard/Download/" + filename)
         launch(lo)
+        tap("^Get started$")
         tap("^Skip for now$")
         tap("^Open menu$")
         tap("^Settings$")
