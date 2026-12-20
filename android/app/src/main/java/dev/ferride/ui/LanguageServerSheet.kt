@@ -37,6 +37,8 @@ internal fun serverInstallCommand(id: String): String? {
 @Composable
 internal fun LanguageServerSheet(state: WorkbenchState, language: LanguageInfo, dismiss: () -> Unit) {
     val c = LocalWorkbenchColors.current
+    // Use the host's URI handler. A modal creates a separate window with its own defaults.
+    val opener = LocalUriHandler.current
     val id = language.id
     val saved = state.settings.lspServers[id]
     val initial = saved ?: language.serverCommands.first()
@@ -157,14 +159,24 @@ internal fun LanguageServerSheet(state: WorkbenchState, language: LanguageInfo, 
                 fontSize = 12.sp, color = c.descriptionForeground)
         }
         if (id == "sql" || id == "toml") {
-            val opener = LocalUriHandler.current
             val guide = "https://github.com/FerraStack/ferride/blob/main/docs/LOCAL-CODING.md" +
                 "#building-sql-and-toml-servers-for-ferrux"
             var showLink by remember(id) { mutableStateOf(false) }
+            var copied by remember(id) { mutableStateOf(false) }
             TextButton(onClick = {
-                runCatching { opener.openUri(guide) }.onFailure { showLink = true }
+                if (showLink) {
+                    state.setClipboard(guide)
+                    copied = true
+                } else {
+                    runCatching { opener.openUri(guide) }.onFailure { showLink = true }
+                }
             }, modifier = Modifier.testTag("native-server-guide")) {
-                Text("Android build guide on GitHub", color = c.textLinkForeground)
+                val label = when {
+                    copied -> "Copied"
+                    showLink -> "Copy guide link"
+                    else -> "Android build guide on GitHub"
+                }
+                Text(label, color = c.textLinkForeground)
             }
             if (showLink) SelectionContainer { Text(guide, fontSize = 13.sp, color = c.descriptionForeground) }
         }

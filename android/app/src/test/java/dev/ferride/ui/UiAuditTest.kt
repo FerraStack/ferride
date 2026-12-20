@@ -727,6 +727,8 @@ class UiAuditTest {
         val guide = "https://github.com/FerraStack/ferride/blob/main/docs/LOCAL-CODING.md" +
             "#building-sql-and-toml-servers-for-ferrux"
         val opened = mutableListOf<String>()
+        var copied: String? = null
+        state.setClipboard = { copied = it }
         val unavailable = object : UriHandler {
             override fun openUri(uri: String) {
                 opened += uri
@@ -738,8 +740,16 @@ class UiAuditTest {
         }
         compose.runOnIdle { assertTrue(opened.isEmpty()) }
         compose.onNodeWithTag("native-server-guide").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(guide), opened)
+            assertNull(copied)
+        }
+        compose.onNodeWithTag("native-server-guide").performScrollTo().performClick()
         compose.onNode(hasText(guide)).performScrollTo().assertIsDisplayed()
-        compose.runOnIdle { assertEquals(listOf(guide), opened) }
+        compose.runOnIdle {
+            assertEquals(listOf(guide), opened)
+            assertEquals(guide, copied)
+        }
         assertTrue(state.settings.lspServers.isEmpty())
         assertNull(state.terminalSession)
     }
