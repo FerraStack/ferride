@@ -39,6 +39,17 @@ start() {
   adb exec-out screencap -p > "results/$stage-$pkg.png"
   adb shell am force-stop "$pkg"
 }
+if [[ "$PROJECT_TEST" == true ]]; then
+  adb install --abi x86_64 artifacts/updated/ferrux/ferrux-*.apk
+  adb install --abi arm64-v8a artifacts/updated/ferride/ferride-play-arm64-v8a-1.3.0.apk
+  adb shell dumpsys package dev.ferrux | grep -F 'primaryCpuAbi=x86_64'
+  adb shell dumpsys package dev.ferride | grep -F 'primaryCpuAbi=arm64-v8a'
+  adb shell dumpsys package dev.ferride | grep -F 'dev.ferrux.permission.API: granted=true'
+  python3 -I -B .github/scripts/signed-terminal.py results
+  bash .github/scripts/signed-navigate.sh
+  check_crashes
+  exit 0
+fi
 if [[ "$ACCESS_TEST" == true ]]; then
   adb install artifacts/updated/lomio/lomio-1.3.0-arm64-v8a.apk
   adb install artifacts/updated/ferride/ferride-foss-x86_64-1.3.0.apk

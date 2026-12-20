@@ -700,7 +700,10 @@ def verify_history(stage):
 
 
 try:
-    if os.environ.get("PALETTE_TEST") == "true":
+    if os.environ.get("PROJECT_TEST") == "true":
+        import runpy
+        runpy.run_path(str(Path(__file__).with_name("signed-configure.py")), init_globals=globals())
+    elif os.environ.get("PALETTE_TEST") == "true":
         import runpy
         runpy.run_path(str(Path(__file__).with_name("signed-palettes.py")), init_globals=globals())
     elif os.environ.get("POCKET_TEST") == "true":

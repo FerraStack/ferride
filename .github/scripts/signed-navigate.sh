@@ -189,6 +189,9 @@ sys.exit(0 if rows[0] == sys.argv[1] and re.search(r"Language server: .+ [(]read
 ' "$name" "$suite" <<< "$state"; then
       adb exec-out screencap -p > "$OUT/$file-languages.png"
       log "$name ready through Ferrux for $file"
+      if [[ "${PROJECT_TEST:-}" == true ]]; then
+        python3 -I -B .github/scripts/emulator-local-chat.py "$OUT" unused
+      fi
       adb shell input keyevent 111
       sleep 1
       return
