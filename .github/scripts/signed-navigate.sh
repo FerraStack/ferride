@@ -244,3 +244,52 @@ if [[ "$suite" == web ]]; then
   check_file hotel.sh "Shell Script"
   check_file india.py Python
 fi
+
+# The command below was saved by the previous version in an actual project.
+if [[ "$suite" == jedi ]]; then
+  # Project shortcuts are reviewed and pasted without a newline. The command
+  # runs only after Enter. Its output points back to the other project file.
+  run_palette_command "Terminal%sTools"
+  expect_text "Project commands" "Terminal Tools and the project shortcut field"
+  tap_text "Command" || fail "command field is missing"
+  sleep 1
+  adb shell input text "sh%scheck.sh"
+  sleep 1
+  if adb shell dumpsys input_method | grep -q 'mInputShown=true'; then
+    adb shell input keyevent 4
+    sleep 1
+  fi
+  tap_text "Save command" || fail "saving a project shortcut"
+  expect_text "Remove" "A saved command can be removed"
+  adb exec-out screencap -p > "$OUT/project-shortcuts.png"
+  tap_text "Close" || fail "closing the shortcuts sheet"
+  sleep 2
+  run_palette_command "Terminal%sTools"
+  expect_text "sh check.sh" "Restored the command for the current directory"
+  tap_text "sh check.sh" || fail "review saved command"
+  expect_text "Saved" "reviewing the saved command"
+  tap_text "Paste into terminal" || fail "paste action is absent"
+  expect_no_text "Paste into terminal" "Pasted in the current project"
+  adb exec-out screencap -p > "$OUT/terminal-paste.png"
+  expect_no_text 'arithmetic.py:1:5' "No output until Enter"
+  adb shell input keyevent 66
+  expect_text 'arithmetic.py:1:5' "file created in the old release reached the updated terminal"
+  adb exec-out screencap -p > "$OUT/terminal-output.png"
+  run_palette_command "Terminal%sTools"
+  expect_text "Locations on screen" "extracted source positions from the visible PTY"
+  adb exec-out screencap -p > "$OUT/terminal-location.png"
+  tap_text "arithmetic.py:1:5" || fail "no project location for the trace"
+  expect_text "Twice the original quantity" "the project file opened from terminal output"
+  expect_no_text "double(21)" "the destination file is active"
+  adb shell input keycombination 113 44
+  sleep 1
+  adb shell input text "alpha.py:2:3"
+  expect_text 'text="2:3"' "Quick Open offers the requested coordinates"
+  adb exec-out screencap -p > "$OUT/file-location.png"
+  adb shell input keyevent 66
+  expect_text "double(21)" "Quick Open moved back to the caller"
+  run_palette_command "Go%sBack"
+  expect_text "Twice the original quantity" "Go Back remembers the terminal location"
+  alive "project commands and navigation"
+  log "project command persistence, paste, explicit Enter, terminal error jump and path:line:column verified"
+fi

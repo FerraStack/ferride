@@ -101,6 +101,7 @@ def setup():
     type_line("echo '    return n * 2' >> arithmetic.py")
     type_line("echo 'from arithmetic import double' > alpha.py")
     type_line("echo 'double(21)' >> alpha.py")
+    type_line("echo 'echo arithmetic.py:1:5' > check.sh")
     type_line("cat alpha.py")
     wait(r"^double\(21\)\s*$")
     frame("previous-source")

@@ -10,7 +10,7 @@ verify_release() {
   jq -e --arg tag "v$version" '.tag_name == $tag and .draft == false and .prerelease == false' \
     "$folder/meta.json" >/dev/null
   gh release download "v$version" -R "FerraStack/$repo" -D "$folder" -p '*.apk'
-  if [[ "$out" == updated ]]; then
+  if [[ "$out" == updated || "$VERSIONS" == baseline ]]; then
     local prefix target path digest
     gh release download "v$version" -R "FerraStack/$repo" -D "$folder" -p SHA256SUMS
     if [[ "$repo" != lomio ]]; then
@@ -26,7 +26,12 @@ verify_release() {
       if [[ "$file" == *.aab ]]; then
         prefix=base/
         jarsigner -verify "$file"
+        actual="$(keytool -J-Duser.language=en -printcert -jarfile "$file" |
+          sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ':[:space:]' | tr A-F a-f)"
+        [[ "$actual" == "$expected" ]] || { echo "::error::Unexpected signer for ${file##*/}"; exit 1; }
+        printf '%s\t%s\t%s\n' "${file##*/}" "$hash" "$actual" >> results/bundles.tsv
       fi
+      if [[ "$out" != updated ]]; then continue; fi
       while IFS=$'\t' read -r target path digest; do
         if [[ "$repo" != "$target" ]]; then continue; fi
         echo "Checking ${file##*/} · $prefix$path"
@@ -42,6 +47,13 @@ verify_release() {
     pkg="$("$bt/aapt2" dump packagename "$file")"
     echo "Package $pkg, expected $package"
     test "$pkg" = "$package"
+    "$bt/aapt2" dump badging "$file" > "$file.badging"
+    local required="$version" fingerprint
+    if [[ "${file##*/}" == ferride-foss-* ]]; then required+="-foss"; fi
+    fingerprint="$(grep "^package: " "$file.badging")"
+    [[ "$fingerprint" == *"versionName='$required'"* ]] || { echo "::error::$fingerprint"; exit 1; }
+    printf '%s\t%s\t%s\n' "$out" "${file##*/}" "$fingerprint" >> results/versions.tsv
+    "$bt/zipalign" -c -P 16 4 "$file"
     "$bt/apksigner" verify --print-certs "$file" > "$file.certs"
     grep -E 'certificate.*SHA-256' "$file.certs" || head -5 "$file.certs"
     actual="$(sed -n 's/^.*certificate SHA-256 digest: //p' "$file.certs" | sort -u | tr -d '[:space:]' | tr A-F a-f)"
@@ -59,7 +71,11 @@ verify_set() {
   verify_release ferrux "$fx" dev.ferrux 69feea703d182ad6190b761c674ed15646a09c63892a87c9ac6908ede658fb83 "$dir"
   verify_release gitlab-mobile "$gl" com.cboyxd.gitlab dac226a9a8cae13a9761c26ce0e692a063e8514f33df46ec15c2a098b3587b38 "$dir"
   cd "artifacts/$dir"
-  ln -s "ferride/ferride-foss-x86_64-$fe.apk" fe.apk
+  # Test the phone download through the native bridge. Use native x86_64 for
+  # the separate upgrade test that exercises the Android terminal and LSP.
+  local arch=x86_64
+  if [[ "$TEST_EDIT" == true || "$VERSIONS" == baseline ]]; then arch=arm64-v8a; fi
+  ln -s "ferride/ferride-foss-$arch-$fe.apk" fe.apk
   ln -s "lomio/lomio-$lo-arm64-v8a.apk" lo.apk
   ln -s "ferrux/ferrux-$fx.apk" fx.apk
   ln -s "gitlab-mobile/gitlab-mobile-$gl.apk" gl.apk

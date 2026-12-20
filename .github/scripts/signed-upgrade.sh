@@ -61,7 +61,7 @@ install_set() {
   local stage=$1
   for key in fe fx gl lo; do adb install -r "artifacts/$stage/$key.apk"; done
   for p in dev.ferride dev.ferrux com.cboyxd.gitlab dev.lomio; do
-    adb shell dumpsys package "$p" | grep -E 'versionName=|versionCode=' | tee "results/$stage-$p-version.txt"
+    adb shell dumpsys package "$p" | grep -E 'versionName=|versionCode=|primaryCpuAbi=' | tee "results/$stage-$p-version.txt"
   done
   adb shell dumpsys package dev.ferride | grep -F 'dev.ferrux.permission.API: granted=true'
 }
