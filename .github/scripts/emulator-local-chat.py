@@ -573,12 +573,26 @@ def verify():
     tap("^Add model$")
     tap("^From PocketPal AI$")
     tap("^Choose a GGUF file$")
+    exact_model = "^" + re.escape(filename) + "$"
     try:
-        tap("^" + re.escape(filename) + "$", 20)
+        wait(exact_model, 20)
     except RuntimeError:
         tap("Show roots")
         tap("^Downloads$")
-        tap("^" + re.escape(filename) + "$", 60)
+        wait(exact_model, 60)
+    # Android 11 shows tiles while the navigation drawer is still closing.
+    # Wait for the file list to settle and tap its row, away from the preview button.
+    time.sleep(1)
+    if match(dump(), "^List view$") is not None:
+        tap("^List view$")
+        time.sleep(1)
+    frame("model-picker")
+    tap(exact_model)
+    time.sleep(2)
+    root = dump()
+    if match(root, "^Show roots$") is not None and match(root, exact_model) is not None:
+        frame("model-picker-retry")
+        tap(exact_model)
     wait(title, 180)
     frame("local-model")
     print("Lomio: system picker and GGUF import OK", flush=True)
