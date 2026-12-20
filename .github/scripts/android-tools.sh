@@ -55,7 +55,10 @@ if [[ "$program" == taplo ]]; then
 else
   cd "$source_dir"
   go version
-  CGO_ENABLED=1 GOOS=android GOARCH="$go_arch" go build -mod=readonly -trimpath \
+  # sqlite3's Linux build flag also applies to Android. Bionic supplies pthread in libc.
+  mkdir -p "$RUNNER_TEMP/bionic"
+  printf 'INPUT(-lc)\n' > "$RUNNER_TEMP/bionic/libpthread.so"
+  CGO_LDFLAGS="-L$RUNNER_TEMP/bionic" CGO_ENABLED=1 GOOS=android GOARCH="$go_arch" go build -mod=readonly -trimpath \
     -ldflags="-s -w" -o "$output/$program" .
 fi
 file "$output/$program"
