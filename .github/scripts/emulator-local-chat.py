@@ -320,12 +320,12 @@ def verify_shared_pal():
     x, y = point(wait(r"^pal_x_v2"))
     shell("input", "swipe", x, y, x, y, 900)
     tap("^Share$")
-    if not match(dump(), "^Lomio"):
+    if match(dump(), "^Lomio") is None:
         shell("input", "swipe", width // 2, int(height * .90), width // 2, int(height * .13), 520)
     tap("^Lomio")
     wait("^Choose a model to view its files")
     wait("^" + re.escape(ref) + "$")
-    assert not match(dump(), "This must never appear")
+    assert match(dump(), "This must never appear") is None
     frame("pal-share-review")
     tap("^Cancel$")
     wait("^On this device$")
