@@ -98,14 +98,19 @@ sys.exit(0 if rows[0] == sys.argv[1] and re.search(r"Language server: .+ [(]read
 while IFS=$'\t' read -r file name line col action <&3; do
   check_file "$file" "$name"
   test -e "$OUT/$file.didOpen" || fail "No real document open for $file"
+  # Stock Pixel 6 at the default 14 sp font. Tap relative to the code view
+  # so the toolbar and soft keyboard state cannot shift the selected line.
+  sleep 4
+  xml="$(ui_dump)"
+  printf %s "$xml" > "$OUT/$file-editor.xml"
+  top="$(python3 -c '
+import re, sys, xml.etree.ElementTree as ET
+node = next(n for n in ET.fromstring(sys.stdin.read()).iter("node") if n.get("class") == "android.widget.EditText")
+print(re.findall(r"[0-9]+",node.get("bounds"))[1])
+' <<<"$xml")"
+  adb shell input tap "$((173 + col * 23))" "$((top + 30 + line * 60))"
+  sleep 2
   if [[ "$action" == refs ]]; then
-    # Navigate by keyboard to the exact cursor tested in Rust. Wait for workspace indexing.
-    sleep 4
-    adb shell input keycombination 113 122
-    sleep 0.5
-    if (( line > 0 )); then adb shell input keyevent $(yes 20 | head -n "$line" || true); fi
-    if (( col > 0 )); then adb shell input keyevent $(yes 22 | head -n "$col" || true); fi
-    sleep 1
     adb exec-out screencap -p > "$OUT/$file-cursor.png"
     run_palette_command "Find%sAll%sReferences"
     expect_text "$file:$((line+1)):" "references to the original symbol"
