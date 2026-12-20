@@ -427,52 +427,22 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
         return if (x - xOf(layout, before) <= xOf(layout, after) - x) before else after
     }
 
-    /**
-     * Visual rows for the whole document (only when wrapping). `rowStart[line]`
-     * is the first visual row of a line; `breaks[line]` are the columns where its
-     * rows start (always beginning with 0); `indent[line]` is the continuation
-     * indent in px.
-     */
-    private class Wrap(
-        val version: Long,
-        val width: Float,
-        val rowStart: IntArray,
-        val breaks: Array<IntArray>,
-        val indent: FloatArray,
-        val texts: List<String>,
-    )
-
-    private var wrap: Wrap? = null
+    private var wrap: WrappedLines? = null
     private val wrapping get() = style.wordWrap && (liveModel?.length ?: 0) <= MAX_WRAP_CHARS
 
     private val textAreaWidth get() = max(charWidth * 8, textRight - textLeft - charWidth)
 
-    private fun wrapInfo(): Wrap? {
+    private fun wrapInfo(): WrappedLines? {
         val m = liveModel ?: return null
         if (!wrapping || width == 0) return null
         val w = textAreaWidth
         wrap?.let { if (it.version == m.version && it.width == w) return it }
-        // Lines end at \n only (a CR before it is part of the terminator), like the core.
-        val texts = m.text().split('\n').map { it.removeSuffix("\r") }
-        val rowStart = IntArray(texts.size + 1)
-        val breaks = arrayOfNulls<IntArray>(texts.size)
-        val indent = FloatArray(texts.size)
-        var row = 0
-        texts.forEachIndexed { i, t ->
-            rowStart[i] = row
-            val (b, ind) = computeBreaks(t, w)
-            breaks[i] = b
-            indent[i] = ind
-            row += b.size
-        }
-        rowStart[texts.size] = row
-        @Suppress("UNCHECKED_CAST")
-        return Wrap(m.version, w, rowStart, breaks as Array<IntArray>, indent, texts).also { wrap = it }
+        return wrapLines(m.text(), m.version, w, wrap, ::computeBreaks).also { wrap = it }
     }
 
     private fun computeBreaks(text: String, width: Float): Pair<IntArray, Float> {
         val lay = layout(text)
-        if (text.isEmpty() || lay.width <= width) return intArrayOf(0) to 0f
+        if (text.isEmpty() || lay.width <= width) return NO_BREAKS to 0f
         val leading = text.indexOfFirst { it != ' ' && it != '\t' }.let { if (it < 0) 0 else it }
         val indentPx = xOf(lay, leading).let { if (it > width / 2) 0f else it }
         val breaks = mutableListOf(0)
@@ -551,7 +521,7 @@ class CodeEditorView(context: Context) : View(context), EditorActions {
     /** Visual rows in the document: wrapped rows with word wrap, else one per line. */
     internal val visualRowCount: Int get() = totalRows()
 
-    private fun lineOfRow(row: Int, from: Wrap? = wrapInfo()): Int {
+    private fun lineOfRow(row: Int, from: WrappedLines? = wrapInfo()): Int {
         val w = from ?: return row.coerceIn(0, lineCount() - 1)
         val rs = w.rowStart
         var lo = 0
