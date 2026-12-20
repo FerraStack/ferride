@@ -87,6 +87,10 @@ if [[ "$TEST_EDIT" != true ]]; then
 else
   [[ "$VERSIONS" != baseline ]]
 fi
+if [[ "$TEST_HISTORY" == true && "$VERSIONS" == baseline ]]; then
+  curl -fsSL --retry 4 'https://huggingface.co/mradermacher/llama2.c-stories15M-GGUF/resolve/main/llama2.c-stories15M.Q4_K_M.gguf' -o model.gguf
+  echo "212ddc793f14a6f0c90e6c2a8a22dc8138bc6535f4c468fe94954aa4ac7de509  model.gguf" | sha256sum -c -
+fi
 if [[ "$VERSIONS" != baseline ]]; then
   [[ "$VERSIONS" =~ ^([0-9]+\.[0-9]+\.[0-9]+/){3}[0-9]+\.[0-9]+\.[0-9]+$ ]]
   IFS=/ read -r fe lo fx gl <<< "$VERSIONS"

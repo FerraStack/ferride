@@ -14,7 +14,7 @@ on:
       scenario:
         description: "Upgrade, exercise a fresh installation with Qwen and Open VSX, or check Android 11/12 permissions"
         type: choice
-        options: [upgrade, coding, permissions-30, permissions-31, bridge-34, bridge-35, bridge-36]
+        options: [upgrade, history, coding, permissions-30, permissions-31, bridge-34, bridge-35, bridge-36]
         default: upgrade
 permissions:
   contents: read
@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 55
     env:
+      TEST_HISTORY: ${{ inputs.scenario == 'history' }}
       ARM_PROBE: ${{ startsWith(inputs.scenario, 'bridge-') }}
       TEST_EDIT: ${{ inputs.scenario == 'coding' }}
       PROBE_PERMISSIONS: ${{ startsWith(inputs.scenario, 'permissions-') }}

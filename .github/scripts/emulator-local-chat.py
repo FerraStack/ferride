@@ -398,6 +398,25 @@ def verify_appearance():
     print("Lomio: manual palette, OLED, process restart and light/dark background pixels OK", flush=True)
 
 
+def bound_reply():
+    # A stories model may continue indefinitely. Bound its reply through
+    # Lomio's public settings so a complete second turn always fits.
+    for _ in range(9):
+        root = dump()
+        slider = next((n for n in root.iter("node")
+                       if n.get("content-desc", "").startswith("Max tokens") and point(n)), None)
+        if slider is not None and height * .18 < point(slider)[1] < height * .89:
+            left, _, right, _ = map(int, re.findall(r"-?\d+", slider.get("bounds")))
+            shell("input", "tap", left + (right - left) // 16, point(slider)[1])
+            time.sleep(1)
+            wait("^(128|256|384)$", 12)
+            frame("bounded-continue")
+            break
+        shell("input", "swipe", width // 2, int(height * .77), width // 2, int(height * .40), 650)
+    else:
+        raise RuntimeError("No maximum response length slider")
+
+
 def verify():
     # The real transfer test has left an edited, unsent draft on the screen in Lomio.
     adb("push", str(model), "/sdcard/Download/" + filename, timeout=240)
@@ -431,22 +450,7 @@ def verify():
         raise RuntimeError("No editor opt-in")
     frame("local-enabled")
     if not coding:
-        # A stories model may continue indefinitely. Bound its reply through
-        # Lomio's public settings so a complete second turn always fits.
-        for _ in range(9):
-            root = dump()
-            slider = next((n for n in root.iter("node")
-                           if n.get("content-desc", "").startswith("Max tokens") and point(n)), None)
-            if slider is not None and height * .18 < point(slider)[1] < height * .89:
-                left, _, right, _ = map(int, re.findall(r"-?\d+", slider.get("bounds")))
-                shell("input", "tap", left + (right - left) // 16, point(slider)[1])
-                time.sleep(1)
-                wait("^(128|256|384)$", 12)
-                frame("bounded-continue")
-                break
-            shell("input", "swipe", width // 2, int(height * .77), width // 2, int(height * .40), 650)
-        else:
-            raise RuntimeError("No maximum response length slider")
+        bound_reply()
     tap("^Open menu$")
     tap("^Models$")
     wait("^On this device$")
@@ -503,8 +507,78 @@ def verify():
     verify_appearance()
 
 
+def verify_history(stage):
+    prompt = "Once upon a time"
+    marker = out / "previous-answer.txt"
+    if stage == "seed":
+        adb("push", str(model), "/sdcard/Download/" + filename, timeout=240)
+        shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+              "-d", "file:///sdcard/Download/" + filename)
+        launch(lo)
+        tap("^Skip for now$")
+        tap("^Open menu$")
+        tap("^Settings$")
+        tap("^Dark$")
+        frame("old-dark")
+        bound_reply()
+        tap("^Open menu$")
+        tap("^Models$")
+        tap("^Add model$")
+        tap("^Import local file$")
+        try:
+            tap("^" + re.escape(filename) + "$", 16)
+        except RuntimeError:
+            tap("Show roots")
+            tap("^Downloads$")
+            tap("^" + re.escape(filename) + "$")
+        wait("^" + title + "$", 120)
+        frame("old-gguf")
+        tap("^Load$")
+        wait("^(Unload|Message)$", 180)
+        if match(dump(), "^Unload$") is not None:
+            tap("^Open menu$")
+            tap("^Chat$")
+        tap("^android.widget.EditText$")
+        shell("input", "text", prompt.replace(" ", "%s"))
+        wait("^" + prompt + "$")
+        tap("^Send$")
+        wait_for_clear_composer("^Send$", prompt, 480)
+        frame("old-answer")
+        texts = [n.get("text", "") for n in dump().iter("node") if n.get("package") == lo]
+        answer = max(texts, key=len)
+        assert len(answer) > 32 and answer != prompt, texts
+        marker.write_text(answer)
+        shell("am", "force-stop", lo)
+        print("Lomio 1.2.0: imported the GGUF, generated a reply and used Dark", flush=True)
+        return
+
+    launch(lo)
+    tap("^Open menu$")
+    tap("^" + prompt + "$")
+    wait("^Message$")
+    frame(stage + "-answer")
+    assert any(n.get("text") == marker.read_text() for n in dump().iter("node")), "History changed"
+    tap("^Open menu$")
+    tap("^Settings$")
+    wait("^Dark$")
+    rows = [n for n in dump().iter("node") if n.get("checked") == "true" and
+            any(c.get("text") == "Dark" for c in n.iter("node"))]
+    assert rows, "Saved Dark preference was lost"
+    frame(stage + "-dark")
+    tap("^Open menu$")
+    tap("^Models$")
+    wait("^" + title + "$")
+    frame(stage + "-model")
+    if stage == "verify":
+        verify_export()
+    print(f"Lomio {stage}: same history, theme and GGUF available", flush=True)
+
+
 try:
-    verify()
+    if os.environ.get("HISTORY_STEP"):
+        verify_history(os.environ["HISTORY_STEP"])
+    else:
+        verify()
 except Exception:
     frame("local-failure")
     try:

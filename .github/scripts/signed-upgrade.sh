@@ -105,6 +105,18 @@ if [[ "$TEST_EDIT" == true ]]; then
   exit 0
 fi
 install_set baseline
+if [[ "$TEST_HISTORY" == true ]]; then
+  HISTORY_STEP=seed python3 -I -B .github/scripts/emulator-local-chat.py results model.gguf
+  adb shell am force-stop dev.lomio
+  if [[ -d artifacts/updated ]]; then
+    install_set updated
+    HISTORY_STEP=verify python3 -I -B .github/scripts/emulator-local-chat.py results model.gguf
+  else
+    HISTORY_STEP=restart python3 -I -B .github/scripts/emulator-local-chat.py results model.gguf
+  fi
+  check_crashes
+  exit 0
+fi
 for app in dev.ferride dev.lomio dev.ferrux com.cboyxd.gitlab; do start "$app" baseline; done
 python3 -I -B .github/scripts/signed-terminal.py results
 if [[ -d artifacts/updated ]]; then
