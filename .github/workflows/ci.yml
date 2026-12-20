@@ -14,7 +14,7 @@ on:
       scenario:
         description: "Upgrade, exercise a fresh installation with Qwen and Open VSX, or check Android 11/12 permissions"
         type: choice
-        options: [upgrade, history, coding, selection, permissions-30, permissions-31, bridge-34, bridge-35, bridge-36, phone-35, phone-36, tabs-35, terminal-35, languages-35, pocket-35, palettes-35, access-30, access-34, project-35, bundles, latency-35, catalog-35]
+        options: [upgrade, history, coding, selection, permissions-30, permissions-31, bridge-34, bridge-35, bridge-36, phone-35, phone-36, tabs-35, terminal-35, languages-35, pocket-35, palettes-35, access-30, access-34, project-35, bundles, latency-35, latency-clean-35, catalog-35]
         default: upgrade
 permissions:
   contents: read
@@ -36,8 +36,9 @@ jobs:
       POCKET_TEST: ${{ inputs.scenario == 'pocket-35' }}
       LOCALES: ${{ inputs.scenario == 'languages-35' }}
       TERMINAL_ONLY: ${{ inputs.scenario == 'terminal-35' }}
-      LATENCY_TEST: ${{ inputs.scenario == 'latency-35' }}
-      GITLAB_TABS: ${{ inputs.scenario == 'tabs-35' || inputs.scenario == 'latency-35' }}
+      FRESH_GUEST: ${{ inputs.scenario == 'latency-clean-35' }}
+      LATENCY_TEST: ${{ startsWith(inputs.scenario, 'latency-') }}
+      GITLAB_TABS: ${{ inputs.scenario == 'tabs-35' || startsWith(inputs.scenario, 'latency-') }}
       PHONE_CHECK: ${{ startsWith(inputs.scenario, 'phone-') }}
       ARM_PROBE: ${{ startsWith(inputs.scenario, 'bridge-') }}
       CATALOG_TEST: ${{ inputs.scenario == 'catalog-35' }}

@@ -62,7 +62,12 @@ for setting in ('window_animation_scale','transition_animation_scale','animator_
     shell('settings','put','global',setting,'1')
     assert float(shell('settings','get','global',setting)) == 1
 
-for stage, version in [('baseline','1.6.1'),('updated','1.6.2')]:
+ordered = [('baseline','1.6.1'),('updated','1.6.2')]
+fresh = os.environ.get('FRESH_GUEST') == 'true'
+if fresh:
+    assert shell("getprop", "ro.kernel.qemu") == "1" and not shell("pm","list","packages",package)
+    ordered.reverse()
+for stage, version in ordered:
     apk = f'artifacts/{stage}/gitlab-mobile/gitlab-mobile-{version}.apk'
     print(version, adb('install','-r',apk), flush=True)
     assert f'versionName={version}' in shell('dumpsys','package',package)
@@ -79,6 +84,10 @@ for stage, version in [('baseline','1.6.1'),('updated','1.6.2')]:
         exec(Path(__file__).with_name("measure-tab-input.py").read_text())
         measure(version, tabs, pid)
         shell('am','force-stop',package)
+        if fresh and stage == 'updated':
+            # Only the guest APK installed above on this new CI emulator.
+            # Compare clean starts in the reverse order without downgrading in place.
+            assert 'Success' in adb('uninstall',package)
         continue
     counts = []
     for attempt in range(5):
