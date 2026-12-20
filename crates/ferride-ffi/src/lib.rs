@@ -123,10 +123,25 @@ pub unsafe extern "system" fn JNI_OnLoad(
     vm: *mut ferrux_jni_core::jni::sys::JavaVM,
     _reserved: *mut std::ffi::c_void,
 ) -> ferrux_jni_core::jni::sys::jint {
-    // SAFETY: forwarded from the JVM on `System.loadLibrary("ferride_ffi")`.
+    #[cfg(target_os = "android")]
+    {
+        #[link(name = "log")]
+        unsafe extern "C" {
+            fn __android_log_write(prio: i32, tag: *const std::ffi::c_char, text: *const std::ffi::c_char) -> i32;
+        }
+        unsafe { __android_log_write(6, c"armtrace".as_ptr(), c"JNI on load begin".as_ptr()); }
+        std::panic::set_hook(Box::new(|info| {
+            let msg = std::ffi::CString::new(format!("{info}")).unwrap_or_default();
+            unsafe { __android_log_write(6, c"armtrace".as_ptr(), msg.as_ptr()); }
+        }));
+        unsafe { __android_log_write(6, c"armtrace".as_ptr(), c"Rust hook ready".as_ptr()); }
+    }
     unsafe {
         ferrux_jni_core::on_load(vm, "ferride_ffi", |env| {
-            ferrux_jni_core::register_terminal_natives(env, ferrux_jni_core::TERMINAL_CLASS)
+            log::info!("armtrace: attached");
+            let outcome = ferrux_jni_core::register_terminal_natives(env, ferrux_jni_core::TERMINAL_CLASS);
+            log::info!("armtrace: registered={}", outcome.is_ok());
+            outcome
         })
     }
 }
