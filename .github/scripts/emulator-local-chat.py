@@ -14,6 +14,7 @@ fe = os.environ.get("EDITOR_APP", "dev.ferride")
 lo = "dev.lomio"
 coding = os.environ.get("TEST_EDIT") == "true"
 replacing = os.environ.get("REPLACE_CODE") == "true"
+access_probe = os.environ.get("ACCESS_TEST") == "true"
 filename = "ferride-coder.gguf" if coding else "ferride-tiny.gguf"
 title = "ferride coder" if coding else "ferride tiny"
 
@@ -469,8 +470,58 @@ def bound_reply():
         raise RuntimeError("No maximum response length slider")
 
 
+def verify_revocation():
+    def access_switch(enabled):
+        launch(lo)
+        if match(dump(), "^Appearance$") is None:
+            tap("^Open menu$")
+            wait("^Ferride · Once upon a time$")
+            frame("retained-in-lomio-" + str(enabled))
+            tap("^Settings$")
+        for _ in range(14):
+            label = match(dump(), "Allow Ferride to use local models")
+            if label is not None and height * .08 < point(label)[1] < height * .94:
+                shell("input", "tap", *point(label))
+                time.sleep(2)
+                tap("^Open menu$")
+                tap("^Models$")
+                wait("^On this device$")
+                frame("retained-model-" + str(enabled))
+                return
+            shell("input", "swipe", width // 2, int(height * .8), width // 2, int(height * .3), 440)
+        raise RuntimeError("Cannot find the access setting")
+
+    def restart():
+        shell("am", "force-stop", fe)
+        launch(fe)
+        tap("^Open Local Chat$")
+
+    def no_history(tree):
+        assert match(tree, r"Resume linked chat|Local Chat · linked|Once upon a time") is None
+
+    access_switch(False)
+    restart()
+    wait("Allow Ferride to use local models")
+    no_history(dump())
+    frame("revoked")
+    access_switch(True)
+    restart()
+    wait("Choose a model|ferride tiny")
+    no_history(dump())
+    tap("^Chat options$")
+    wait("^Reconnect$")
+    no_history(dump())
+    frame("reopened-without-link")
+    print("Opting out blocked the editor. Re-enabling did not restore the link. Chat and model retained in Lomio.", flush=True)
+
+
 def verify():
-    # The real transfer test has left an edited, unsent draft on the screen in Lomio.
+    if access_probe:
+        launch(lo)
+        tap("^Get started$")
+        tap("^Skip for now$")
+        wait("^Open menu$")
+    # The ordinary transfer test has left an edited, unsent draft on the screen in Lomio.
     adb("push", str(model), "/sdcard/Download/" + filename, timeout=240)
     shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
           "-d", "file:///sdcard/Download/" + filename)
@@ -524,7 +575,7 @@ def verify():
     wait(title, 180)
     frame("local-model")
     print("Lomio: system picker and GGUF import OK", flush=True)
-    if not coding:
+    if not coding and not access_probe:
         verify_export()
         verify_pal_lookup()
         verify_shared_pal()
@@ -566,6 +617,9 @@ def verify():
     assert answer == texts[texts.index("Lomio") + 1], "The resumed model reply differs"
     frame("local-resumed")
     print("Ferride: select model, real inference, link to Lomio and resume after process death OK", flush=True)
+    if access_probe:
+        verify_revocation()
+        return
     verify_continuation()
     verify_appearance()
 

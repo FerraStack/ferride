@@ -39,6 +39,13 @@ start() {
   adb exec-out screencap -p > "results/$stage-$pkg.png"
   adb shell am force-stop "$pkg"
 }
+if [[ "$ACCESS_TEST" == true ]]; then
+  adb install artifacts/updated/lomio/lomio-1.3.0-arm64-v8a.apk
+  adb install artifacts/updated/ferride/ferride-foss-x86_64-1.3.0.apk
+  python3 -I -B .github/scripts/emulator-local-chat.py results model.gguf
+  check_crashes
+  exit 0
+fi
 if [[ "$PALETTE_TEST" == true ]]; then
   adb install --abi arm64-v8a artifacts/editor.apk
   python3 -I -B .github/scripts/emulator-local-chat.py results unused

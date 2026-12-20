@@ -83,6 +83,13 @@ FILES
     printf '%s\t%s\t%s\t%s\n' "$package" "${file##*/}" "$hash" "$actual" | tee -a results/verified.tsv
   done
 }
+if [[ "$ACCESS_TEST" == true ]]; then
+  verify_release lomio 1.3.0 dev.lomio c446124ae30802f97a63b9f81c9396ff11118328263f2e918a728018ab1c2572 updated
+  verify_release ferride 1.3.0 dev.ferride 7074323ff60a47bb09a92ecfba9108d2930e2e3b648e450627583872659347b6 updated
+  curl -fsSL --proto '=https' --retry 4 'https://huggingface.co/mradermacher/llama2.c-stories15M-GGUF/resolve/main/llama2.c-stories15M.Q4_K_M.gguf' -o model.gguf
+  echo "212ddc793f14a6f0c90e6c2a8a22dc8138bc6535f4c468fe94954aa4ac7de509  model.gguf" | sha256sum -c -
+  exit 0
+fi
 if [[ "$PALETTE_TEST" == true ]]; then
   python3 -I -B .github/scripts/make-palettes.py
   (cd results && sha256sum --check palettes.sha256)
