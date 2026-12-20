@@ -1,0 +1,122 @@
+{
+  "clang": [
+    "pool/main/c/clang/clang_21.1.8-3_x86_64.deb",
+    33150040,
+    "923616704b12bce7679b6b41b7c4a6655823fc67cc99c020ddf9ea5721ac4ee0"
+  ],
+  "dotnet-host-10.0": [
+    "pool/main/d/dotnet-host-10.0/dotnet-host-10.0_10.0.16-2_x86_64.deb",
+    184236,
+    "d6eb634e4de4c10c5f2e59860c5847c2e2b3ffe9845d631196713b1115336350"
+  ],
+  "dotnet-hostfxr-10.0": [
+    "pool/main/d/dotnet-hostfxr-10.0/dotnet-hostfxr-10.0_10.0.16-2_x86_64.deb",
+    160140,
+    "b176fa731c35f1c85cf9307b2d735053d082810abd2151ef45a5906992de4963"
+  ],
+  "dotnet-runtime-10.0": [
+    "pool/main/d/dotnet-runtime-10.0/dotnet-runtime-10.0_10.0.16-2_x86_64.deb",
+    92163936,
+    "2657b0c75a007c3574ad28e99aa80f7dcb2aa998c062b9f3c89a27551e90e5f4"
+  ],
+  "libandroid-glob": [
+    "pool/main/liba/libandroid-glob/libandroid-glob_0.6-3_x86_64.deb",
+    7256,
+    "33b5d2ce934e89d50363e7ea267cea697da937d14de9fcea78cc7271956ef86e"
+  ],
+  "libandroid-posix-semaphore": [
+    "pool/main/liba/libandroid-posix-semaphore/libandroid-posix-semaphore_0.1-4_x86_64.deb",
+    3984,
+    "4bde3f8bc00fa59761544593f0606a05e4b449801f1c79038c42ce66988d0eb0"
+  ],
+  "libandroid-shmem": [
+    "pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_x86_64.deb",
+    7388,
+    "ffa9e4c87467b158b148d0ff92dda796aa038276c2075af3269cdcdb06f25797"
+  ],
+  "libandroid-spawn": [
+    "pool/main/liba/libandroid-spawn/libandroid-spawn_0.3_x86_64.deb",
+    16304,
+    "778b109cb78719faaae0643eee943146a5ab1056bf607036c5ea258636d11868"
+  ],
+  "libc++": [
+    "pool/main/libc/libc++/libc++_30_x86_64.deb",
+    367792,
+    "c9bcd9a8067a19c9c0e4893a72d314a2e37d6b67ce8dd05c67b9bbacad044b4f"
+  ],
+  "libffi": [
+    "pool/main/libf/libffi/libffi_3.8.3_x86_64.deb",
+    41644,
+    "b75e943f172715eaea431536a82993fcb5faecbcd35594155191ba99f371e473"
+  ],
+  "libiconv": [
+    "pool/main/libi/libiconv/libiconv_1.19.1_x86_64.deb",
+    564832,
+    "3eb0c454676ad24d26c79601721b2eb3f9485c611ad0179fb86b17229344f46d"
+  ],
+  "libicu": [
+    "pool/main/libi/libicu/libicu_79.1_x86_64.deb",
+    10409436,
+    "541410d7b425ebde5d4027c86218081925b15dc1e5cffaa45449bdc4b2256251"
+  ],
+  "libjpeg-turbo": [
+    "pool/main/libj/libjpeg-turbo/libjpeg-turbo_3.2.2_x86_64.deb",
+    501672,
+    "ef41004b4170ed6f947a68a79e1e745bd772432024e40341b9276cd596ec748a"
+  ],
+  "libllvm": [
+    "pool/main/libl/libllvm/libllvm_21.1.8-3_x86_64.deb",
+    33795588,
+    "4b3bc509e727fc41c45682795129f29922b6f931e7391b6b287bd4c14bccdd7a"
+  ],
+  "liblzma": [
+    "pool/main/libl/liblzma/liblzma_5.8.5_x86_64.deb",
+    202844,
+    "20dc2c751cea414312fb1e06c9835e0c31f7ad7a57643745d78fe133878c49f7"
+  ],
+  "libxml2": [
+    "pool/main/libx/libxml2/libxml2_2.15.4-1_x86_64.deb",
+    470380,
+    "b25b5b18185b4d9f61fc63d2d8ec11fadb5755b42e01c6afef9f5ad2abd6fb78"
+  ],
+  "littlecms": [
+    "pool/main/l/littlecms/littlecms_2.20_x86_64.deb",
+    150848,
+    "bfc8c267668667787c7b1397bc57473cf25370c104ef5519527df83f6cf21d1b"
+  ],
+  "marksman": [
+    "pool/main/m/marksman/marksman_2026.12.18_x86_64.deb",
+    4638324,
+    "b968c6099920fe0b5e82b247fd58353f81690aac7c90a82f3e319fc640cf3937"
+  ],
+  "ncurses": [
+    "pool/main/n/ncurses/ncurses_6.6.20260307+really6.5.20250830_x86_64.deb",
+    570036,
+    "3f30f53c6a41c8450d146d4d42611a44be6ba0a8de1e8bb4dc903109a5fc3ff1"
+  ],
+  "openjdk-21": [
+    "pool/main/o/openjdk-21/openjdk-21_21.0.13.1_x86_64.deb",
+    107389092,
+    "89d87fac2ec35148f76bbacbf425e036847e2207d1679d26d5ec60603e30de27"
+  ],
+  "openjdk-25": [
+    "pool/main/o/openjdk-25/openjdk-25_25.0.5.1_x86_64.deb",
+    118893844,
+    "cf506b9e4548e6e81151f9537985aa2c037000fecdbf31980959da529d6460b0"
+  ],
+  "openssl": [
+    "pool/main/o/openssl/openssl_1:4.1.1_x86_64.deb",
+    2224664,
+    "df37942cf8c626a925392607e920c1ba4e2afd6ff7a38c9b601bbce30c4e240c"
+  ],
+  "zlib": [
+    "pool/main/z/zlib/zlib_1.4_x86_64.deb",
+    74188,
+    "55ab8f16e492d6ed03c2e2bf701af52cf54a313442dd7adedd3d6f3e3eba2e4f"
+  ],
+  "zstd": [
+    "pool/main/z/zstd/zstd_1.6.0_x86_64.deb",
+    392920,
+    "ca9b36002f306ce1f442867f778276eb9c3b7ce81e5f9ef61c6e03efbaf6b041"
+  ]
+}

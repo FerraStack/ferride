@@ -74,6 +74,9 @@ jobs:
             exit 0
           fi
           case "$TARGET" in
+            device-clang|device-marksman|device-java|device-kotlin)
+              python3 -I -B .github/scripts/prepare-compat-tools.py
+              exit 0 ;;
             device-sql) program=sqls; go version ;;
             device-rust) program=rust-analyzer; rustup toolchain install || rustup show ;;
             device-toml) program=taplo; rustup toolchain install || rustup show ;;

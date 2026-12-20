@@ -38,7 +38,48 @@ while true; do
   sleep 5
 done
 
-if [[ "$TARGET" == device-go ]]; then
+if [[ "$TARGET" =~ ^device-(java|kotlin|clang|marksman)$ ]]; then
+  folder=files/home/01-project
+  adb shell run-as "$FERRUX" mkdir "$folder"
+  adb shell -T "run-as dev.ferrux sh -c 'cd files/home && /system/bin/toybox tar -xf -'" < compat.tar
+  adb shell run-as "$FERRUX" ls -l files/home/compat/lib
+  trap 'adb exec-out run-as dev.ferrux cat files/home/compat.stderr > "$OUT/server-log.txt" || true; adb exec-out run-as dev.ferrux cat files/home/jdt-data/.metadata/.log > "$OUT/java-log.txt" || true' EXIT
+  case "$TARGET" in
+    device-clang)
+      bin=clangd
+      printf 'main.c\tC\t1\t20\trefs\nmain.cpp\tC++\t1\t20\trefs\n' > results/cases.tsv
+      for f in main.c main.cpp; do
+        printf 'int square(int n){return n*n;}\nint main(){return square(2);}\n' |
+          adb shell -T "run-as dev.ferrux sh -c 'cat > $folder/$f'"
+      done
+      ;;
+    device-marksman)
+      bin=marksman
+      printf 'README.md\tMarkdown\t2\t9\tmd-link\n' > results/cases.tsv
+      printf '# Title\n\n[link](other.md)\n' | adb shell -T "run-as dev.ferrux sh -c 'cat > $folder/README.md'"
+      printf '# The other Markdown document\n' | adb shell -T "run-as dev.ferrux sh -c 'cat > $folder/other.md'"
+      adb shell run-as "$FERRUX" mkdir "$folder/.git"
+      ;;
+    device-java)
+      bin=jdtls
+      printf 'Main.java\tJava\t1\t28\trefs\n' > results/cases.tsv
+      printf 'public class Main { public int value() {return 1;}\n public int test(){return value();} }\n' |
+        adb shell -T "run-as dev.ferrux sh -c 'cat > $folder/Main.java'"
+      ;;
+    device-kotlin)
+      bin=kotlin-language-server
+      printf 'main.kt\tKotlin\t1\t21\trefs\n' > results/cases.tsv
+      printf 'fun double(n: Int) = n * 2\nfun main(){ println(double(21)) }\n' |
+        adb shell -T "run-as dev.ferrux sh -c 'cat > $folder/main.kt'"
+      adb shell run-as dev.ferrux mkdir -p files/home/.config/kotlin-language-server
+      printf '%s\n' '#!/system/bin/sh' 'echo "$HOME"/compat/kotlin/lib/kotlin-stdlib-[0-9]*.jar' |
+        adb shell -T "run-as dev.ferrux sh -c 'cat > files/home/.config/kotlin-language-server/classpath'"
+      adb shell run-as dev.ferrux chmod 700 files/home/.config/kotlin-language-server/classpath
+      ;;
+  esac
+  adb shell -T "run-as dev.ferrux sh -c 'cat > files/usr/bin/$bin'" < .github/scripts/compat-launch.sh
+  adb shell run-as dev.ferrux chmod 700 "files/usr/bin/$bin"
+elif [[ "$TARGET" == device-go ]]; then
   adb shell run-as "$FERRUX" mkdir files/home/01-project
   for artifact in target/android-servers/x86_64/go-tools.{tar.gz,sha256}; do
     adb shell -T "run-as dev.ferrux sh -c 'cat > files/home/${artifact##*/}'" < "$artifact"
@@ -140,7 +181,7 @@ check_file() {
   tap_text "$file" || fail "$file is off screen"
   sleep 4
   run_palette_command "Show%sLanguages"
-  for attempt in {1..16}; do
+  for attempt in {1..26}; do
     state="$(ui_dump || true)"
     # Only accept the active language's first row. A previously started
     # server elsewhere in the list may also be ready.
@@ -248,7 +289,15 @@ XY
   expect_text "Go to line $((line + 1)), column $((col + 1))" "Go to a logical source position"
   adb shell input keyevent 66
   sleep 2
-  if [[ "$action" == refs ]]; then
+  if [[ "$action" == md-link ]]; then
+    run_palette_command "Go%sto%sDefinition"
+    expect_text "The other Markdown document" "opened Markdown link"
+    adb exec-out screencap -p > "$OUT/markdown-definition.png"
+    run_palette_command "Go%sBack"
+    expect_text "[link](other.md)" "returned to the Markdown link"
+    log "verified an on-device Markdown link using Marksman"
+    continue
+  elif [[ "$action" == refs ]]; then
     adb exec-out screencap -p > "$OUT/$file-cursor.png"
     run_palette_command "Find%sAll%sReferences"
     expect_text "$file:$((line+1)):" "references to the original symbol"
@@ -277,7 +326,7 @@ XY
     run_palette_command "Go%sBack"
     expect_text "arithmetic::double(21)" "returned to the Rust call"
     log "rust-analyzer in Ferrux with rust-project.json, definitions, references and return"
-  else
+  elif [[ "$TARGET" != device-* ]]; then
     test -e "$OUT/$file.position" || fail "no request at the chosen position for $file"
   fi
 done 3< results/cases.tsv
