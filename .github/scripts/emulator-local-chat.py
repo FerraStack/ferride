@@ -76,6 +76,20 @@ def launch(package):
     time.sleep(2)
 
 
+def wait_for_clear_composer(send, prompt, timeout):
+    # The Send label can briefly survive the preceding tap in the accessibility
+    # tree. Also require the draft to clear after a complete exchange.
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        root = dump()
+        field = match(root, "^android.widget.EditText$")
+        if (match(root, send) is not None and field is not None and field.get("text") != prompt
+                and match(root, "^Generating…$|^Stop response$|^Stop$") is None):
+            return
+        time.sleep(.8)
+    raise RuntimeError("Timed out waiting for the end of generation")
+
+
 def editor_text():
     return wait("^android.widget.EditText$").get("text")
 
@@ -94,7 +108,7 @@ def verify_edit(before):
         time.sleep(.45)
     wait("^" + re.escape(prompt) + "$")
     tap("^Send locally$")
-    wait("^Send locally$", 480)
+    wait("^Review changes$", 480)
     if "mInputShown=true" in shell("dumpsys", "input_method"):
         shell("input", "keyevent", 4)
         time.sleep(1)
@@ -241,7 +255,7 @@ def verify_continuation():
     shell("input", "text", "A%sblue%sbird")
     wait("^A blue bird$")
     tap("^Send$")
-    wait("^Send$", 240)
+    wait_for_clear_composer("^Send$", "A blue bird", 240)
     frame("linked-continued")
     launch(fe)
     if match(dump(), "^Open Local Chat$") is not None:
@@ -401,7 +415,7 @@ def verify():
     tap(r"^android.widget.EditText$", 120)
     shell("input", "text", "Once%supon%sa%stime")
     tap("^Send locally$")
-    wait("^Send locally$", 240)
+    wait_for_clear_composer("^Send locally$", "Once upon a time", 240)
     # A final reply is rendered below the assistant label. An empty/error/cancelled stream must fail.
     texts = first_exchange()
     answer = texts[texts.index("Lomio") + 1]
