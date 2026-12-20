@@ -83,6 +83,18 @@ FILES
     printf '%s\t%s\t%s\t%s\n' "$package" "${file##*/}" "$hash" "$actual" | tee -a results/verified.tsv
   done
 }
+if [[ "$POCKET_TEST" == true ]]; then
+  verify_release lomio 1.3.0 dev.lomio c446124ae30802f97a63b9f81c9396ff11118328263f2e918a728018ab1c2572 updated
+  # Use the public upstream APK only on the disposable emulator. No private storage access.
+  curl --proto '=https' -fsSL --max-time 360 --max-filesize 305000000 --retry 4 \
+    'https://github.com/a-ghorbani/pocketpal-ai/releases/download/v1.25.1/app-prod-release.apk' -o artifacts/pocket.apk
+  echo '265315304782b39950fae2acbb6d2fe0545a976da0d08bb7c763319d0e09bd3e  artifacts/pocket.apk' | sha256sum -c -
+  test "$("$bt/aapt2" dump packagename artifacts/pocket.apk)" = com.pocketpalai
+  "$bt/aapt2" dump badging artifacts/pocket.apk > results/pocket-identity.txt
+  grep -F "versionName='1.25.1'" results/pocket-identity.txt
+  "$bt/apksigner" verify --print-certs artifacts/pocket.apk >> results/pocket-identity.txt
+  exit 0
+fi
 if [[ "$LOCALES" == true ]]; then
   verify_release lomio 1.3.0 dev.lomio c446124ae30802f97a63b9f81c9396ff11118328263f2e918a728018ab1c2572 updated
   exit 0

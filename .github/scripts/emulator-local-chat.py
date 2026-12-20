@@ -610,7 +610,10 @@ def verify_history(stage):
 
 
 try:
-    if os.environ.get("HISTORY_STEP"):
+    if os.environ.get("POCKET_TEST") == "true":
+        import runpy
+        runpy.run_path(str(Path(__file__).with_name("signed-pocket.py")), init_globals=globals())
+    elif os.environ.get("HISTORY_STEP"):
         verify_history(os.environ["HISTORY_STEP"])
     else:
         verify()
