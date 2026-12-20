@@ -9,7 +9,7 @@ plugins {
 
 // ---------------------------------------------------------------------------
 // Rust core: cargo-ndk builds libferride_ffi.so for each ABI, then
-// uniffi-bindgen generates the Kotlin bindings from the arm64 library.
+// uniffi-bindgen generates the Kotlin bindings from the host library.
 // Both outputs are registered as generated sources through the Variant API,
 // so every assemble/test task depends on them automatically.
 // ---------------------------------------------------------------------------
@@ -22,6 +22,7 @@ val rustSources = files(
     repoRoot.dir("crates"),
     repoRoot.file("Cargo.toml"),
     repoRoot.file("Cargo.lock"),
+    repoRoot.file("rust-toolchain.toml"),
 )
 
 abstract class CargoNdkBuild : DefaultTask() {
