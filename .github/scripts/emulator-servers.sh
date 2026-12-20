@@ -183,6 +183,13 @@ check_file() {
   run_palette_command "Show%sLanguages"
   for attempt in {1..26}; do
     state="$(ui_dump || true)"
+    if [[ "$TARGET" =~ ^device-(java|kotlin|clang|marksman)$ ]] && ((attempt >= 3)); then
+      reason="$(adb exec-out run-as dev.ferrux cat files/home/compat.stderr 2>/dev/null | head -c 700 || true)"
+      if grep -Eiq 'CANNOT LINK EXECUTABLE|Error: Could not|: Permission denied|Error occurred during initialization|Error: unable to|Failed to load|^The required library' <<<"$reason"; then
+        printf '%s\n' "$reason"
+        break
+      fi
+    fi
     # Only accept the active language's first row. A previously started
     # server elsewhere in the list may also be ready.
     if python3 -c '
