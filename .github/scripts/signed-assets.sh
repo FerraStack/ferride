@@ -139,6 +139,15 @@ if [[ "$TERMINAL_ONLY" == true ]]; then
   exit 0
 fi
 if [[ "$GITLAB_TABS" == true ]]; then
+  if [[ "$LATENCY_TEST" == true ]]; then
+    curl -fsSL --proto '=https' --max-time 180 --retry 3 \
+      https://github.com/google/perfetto/releases/download/v60.0/linux-amd64.zip -o perfetto.zip
+    echo '62c848fba22e66fb870e2832f697ba0a6a7ce91305b2b16454dadf20051d8e10  perfetto.zip' | sha256sum --check -
+    unzip -Z1 perfetto.zip
+    unzip -jp perfetto.zip '*/trace_processor_shell' > trace_processor_shell
+    chmod 700 trace_processor_shell
+    ./trace_processor_shell --version
+  fi
   for pair in baseline:1.6.1 updated:1.6.2; do
     verify_release gitlab-mobile "${pair#*:}" com.cboyxd.gitlab dac226a9a8cae13a9761c26ce0e692a063e8514f33df46ec15c2a098b3587b38 "${pair%:*}"
   done

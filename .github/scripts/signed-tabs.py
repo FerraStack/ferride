@@ -1,5 +1,6 @@
 """Navigation in a clean guest profile with both published APKs on the same AVD."""
 from pathlib import Path
+import os
 import re
 from subprocess import run
 import time
@@ -74,6 +75,11 @@ for stage, version in [('baseline','1.6.1'),('updated','1.6.2')]:
         tabs = wait(route)
         screenshot(stage+'-'+route)
 
+    if os.environ.get("LATENCY_TEST") == "true":
+        exec(Path(__file__).with_name("measure-tab-input.py").read_text())
+        measure(version, tabs, pid)
+        shell('am','force-stop',package)
+        continue
     counts = []
     for attempt in range(5):
         shell('dumpsys','gfxinfo',package,'reset')
