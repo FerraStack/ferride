@@ -22,7 +22,16 @@ fn stdio_compatibility() {
     let mut total = 0;
     for case in cases.iter().filter(|c| c.0 == group) {
         total += 1;
-        let path = std::env::temp_dir().join(format!("Ferride λ Київ-{}-{total}", std::process::id()));
+        let root = std::env::temp_dir();
+        if case.1 == "kotlin" {
+            for prefix in ["plain", "with space", "Київ"] {
+                let test = root.join(format!("{prefix}-{}-{total}", std::process::id()));
+                fs::create_dir(&test).unwrap();
+                println!("Kotlin fixture {prefix}: {:?}", probe(&test, case));
+                let _ = fs::remove_dir_all(test);
+            }
+        }
+        let path = root.join(format!("Ferride λ Київ-{}-{total}", std::process::id()));
         fs::create_dir(&path).unwrap();
         let title = format!("{} / {}", case.1, case.2);
         println!("Starting {title}");
@@ -67,10 +76,14 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
         .stdout(Stdio::piped())
         .stdin(Stdio::piped())
         .spawn()?;
+    let log_kotlin = language == "kotlin";
     let client = LspClient::start_with_closer(
         process.stdout.take().unwrap(),
         process.stdin.take().unwrap(),
-        |evt| match evt {
+        move |evt| match evt {
+            LspEvent::LogMessage { message, .. } if log_kotlin => {
+                println!("KLS: {}", message.chars().take(250).collect::<String>());
+            }
             LspEvent::ShowMessage { message, .. } => println!("Server: {message}"),
             LspEvent::Diagnostics { diagnostics, .. } => {
                 for d in diagnostics.iter().take(3) {
