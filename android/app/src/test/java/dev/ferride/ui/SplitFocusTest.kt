@@ -520,7 +520,8 @@ class SplitFocusTest {
         state.paletteItems(emptyList()).single { it.detail == CommandIds.FORMAT }.run()
         compose.waitForIdle()
         assertFalse(state.paletteOpen)
-        assertTrue(focusState(), view.hasFocus() && state.editorFocused)
+        assertTrue("the Android view regained focus after Format Document", view.hasFocus())
+        assertTrue("editing keybindings follow the focused view", state.editorFocused)
         fun ctrl(key: Int) = state.dispatchKey(
             KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, key, 0, KeyEvent.META_CTRL_ON),
         )
