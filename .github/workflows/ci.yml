@@ -75,8 +75,16 @@ jobs:
             bash scripts/build-android-server.sh "$program" "$arch"
             (cd "target/android-servers/$arch" && sha256sum -c "$program.sha256")
           done
+      - name: Isolated Android Node.js runtime for vtsls and basedpyright
+        if: matrix.group == 'node-alternate'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEB_RUNTIME: 50379054390@f81897b5d0c1e4f83063ef6a9a292f95e2818432d374399313b2a6c06e9f783a
+        run: |
+          bash .github/scripts/web-runtime.sh
+          cp .github/scripts/alternate-servers.sh .github/scripts/emulator-servers.sh
       - name: Prepare real Linux servers for this group on the runner
-        if: ${{ !startsWith(matrix.group, 'device-') }}
+        if: ${{ !startsWith(matrix.group, 'device-') && matrix.group != 'node-alternate' }}
         run: |
           [[ "$TARGET" =~ ^(java|kotlin|native|tools|go|web|python|pylsp)$ ]]
           if [[ "$TARGET" == native ]]; then
