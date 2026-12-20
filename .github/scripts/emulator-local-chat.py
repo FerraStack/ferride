@@ -605,7 +605,22 @@ def verify():
         if match(dump(), "^Allow$") is not None:
             tap("^Allow$")
         frame("coder-download")
-        wait("^Load$", 600)
+        # The Hub can return HTTP 429 to a public CI machine. Keep the same
+        # download and wait out an entire rate-limit window before one UI retry.
+        for attempt in range(2):
+            wait("^Load$|^Retry$", 600)
+            state = dump()
+            if match(state, "^Load$") is not None:
+                break
+            frame("download-interrupted-" + str(attempt))
+            if attempt or match(state, "HTTP 429") is None:
+                raise RuntimeError("Catalog download did not finish")
+            print("Hub HTTP 429. Waiting 310 seconds for the public limit to reset.", flush=True)
+            time.sleep(310)
+            if match(dump(), "^Retry$") is not None:
+                tap("^Retry$")
+                time.sleep(3)
+        wait("^Load$", 20)
         wait(title, 30)
         frame("coder-in-library")
         print("Lomio: downloaded Qwen2.5 Coder 0.5B from the For coding tab on the emulator", flush=True)
