@@ -48,6 +48,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -268,6 +269,14 @@ private fun TerminalPanel(state: WorkbenchState) {
 private fun TerminalViewport(session: TerminalSessionHandle, state: WorkbenchState, modifier: Modifier = Modifier) {
     val colors = state.colors
     var terminalView by remember { mutableStateOf<TerminalView?>(null) }
+
+    // The editor can still be focused behind the review sheet. Hand Enter to the
+    // terminal on a successful paste, never on a cancelled review or a new shell.
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(terminalView, session, windowFocused, state.terminalToolsOpen, state.terminalPastePending) {
+        val view = terminalView ?: return@LaunchedEffect
+        if (windowFocused && state.takeTerminalPasteFocus(session)) view.showKeyboard()
+    }
 
     LaunchedEffect(session.sessionId, colors.isDark) {
         withContext(Dispatchers.IO) {

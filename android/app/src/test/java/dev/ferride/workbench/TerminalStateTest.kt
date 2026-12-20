@@ -188,8 +188,14 @@ class TerminalStateTest {
             val session = launcher.sessions.single()
             assertTrue(session.pasted.isEmpty())
             assertFalse(state.pasteProjectCommand(session, "echo one\necho two"))
+            assertFalse(state.terminalPastePending)
+            state.editorFocusPending = true
             assertTrue(state.pasteProjectCommand(session, "python main.py"))
+            assertFalse(state.editorFocusPending)
+            assertFalse(state.takeTerminalPasteFocus(session))
             state.terminalToolsOpen = false
+            assertTrue(state.takeTerminalPasteFocus(session))
+            assertFalse(state.takeTerminalPasteFocus(session))
             assertFalse(state.pasteProjectCommand(session, "ls"))
             state.openWorkspace(backend("/home/another"))
             assertTrue(state.commands.execute(CommandIds.TERMINAL_TOOLS))

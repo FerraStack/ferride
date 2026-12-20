@@ -466,6 +466,8 @@ class WorkbenchState(
         private set
 
     internal var terminalToolsOpen by mutableStateOf(false)
+    internal var terminalPastePending by mutableStateOf(false)
+        private set
     internal var terminalRoot by mutableStateOf<String?>(null)
         private set
     var terminalSession by mutableStateOf<TerminalSessionHandle?>(null)
@@ -623,6 +625,7 @@ class WorkbenchState(
         lsp.closeAll()
         navigation.clear()
         terminalToolsOpen = false
+        terminalPastePending = false
         quickPick = null
         paletteOpen = false
         allTabs.forEach { retire(it.model) }
@@ -730,6 +733,7 @@ class WorkbenchState(
         if (terminalStarting || ferrux !is FerruxStatus.Ready) return
         val previous = terminalSession
         terminalSession = null
+        terminalPastePending = false
         terminalRoot = null
         terminalExitCode = null
         terminalError = null
@@ -768,7 +772,17 @@ class WorkbenchState(
         if (!terminalToolsOpen || session !== terminalSession || terminalExitCode != null || terminalError != null ||
             backend.kind != WorkspaceKind.FERRUX || terminalRoot != backend.root ||
             ferrux !is FerruxStatus.Ready || !ProjectCommands.valid(line)) return false
-        return runCatching { session.paste(line) }.getOrDefault(false)
+        if (!runCatching { session.paste(line) }.getOrDefault(false)) return false
+        forgetOwedKeyboard()
+        terminalPastePending = true
+        return true
+    }
+
+    /** Claim the keyboard once, after the review window has returned focus to the activity. */
+    internal fun takeTerminalPasteFocus(session: TerminalSessionHandle): Boolean {
+        if (!terminalPastePending || terminalToolsOpen || session !== terminalSession) return false
+        terminalPastePending = false
+        return terminalExitCode == null && terminalError == null && panelVisible && panelTab == PanelTab.Terminal
     }
 
     fun restartTerminal() {
@@ -802,6 +816,7 @@ class WorkbenchState(
         terminalGeneration++
         val old = terminalSession
         terminalSession = null
+        terminalPastePending = false
         terminalRoot = null
         terminalStarting = false
         terminalExitCode = null
@@ -817,6 +832,7 @@ class WorkbenchState(
         terminalGeneration++
         val old = terminalSession
         terminalSession = null
+        terminalPastePending = false
         terminalRoot = null
         terminalStarting = false
         terminalExitCode = null
