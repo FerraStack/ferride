@@ -16,7 +16,8 @@ coding = os.environ.get("TEST_EDIT") == "true"
 replacing = os.environ.get("REPLACE_CODE") == "true"
 access_probe = os.environ.get("ACCESS_TEST") == "true"
 filename = "ferride-coder.gguf" if coding else "ferride-tiny.gguf"
-title = "ferride coder" if coding else "ferride tiny"
+catalog = os.environ.get("CATALOG_TEST") == "true"
+title = r"qwen2\.5 coder 0\.5b instruct" if catalog else ("ferride coder" if coding else "ferride tiny")
 
 
 def adb(*args, timeout=60):
@@ -522,9 +523,10 @@ def verify():
         tap("^Skip for now$")
         wait("^Open menu$")
     # The ordinary transfer test has left an edited, unsent draft on the screen in Lomio.
-    adb("push", str(model), "/sdcard/Download/" + filename, timeout=240)
-    shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
-          "-d", "file:///sdcard/Download/" + filename)
+    if not catalog:
+        adb("push", str(model), "/sdcard/Download/" + filename, timeout=240)
+        shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+              "-d", "file:///sdcard/Download/" + filename)
     shell("am", "force-stop", fe)
     launch(fe)
     if coding and not replacing:
@@ -570,58 +572,77 @@ def verify():
     tap("^Open menu$")
     tap("^Models$")
     wait("^On this device$")
-    tap("^Add model$")
-    tap("^From PocketPal AI$")
-    tap("^Choose a GGUF file$")
-    exact_model = "^" + re.escape(filename) + "$"
-    try:
-        wait(exact_model, 20)
-    except RuntimeError:
-        tap("Show roots")
-        tap("^Downloads$")
-        wait(exact_model, 60)
-    # Android 11 shows tiles while the navigation drawer is still closing.
-    # Wait for the file list to settle and tap its row, away from the preview button.
-    time.sleep(1)
-    if match(dump(), "^List view$") is not None:
-        tap("^List view$")
-        time.sleep(1)
-    frame("model-picker")
-    tap(exact_model)
-    time.sleep(2)
-    root = dump()
-    if match(root, "^Show roots$") is not None and match(root, exact_model) is not None:
-        frame("model-picker-retry")
-        tap(exact_model)
-        time.sleep(3)
-        root = dump()
-        if access_probe and match(root, "^Show roots$") is not None and match(root, exact_model) is not None:
-            # Some API 30 images list shell-created files in the virtual Downloads
-            # collection but can't grant them. Try the same public file in device storage.
-            log = shell("logcat", "-d", "-t", "1000")
-            relevant = [l for l in log.splitlines() if re.search(r"DocumentsUI|DocumentPicker|DocumentsProvider|fileprovider|Permission Denial|MediaProvider|ferride-tiny", l, re.I)]
-            (out / "picker-log.txt").write_text("\n".join(relevant))
+    if catalog:
+        tap("^For coding$")
+        first = wait(r"^Qwen2\.5 Coder 0\.5B$")
+        wait(r"^Qwen/Qwen2\.5-Coder-0\.5B-Instruct-GGUF$")
+        frame("for-coding")
+        models = [n for n in dump().iter("node") if n.get("text") == "Download" and point(n)]
+        # The smallest card comes first. Do not download a larger model by mistake.
+        target = min(models, key=lambda n: point(n)[1])
+        assert 0 < point(target)[1] - point(first)[1] < height * .36
+        shell("input", "tap", *point(target))
+        time.sleep(2)
+        if match(dump(), "^Allow$") is not None:
+            tap("^Allow$")
+        frame("coder-download")
+        wait("^Load$", 600)
+        wait(title, 30)
+        frame("coder-in-library")
+        print("Lomio: downloaded Qwen2.5 Coder 0.5B from the For coding tab on the emulator", flush=True)
+    else:
+        tap("^Add model$")
+        tap("^From PocketPal AI$")
+        tap("^Choose a GGUF file$")
+        exact_model = "^" + re.escape(filename) + "$"
+        try:
+            wait(exact_model, 20)
+        except RuntimeError:
             tap("Show roots")
+            tap("^Downloads$")
+            wait(exact_model, 60)
+        # Android 11 shows tiles while the navigation drawer is still closing.
+        # Wait for the file list to settle and tap its row, away from the preview button.
+        time.sleep(1)
+        if match(dump(), "^List view$") is not None:
+            tap("^List view$")
             time.sleep(1)
-            root = dump()
-            (out / "roots.xml").write_bytes(ET.tostring(root, encoding="utf-8"))
-            frame("picker-roots")
-            device = match(root, "sdk_gphone|sdk_phone|Android SDK|Pixel [0-9]|Internal storage|^Emulator$")
-            if device is None:
-                raise RuntimeError("Device storage not found")
-            shell("input", "tap", *point(device))
-            time.sleep(2)
-            frame("picker-storage")
-            tap("^Download$")
-            time.sleep(2)
-            frame("picker-local")
+        frame("model-picker")
+        tap(exact_model)
+        time.sleep(2)
+        root = dump()
+        if match(root, "^Show roots$") is not None and match(root, exact_model) is not None:
+            frame("model-picker-retry")
             tap(exact_model)
-            time.sleep(4)
-            if match(dump(), "^Show roots$") is not None:
-                raise RuntimeError("Document picker didn't return the public model")
-    wait(title, 180)
-    frame("local-model")
-    print("Lomio: system picker and GGUF import OK", flush=True)
+            time.sleep(3)
+            root = dump()
+            if access_probe and match(root, "^Show roots$") is not None and match(root, exact_model) is not None:
+                # Some API 30 images list shell-created files in the virtual Downloads
+                # collection but can't grant them. Try the same public file in device storage.
+                log = shell("logcat", "-d", "-t", "1000")
+                relevant = [l for l in log.splitlines() if re.search(r"DocumentsUI|DocumentPicker|DocumentsProvider|fileprovider|Permission Denial|MediaProvider|ferride-tiny", l, re.I)]
+                (out / "picker-log.txt").write_text("\n".join(relevant))
+                tap("Show roots")
+                time.sleep(1)
+                root = dump()
+                (out / "roots.xml").write_bytes(ET.tostring(root, encoding="utf-8"))
+                frame("picker-roots")
+                device = match(root, "sdk_gphone|sdk_phone|Android SDK|Pixel [0-9]|Internal storage|^Emulator$")
+                if device is None:
+                    raise RuntimeError("Device storage not found")
+                shell("input", "tap", *point(device))
+                time.sleep(2)
+                frame("picker-storage")
+                tap("^Download$")
+                time.sleep(2)
+                frame("picker-local")
+                tap(exact_model)
+                time.sleep(4)
+                if match(dump(), "^Show roots$") is not None:
+                    raise RuntimeError("Document picker didn't return the public model")
+        wait(title, 180)
+        frame("local-model")
+        print("Lomio: system picker and GGUF import OK", flush=True)
     if not coding and not access_probe:
         verify_export()
         verify_pal_lookup()

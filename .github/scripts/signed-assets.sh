@@ -198,6 +198,7 @@ if [[ "$VERSIONS" != baseline ]]; then
     bash .github/scripts/verify-lomio-repro.sh
   fi
   if [[ "$PROBE_PERMISSIONS" == true || "$PHONE_CHECK" == true || "$CHECK_BUNDLES" == true ]]; then exit 0; fi
+  if [[ "$CATALOG_TEST" == true ]]; then exit 0; fi
   if [[ "$TEST_EDIT" == true ]]; then
     curl -fsSL --retry 4 --max-time 420 'https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/ebb2015119c907b064c512bf053e945850b5875f/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf' -o model.gguf
     echo "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32  model.gguf" | sha256sum -c -
