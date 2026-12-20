@@ -430,6 +430,23 @@ def verify():
     else:
         raise RuntimeError("No editor opt-in")
     frame("local-enabled")
+    if not coding:
+        # A stories model may continue indefinitely. Bound its reply through
+        # Lomio's public settings so a complete second turn always fits.
+        for _ in range(9):
+            root = dump()
+            slider = next((n for n in root.iter("node")
+                           if n.get("content-desc", "").startswith("Max tokens") and point(n)), None)
+            if slider is not None and height * .18 < point(slider)[1] < height * .89:
+                left, _, right, _ = map(int, re.findall(r"-?\d+", slider.get("bounds")))
+                shell("input", "tap", left + (right - left) // 16, point(slider)[1])
+                time.sleep(1)
+                wait("^(128|256|384)$", 12)
+                frame("bounded-continue")
+                break
+            shell("input", "swipe", width // 2, int(height * .77), width // 2, int(height * .40), 650)
+        else:
+            raise RuntimeError("No maximum response length slider")
     tap("^Open menu$")
     tap("^Models$")
     wait("^On this device$")
