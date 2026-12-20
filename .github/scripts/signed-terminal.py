@@ -138,8 +138,13 @@ def sessions():
     frame("terminal-second")
     for pos, value in [(1, "first"), (2, "second")]:
         tap(f"^Terminal {pos},")
-        active = wait(f"^Terminal {pos},")
-        assert active.get("selected") == "true", active.attrib
+        # Compose puts the label on a child of the selectable tab.
+        tabs = dump()
+        selected = [n.get("content-desc") for parent in tabs.iter("node")
+                    if parent.get("selected") == "true" for n in parent.iter("node")
+                    if n.get("content-desc", "").startswith("Terminal ")]
+        assert len(selected) == 1 and selected[0].startswith(f"Terminal {pos},"), selected
+        (out / f"terminal-active-{pos}.xml").write_bytes(ET.tostring(tabs, encoding="utf-8"))
         type_line("echo back-$x")
         wait(f"^back-{value}\\s*$")
         frame(f"terminal-active-{pos}")
