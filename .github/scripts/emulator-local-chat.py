@@ -706,6 +706,11 @@ def verify():
     assert answer == texts[texts.index("Lomio") + 1], "The resumed model reply differs"
     frame("local-resumed")
     print("Ferride: select model, real inference, link to Lomio and resume after process death OK", flush=True)
+    if os.environ.get("STOP_TEST") == "true":
+        import runpy
+        runpy.run_path(str(Path(__file__).with_name("check-unlinked-history.py")),
+                       init_globals=dict(globals(), first_answer=answer))
+        return
     if access_probe:
         verify_revocation()
         return
