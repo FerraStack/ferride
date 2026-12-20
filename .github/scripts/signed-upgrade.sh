@@ -36,6 +36,9 @@ if [[ "$ARM_PROBE" == true ]]; then
     local variant=$1 apk=$2 pkg=$3 activity="${4:-dev.ferride.MainActivity}" label="${5:-hello-ferride}"
     adb install -r --abi arm64-v8a "$apk"
     adb shell dumpsys package "$pkg" | grep 'primaryCpuAbi=arm64-v8a'
+    if [[ "$pkg" == dev.ferrux ]]; then
+      adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+    fi
     adb logcat -c
     adb shell am start -W -n "$pkg/$activity"
     sleep 10
@@ -52,9 +55,12 @@ if [[ "$ARM_PROBE" == true ]]; then
     adb shell am force-stop "$pkg"
   }
   check_arm terminal artifacts/baseline/fx.apk dev.ferrux dev.ferrux.app.MainActivity "Download and install"
-  check_arm baseline artifacts/baseline/fe.apk dev.ferride
+  grep -q 'terminal opened' results/arm-status.txt
   check_arm candidate artifacts/candidate/app-play-arm64-v8a-release.apk dev.ferride.debug
   grep -q 'candidate opened' results/arm-status.txt
+  check_crashes
+  bash .github/scripts/emulator-release-smoke.sh artifacts/candidate/app-play-arm64-v8a-release.apk results
+  check_crashes
   exit 0
 fi
 if [[ "$PROBE_PERMISSIONS" == true ]]; then

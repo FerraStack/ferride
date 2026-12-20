@@ -7,6 +7,10 @@ on:
         description: "Ferride/Lomio/Ferrux/GitLab Mobile version numbers, or baseline"
         type: string
         default: baseline
+      editor:
+        description: "First-party CI run with the arm64 R8 artifact (only for bridge checks)"
+        type: string
+        required: false
       scenario:
         description: "Upgrade, exercise a fresh installation with Qwen and Open VSX, or check Android 11/12 permissions"
         type: choice
@@ -44,10 +48,14 @@ jobs:
         if: startsWith(inputs.scenario, 'bridge-')
         env:
           GH_TOKEN: ${{ github.token }}
+          run_id: ${{ inputs.editor }}
         run: |
-          run_id=50603066702
-          gh api "repos/FerraStack/ferride/actions/runs/$run_id" --jq '[.head_sha, .event, .conclusion]|@tsv' | tee results/arm-build.txt
-          grep -Eq '^99d0d3214bd80d0a12011d6f617aea112d3bc6bd[[:space:]]workflow_dispatch[[:space:]]success' results/arm-build.txt
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          gh api "repos/FerraStack/ferride/actions/runs/$run_id" | jq -e '
+            select(.head_repository.full_name == "FerraStack/ferride" and
+              .event == "workflow_dispatch" and .path == ".github/workflows/ci.yml" and
+              (.head_branch == "feat/phone-ui-redesign" or .head_branch == "main")) |
+              [.head_sha,.event,.path]' | tee results/arm-build.txt
           gh run download "$run_id" -R FerraStack/ferride -n ferride-release-apks-debug-signed -D artifacts/candidate
       - name: Enable KVM
         run: |

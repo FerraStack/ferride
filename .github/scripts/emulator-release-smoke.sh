@@ -103,8 +103,20 @@ alive "Quick Open"
 expect_language_in_panel "TypeScript" "language after opening app.ts"
 
 # Command Palette (Ctrl+Shift+P).
-adb shell input keycombination 113 59 44
-sleep 2
+open_commands() {
+  local attempt
+  adb shell input keycombination 113 59 44
+  for attempt in 1 2 3; do
+    sleep 1
+    if grep -Eq 'Search commands|Focus Problems|Change File Encoding|Change Language Mode' <<<"$(ui_dump)"; then
+      adb shell input keyevent 123
+      return 0
+    fi
+    tap_matching 'content-desc="Show All Commands"' || true
+  done
+  fail "the Commands palette did not open"
+}
+open_commands
 alive "Command Palette"
 adb shell input text "language"
 sleep 2
@@ -147,8 +159,7 @@ expect_text_shot() {
 }
 
 palette_run() { # $1 = what to type after the ">" (spaces as %s)
-  adb shell input keycombination 113 59 44
-  sleep 2
+  open_commands
   adb shell input text "$1"
   sleep 1
 }
