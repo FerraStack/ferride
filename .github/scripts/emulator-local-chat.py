@@ -305,6 +305,33 @@ def verify_pal_lookup():
     print("PocketPal: Pal JSON through the picker matched the exact file on Hugging Face", flush=True)
 
 
+def verify_shared_pal():
+    # Use the OS share sheet and its real one-file grant, never the source app's private directory.
+    pal = out / "pal_x_v2.0_2026-12-11_15-42-00.json"
+    ref = "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"
+    pal.write_text(json.dumps({
+        "version": "2.0", "id": "review", "name": "X", "defaultModel": {"id": ref},
+        "systemPrompt": "This must never appear in the model picker or the chat.",
+    }))
+    path = "/sdcard/Download/" + pal.name
+    adb("push", str(pal), path)
+    shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + path)
+    shell("am", "start", "-W", "-a", "android.intent.action.VIEW_DOWNLOADS")
+    x, y = point(wait(r"^pal_x_v2"))
+    shell("input", "swipe", x, y, x, y, 900)
+    tap("^Share$")
+    if not match(dump(), "^Lomio"):
+        shell("input", "swipe", width // 2, int(height * .90), width // 2, int(height * .13), 520)
+    tap("^Lomio")
+    wait("^Choose a model to view its files")
+    wait("^" + re.escape(ref) + "$")
+    assert not match(dump(), "This must never appear")
+    frame("pal-share-review")
+    tap("^Cancel$")
+    wait("^On this device$")
+    print("PocketPal: Android share sheet opened local review; cancelling restored the model list", flush=True)
+
+
 def verify():
     # The real transfer test has left an edited, unsent draft on the screen in Lomio.
     adb("push", str(model), "/sdcard/Download/" + filename, timeout=240)
@@ -355,6 +382,7 @@ def verify():
     if not coding:
         verify_export()
         verify_pal_lookup()
+        verify_shared_pal()
 
     launch(fe)
     if match(dump(), "^Open Local Chat$") is not None:
