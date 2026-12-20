@@ -42,10 +42,30 @@ if [[ "$ARM_PROBE" == true ]]; then
     adb logcat -c
     adb shell am start -W -n "$pkg/$activity"
     sleep 10
+    for attempt in 1 2 3; do
+      adb shell rm -f /sdcard/ui.xml
+      if ! adb shell uiautomator dump /sdcard/ui.xml >/dev/null ||
+         ! adb exec-out cat /sdcard/ui.xml > "results/$variant.xml"; then
+        sleep 1
+        continue
+      fi
+      if grep -Fq "Pixel Launcher isn't responding" "results/$variant.xml"; then
+        cp "results/$variant.xml" "results/launcher-$attempt.xml"
+        echo "Waiting for the unrelated Pixel Launcher on the emulator"
+        python3 - "results/$variant.xml" <<'WAITBTN'
+import re, subprocess, sys, xml.etree.ElementTree as ET
+wait = next(n for n in ET.parse(sys.argv[1]).iter("node") if n.get("text") == "Wait")
+l, t, r, b = map(int, re.findall(r"\d+", wait.get("bounds")))
+subprocess.run(["adb", "shell", "input", "tap", str((l+r)//2), str((t+b)//2)], check=True)
+WAITBTN
+        sleep 2
+        continue
+      fi
+      if grep -q "$label" "results/$variant.xml"; then break; fi
+      sleep 2
+    done
     adb exec-out screencap -p > "results/$variant.png"
     adb logcat -d > "results/$variant-logcat.txt"
-    adb shell uiautomator dump /sdcard/ui.xml >/dev/null || true
-    adb exec-out cat /sdcard/ui.xml > "results/$variant.xml" || true
     if adb shell pidof "$pkg" && grep -q "$label" "results/$variant.xml"; then
       echo "$variant opened the expected screen" | tee -a results/arm-status.txt
     else
