@@ -21,6 +21,10 @@ pub use lsp_types;
 
 use lsp_types::Uri;
 
+fn is_fwcd(executable: &str) -> bool {
+    executable.rsplit('/').next() == Some("kotlin-language-server")
+}
+
 /// Builds a `file://` URI for an absolute path, percent-encoding everything
 /// outside the unreserved set (and keeping `/`).
 pub fn file_uri(path: &str) -> Result<Uri, String> {
@@ -35,7 +39,7 @@ pub fn server_file_uri(path: &str, executable: &str) -> Result<Uri, String> {
     if !path.starts_with('/') {
         return Err(format!("not an absolute path: {path}"));
     }
-    let kotlin = executable.rsplit('/').next() == Some("kotlin-language-server");
+    let kotlin = is_fwcd(executable);
     let mut s = String::from("file://");
     for b in path.bytes() {
         match b {

@@ -451,6 +451,31 @@ impl LspClient {
         self.hover_with(uri, position, None)
     }
 
+    /// fwcd can return an internal error when a hover races JVM classpath
+    /// indexing. Retry just this read once. Any second error reaches the caller.
+    pub fn server_hover_with(
+        &self,
+        executable: &str,
+        uri: Uri,
+        position: Position,
+        cancel: Option<&CancelToken>,
+    ) -> Result<Option<String>, LspError> {
+        if !crate::is_fwcd(executable) {
+            return self.hover_with(uri, position, cancel);
+        }
+        let first = self.hover_with(uri.clone(), position, cancel);
+        if !matches!(first, Err(LspError::Response { code: -32603, .. })) {
+            return first;
+        }
+        for _ in 0..10 {
+            if cancel.is_some_and(CancelToken::is_cancelled) {
+                return Err(LspError::Cancelled);
+            }
+            thread::sleep(CANCEL_POLL);
+        }
+        self.hover_with(uri, position, cancel)
+    }
+
     pub fn hover_with(
         &self,
         uri: Uri,

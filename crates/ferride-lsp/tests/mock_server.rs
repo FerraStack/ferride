@@ -18,6 +18,7 @@ fn spawn_mock(stream: UnixStream) -> thread::JoinHandle<Vec<Value>> {
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut writer = stream;
         let mut seen = Vec::new();
+        let mut first_hover = true;
         let send =
             |w: &mut UnixStream, v: Value| codec::write_message(w, &serde_json::to_vec(&v).unwrap()).unwrap();
         while let Some(body) = codec::read_message(&mut reader).unwrap() {
@@ -113,6 +114,16 @@ fn spawn_mock(stream: UnixStream) -> thread::JoinHandle<Vec<Value>> {
                         }]}),
                     );
                 }
+                Some("textDocument/hover")
+                    if msg["params"]["position"]["line"] == 5
+                        || (msg["params"]["position"]["line"] == 4 && first_hover) =>
+                {
+                    first_hover = false;
+                    send(
+                        &mut writer,
+                        json!({"jsonrpc":"2.0", "id":id, "error":{"code":-32603, "message":"indexing"}}),
+                    );
+                }
                 Some("textDocument/hover") => send(
                     &mut writer,
                     json!({"jsonrpc": "2.0", "id": id, "result": {
@@ -138,6 +149,36 @@ fn spawn_mock(stream: UnixStream) -> thread::JoinHandle<Vec<Value>> {
         }
         seen
     })
+}
+
+#[test]
+fn only_fwcd_retries_an_internal_hover_error_and_only_once() {
+    for (server, line, requests, success) in [
+        ("/bin/kotlin-language-server", 4, 2, true),
+        ("kotlin-language-server", 5, 2, false),
+        ("clangd", 4, 1, false),
+        ("kotlin-language-server", 1, 1, true),
+    ] {
+        let (a, b) = UnixStream::pair().unwrap();
+        let mock = spawn_mock(b);
+        let client = LspClient::start(a.try_clone().unwrap(), a, |_| {});
+        let uri = file_uri("/work/Main.kt").unwrap();
+        let reply = client.server_hover_with(server, uri, Position::new(line, 0), None);
+        if success {
+            assert_eq!(reply.unwrap().as_deref(), Some("**fn** main()"));
+        } else {
+            assert!(matches!(reply, Err(LspError::Response { code: -32603, .. })));
+        }
+        client.shutdown().unwrap();
+        let seen = mock.join().unwrap();
+        let mut hover = seen.iter().filter(|msg| msg["method"] == "textDocument/hover");
+        let first = hover.next().unwrap();
+        assert_eq!(hover.clone().count() + 1, requests);
+        for retry in hover {
+            assert_eq!(retry["params"], first["params"]);
+            assert_ne!(retry["id"], first["id"]);
+        }
+    }
 }
 
 #[test]

@@ -423,7 +423,8 @@ impl LspSession {
         column: i32,
         cancel: Option<Arc<LspCancellation>>,
     ) -> Result<Option<String>, FerrideError> {
-        Ok(self.client.hover_with(
+        Ok(self.client.server_hover_with(
+            &self.executable,
             self.uri(&path)?,
             Position::new(line.max(0) as u32, column.max(0) as u32),
             cancel.as_ref().map(|c| &c.token),

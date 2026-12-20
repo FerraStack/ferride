@@ -114,7 +114,7 @@ fn probe(root: &Path, case: &Case) -> Result<(), Box<dyn std::error::Error>> {
         caps.hover_provider,
         None | Some(ferride_lsp::lsp_types::HoverProviderCapability::Simple(false))
     ) {
-        let hover = client.hover(uri.clone(), pos)?;
+        let hover = client.server_hover_with(command, uri.clone(), pos, None)?;
         let sample: String = hover.as_deref().unwrap_or_default().chars().take(120).collect();
         println!("Hover text: {sample}");
         useful |= hover.is_some_and(|value| !value.trim().is_empty());

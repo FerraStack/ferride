@@ -76,7 +76,7 @@ impl LspClient {
         let uri = server_file_uri(path, executable).map_err(LspError::Protocol)?;
         let result = self.locations_with(uri.clone(), position, references, cancel);
         if references
-            || executable.rsplit('/').next() != Some("kotlin-language-server")
+            || !crate::is_fwcd(executable)
             || !matches!(result, Err(LspError::Response { code: -32603, .. }))
         {
             return result;
