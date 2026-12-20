@@ -24,6 +24,7 @@ install_set() {
 }
 install_set baseline
 for app in dev.ferride dev.lomio dev.ferrux com.cboyxd.gitlab; do start "$app" baseline; done
+python3 -I -B .github/scripts/signed-terminal.py results
 if [[ -d artifacts/updated ]]; then
   install_set updated
   for app in dev.ferrux com.cboyxd.gitlab dev.lomio dev.ferride; do
@@ -32,5 +33,6 @@ if [[ -d artifacts/updated ]]; then
   done
   echo "Installed the four updates without uninstalling or clearing app data"
   bash .github/scripts/emulator-screenshots.sh artifacts/updated/fe.apk results --lomio-only artifacts/updated/lo.apk
+  bash .github/scripts/signed-navigate.sh
 fi
 test -z "$(adb logcat -d -b crash | grep -E 'FATAL EXCEPTION|Fatal signal' || true)"
