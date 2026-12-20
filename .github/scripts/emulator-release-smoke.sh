@@ -148,6 +148,14 @@ alive "running Change Language Mode from the palette"
 expect_text "Auto Detect" "Change Language Mode picker"
 adb shell input keyevent 111
 sleep 1
+# Escape can close Gboard while leaving the language picker open.
+# Advance only after returning to app.ts. Avoid switching the file language.
+if grep -Fq "Auto Detect" <<<"$(ui_dump)"; then
+  echo "Picker still open after Escape. Tap Auto Detect in the sample."
+  tap_matching 'text="Auto Detect"' || fail "missing Auto Detect option"
+  sleep 2
+fi
+expect_part "app.ts" "returned to the editor after Change Language Mode"
 alive "closing the picker"
 
 # ---- Snippets: Import Snippets File… through the system document picker (the release build) ----------
