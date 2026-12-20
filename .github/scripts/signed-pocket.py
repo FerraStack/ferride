@@ -97,14 +97,18 @@ def test_pal():
     if match(root, "Pine") is None and match(root, "^My Pals") is not None:
         tap("^My Pals")
         root = record("my-pals")
-    name = wait("Pine", 10)
+    wait("^Pine$", 10)
+    root = dump()
+    card, = [n for n in root.iter("node") if "local-pal-card-" in n.get("resource-id", "")
+             and "Pine" in n.get("content-desc", "")]
+    name, = [n for n in card.iter("node") if n.get("text") == "Pine"]
     left, top, right, bottom = map(int, re.findall(r"\d+", name.get("bounds")))
     # The first action to the right of the name shares a local Pal. The other
     # is Delete. Require both and stay in this exact row on the disposable AVD.
-    row = sorted([point(n) for n in root.iter("node")
-                  if point(n) and n.get("clickable") == "true" and point(n)[0] > right
+    row = sorted([point(n) for n in card.iter("node") if n.get("resource-id") == "icon-button"
+                  and point(n) and n.get("clickable") == "true" and point(n)[0] > right
                   and abs(point(n)[1] - (top + bottom)//2) < height * .02])
-    assert len(row) >= 2, row
+    assert len(row) == 2, row
     shell("input", "tap", *row[0])
     wait(r"^Share$|^Lomio", 20)
     record("pal-export")
