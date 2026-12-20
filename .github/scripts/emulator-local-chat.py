@@ -164,6 +164,37 @@ def verify_extensions():
     print("Open VSX: real theme, restart, browse raw Python templates and install a snippet pack OK", flush=True)
 
 
+def verify_snippet_use(before):
+    # Change the language only for this test buffer. Leave the on-disk Rust
+    # file alone and make sure insertion is a single undoable editor change.
+    shell("input", "keycombination", 113, 59, 44)
+    time.sleep(1)
+    shell("input", "keyevent", 123)
+    shell("input", "text", "Change%sLanguage%sMode")
+    wait("^Change Language Mode$")
+    shell("input", "keyevent", 66)
+    wait("^Auto Detect$")
+    shell("input", "text", "Python")
+    tap("^Python$")
+    wait("^Open Local Chat$")
+    shell("input", "keycombination", 113, 59, 52)
+    tap(r"^Installed \(2\)$")
+    tap("^Browse snippets$")
+    wait("^Name, prefix or language$")
+    # The featured version is pinned and 'all' has a single tab stop.
+    tap("^all$")
+    wait(r"^all\(\$\{1:iterable\}\)$")
+    tap(r"^Insert into main\.rs$")
+    wait("^Open Local Chat$")
+    after = editor_text()
+    assert "all(iterable)" in after and "${1:iterable}" not in after, "Expected an expanded template"
+    frame("snippets-inserted")
+    shell("input", "keycombination", 113, 54)
+    time.sleep(1)
+    assert editor_text() == before, "One undo should also revert a template"
+    print("Open VSX: language switch, installed snippet expansion and undo OK", flush=True)
+
+
 def verify_export():
     # Remove only our disposable test input. The newly exported document must
     # be reconstructed from Lomio's own copy, through Android's Save dialog.
@@ -330,6 +361,7 @@ def verify():
     tap(title)
     if coding:
         verify_edit(before)
+        verify_snippet_use(before)
         return
     tap(r"^android.widget.EditText$", 120)
     shell("input", "text", "Once%supon%sa%stime")
