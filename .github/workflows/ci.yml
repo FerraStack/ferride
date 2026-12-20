@@ -1,5 +1,5 @@
 name: CI
-# Isolated verification branch. Only public APKs go on the disposable device.
+# Isolated verification branch. Public releases and, in bridge checks, a pinned first-party CI build on a disposable device.
 on:
   workflow_dispatch:
     inputs:
@@ -10,10 +10,11 @@ on:
       scenario:
         description: "Upgrade, exercise a fresh installation with Qwen and Open VSX, or check Android 11/12 permissions"
         type: choice
-        options: [upgrade, coding, permissions-30, permissions-31]
+        options: [upgrade, coding, permissions-30, permissions-31, bridge-34, bridge-35, bridge-36]
         default: upgrade
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: signed-upgrade-${{ github.ref }}-${{ inputs.versions }}-${{ inputs.scenario }}
   cancel-in-progress: false
@@ -22,6 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 55
     env:
+      ARM_PROBE: ${{ startsWith(inputs.scenario, 'bridge-') }}
       TEST_EDIT: ${{ inputs.scenario == 'coding' }}
       PROBE_PERMISSIONS: ${{ startsWith(inputs.scenario, 'permissions-') }}
     name: Verify published releases and Android app updates
@@ -38,6 +40,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSIONS: ${{ inputs.versions }}
         run: bash .github/scripts/signed-assets.sh
+      - name: Download the tested CI APK for comparison on the Android native bridge
+        if: startsWith(inputs.scenario, 'bridge-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id=50603066702
+          gh api "repos/FerraStack/ferride/actions/runs/$run_id" --jq '[.head_sha, .event, .conclusion]|@tsv' | tee results/arm-build.txt
+          grep -Eq '^99d0d3214bd80d0a12011d6f617aea112d3bc6bd[[:space:]]workflow_dispatch[[:space:]]success' results/arm-build.txt
+          gh run download "$run_id" -R FerraStack/ferride -n ferride-release-apks-debug-signed -D artifacts/candidate
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -45,7 +56,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: ${{ inputs.scenario == 'permissions-30' && '30' || inputs.scenario == 'permissions-31' && '31' || '34' }}
+          api-level: ${{ inputs.scenario == 'permissions-30' && '30' || inputs.scenario == 'permissions-31' && '31' || inputs.scenario == 'bridge-35' && '35' || inputs.scenario == 'bridge-36' && '36' || '34' }}
           arch: x86_64
           target: google_apis
           profile: pixel_6

@@ -30,6 +30,31 @@ start() {
   adb exec-out screencap -p > "results/$stage-$pkg.png"
   adb shell am force-stop "$pkg"
 }
+if [[ "$ARM_PROBE" == true ]]; then
+  echo "Native bridge $(adb shell getprop ro.dalvik.vm.native.bridge)"
+  check_arm() {
+    local variant=$1 apk=$2 pkg=$3
+    adb install -r "$apk"
+    adb logcat -c
+    adb shell am start -W -n "$pkg/dev.ferride.MainActivity"
+    sleep 10
+    adb exec-out screencap -p > "results/$variant.png"
+    adb logcat -d > "results/$variant-logcat.txt"
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null || true
+    adb exec-out cat /sdcard/ui.xml > "results/$variant.xml" || true
+    if adb shell pidof "$pkg" && grep -q 'hello-ferride' "results/$variant.xml"; then
+      echo "$variant opened the editor" | tee -a results/arm-status.txt
+    else
+      echo "$variant startup failed" | tee -a results/arm-status.txt
+      grep -Ei '(fatal|abort|rust|failed to|SIG[A-Z]{3,}|ndk_translation|libffi|jni|panicked|linker|F DEBUG)' "results/$variant-logcat.txt" | tail -60 || true
+    fi
+    adb shell am force-stop "$pkg"
+  }
+  check_arm baseline artifacts/baseline/fe.apk dev.ferride
+  check_arm candidate artifacts/candidate/app-play-arm64-v8a-release.apk dev.ferride.debug
+  grep -q 'candidate opened' results/arm-status.txt
+  exit 0
+fi
 if [[ "$PROBE_PERMISSIONS" == true ]]; then
   level="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
   [[ "$level" == 30 || "$level" == 31 ]]
